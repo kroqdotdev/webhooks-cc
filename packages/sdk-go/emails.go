@@ -311,11 +311,7 @@ func (s *EmailsService) Render(ctx context.Context, id string, opts RenderEmailO
 	default:
 		return nil, fmt.Errorf("webhooks.cc: body encoding %q: use \"base64\" or leave it empty", opts.BodyEncoding)
 	}
-	var rendered RenderedEmail
-	if err := s.c.api(ctx, http.MethodPost, "/requests/"+id+"/render", nil, body, &rendered); err != nil {
-		return nil, err
-	}
-	return &rendered, nil
+	return apiAs[RenderedEmail](ctx, s.c, http.MethodPost, "/requests/"+id+"/render", nil, body)
 }
 
 // EmailFieldIssues returns what the API would refuse in a list of named

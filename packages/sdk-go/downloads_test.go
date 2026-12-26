@@ -107,12 +107,7 @@ func TestDownloadsReturnTypedErrorsAndCheckTheirInput(t *testing.T) {
 		t.Errorf("400: %v", err)
 	}
 
-	count := func() int {
-		api.mu.Lock()
-		defer api.mu.Unlock()
-		return len(api.calls)
-	}
-	calls := count()
+	calls := api.count()
 	for _, index := range []int{-1, 100} {
 		if _, err := client.Requests.Attachment(ctx, "req_1", index); err == nil || !strings.Contains(err.Error(), "index") {
 			t.Errorf("index %d: %v", index, err)
@@ -121,7 +116,7 @@ func TestDownloadsReturnTypedErrorsAndCheckTheirInput(t *testing.T) {
 	if _, err := client.Requests.Raw(ctx, "../req_1"); err == nil {
 		t.Error("a bad request id reached the API")
 	}
-	if refused := count() - calls; refused != 0 {
+	if refused := api.count() - calls; refused != 0 {
 		t.Errorf("%d calls for input the SDK refuses", refused)
 	}
 }

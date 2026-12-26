@@ -178,9 +178,5 @@ func (s *EndpointsService) PreviewLayouts(ctx context.Context, slug string, opts
 	if opts.Layouts != nil {
 		body["layouts"] = opts.Layouts
 	}
-	var preview LayoutsPreview
-	if err := s.c.api(ctx, http.MethodPost, "/endpoints/"+slug+"/layouts/preview", nil, body, &preview); err != nil {
-		return nil, err
-	}
-	return &preview, nil
+	return apiAs[LayoutsPreview](ctx, s.c, http.MethodPost, "/endpoints/"+slug+"/layouts/preview", nil, body)
 }

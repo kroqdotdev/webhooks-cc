@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -54,28 +55,12 @@ func isoTime(ms int64) string {
 
 // Form bodies, as URLSearchParams writes and reads them.
 
-const upperHex = "0123456789ABCDEF"
+// URLSearchParams leaves * alone and escapes ~; url.QueryEscape does the
+// reverse, and is the same otherwise.
+var formEscapes = strings.NewReplacer("%2A", "*", "~", "%7E")
 
-// formComponent escapes everything but alphanumerics and *-._, and writes a
-// space as +.
 func formComponent(value string) string {
-	value = strings.ToValidUTF8(value, "�")
-	var out strings.Builder
-	for i := 0; i < len(value); i++ {
-		c := value[i]
-		switch {
-		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9',
-			c == '*', c == '-', c == '.', c == '_':
-			out.WriteByte(c)
-		case c == ' ':
-			out.WriteByte('+')
-		default:
-			out.WriteByte('%')
-			out.WriteByte(upperHex[c>>4])
-			out.WriteByte(upperHex[c&0xf])
-		}
-	}
-	return out.String()
+	return formEscapes.Replace(url.QueryEscape(strings.ToValidUTF8(value, "�")))
 }
 
 // formEncode is new URLSearchParams(params).toString().

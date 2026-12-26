@@ -181,10 +181,8 @@ func TestEmailsRenderPostsTheFormat(t *testing.T) {
 	if _, err := client.Emails.Render(ctx, "../m1", webhookscc.RenderEmailOptions{Format: webhookscc.FormatJSON}); err == nil {
 		t.Error("a bad id should be refused")
 	}
-	api.mu.Lock()
-	defer api.mu.Unlock()
-	if len(api.calls) != 3 {
-		t.Errorf("%d requests reached the API", len(api.calls))
+	if calls := api.count(); calls != 3 {
+		t.Errorf("%d requests reached the API", calls)
 	}
 }
 
@@ -260,10 +258,8 @@ func TestUpdateSendsEmailFieldsAndRefusesABadList(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "EmailFields: field 1: name") {
 		t.Errorf("err = %v", err)
 	}
-	api.mu.Lock()
-	defer api.mu.Unlock()
-	if len(api.calls) != 2 {
-		t.Errorf("%d requests reached the API", len(api.calls))
+	if calls := api.count(); calls != 2 {
+		t.Errorf("%d requests reached the API", calls)
 	}
 }
 

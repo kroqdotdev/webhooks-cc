@@ -1,9 +1,6 @@
 package verify
 
-import (
-	"net/http"
-	"strings"
-)
+import "strings"
 
 // Headers is a request's headers: http.Header, Map, or anything else with a
 // Get method. Names match in any case.
@@ -16,39 +13,12 @@ type Headers interface {
 type Map map[string]string
 
 // Get returns the value of the header name, matched in any case, or "".
-func (m Map) Get(name string) string {
-	if value, ok := m[name]; ok {
-		return value
-	}
-	for key, value := range m {
-		if strings.EqualFold(key, name) {
-			return value
-		}
-	}
-	return ""
-}
+func (m Map) Get(name string) string { return header(m, name) }
 
-// header reads one header. Repeated headers in an http.Header are joined with
-// ", ", as Node.js joins them, and a key that is not in canonical form is
-// still found.
+// header is lookupHeader for a caller that treats an empty header as missing.
 func header(headers Headers, name string) string {
-	switch h := headers.(type) {
-	case nil:
-		return ""
-	case http.Header:
-		values := h.Values(name)
-		if len(values) == 0 {
-			for key, list := range h {
-				if strings.EqualFold(key, name) {
-					values = list
-					break
-				}
-			}
-		}
-		return strings.Join(values, ", ")
-	default:
-		return headers.Get(name)
-	}
+	value, _ := lookupHeader(headers, name)
+	return value
 }
 
 // svixHeaders lets the svix-* headers Clerk and Resend send stand in for the

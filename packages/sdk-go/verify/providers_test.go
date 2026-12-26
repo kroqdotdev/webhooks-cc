@@ -1,10 +1,6 @@
 package verify
 
 import (
-	"errors"
-	"io/fs"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"testing"
@@ -14,13 +10,7 @@ import (
 
 // A provider added to the TypeScript SDK must be ported here too.
 func TestProvidersMatchTypeScript(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join(conformance.Dir(), "..", "src", "templates.ts"))
-	if errors.Is(err, fs.ErrNotExist) && !conformance.Required() {
-		t.Skipf("templates.ts not found (%v); run the tests from the webhooks-cc repository", err)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
+	data := conformance.Read(t, "../src/templates.ts")
 	block := regexp.MustCompile(`(?s)export const VERIFY_PROVIDERS = \[(.*?)\]`).FindSubmatch(data)
 	if block == nil {
 		t.Fatal("templates.ts has no VERIFY_PROVIDERS")

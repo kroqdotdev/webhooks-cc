@@ -65,6 +65,12 @@ func (a *fakeAPI) client(opts ...webhookscc.Option) *webhookscc.Client {
 	return client
 }
 
+func (a *fakeAPI) count() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.calls)
+}
+
 func (a *fakeAPI) last() (*http.Request, string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -1315,8 +1321,6 @@ func TestCaptureDuringDeletesTheEndpoint(t *testing.T) {
 	}
 }
 
-// A client whose clock runs ahead of the server's must not skip requests that
-// arrive between two polls.
 func TestWaitForKeepsPollingAfterAPollTimesOut(t *testing.T) {
 	api := newFakeAPI(t)
 	var polls atomic.Int32
@@ -1373,6 +1377,8 @@ func TestClearIsRepeatedOnlyWithABeforeTime(t *testing.T) {
 	}
 }
 
+// A client whose clock runs ahead of the server's must not skip requests that
+// arrive between two polls.
 func TestWaitForToleratesAClientClockAhead(t *testing.T) {
 	api := newFakeAPI(t)
 	serverNow := time.Now().Add(-2 * time.Minute).UnixMilli() // the server is two minutes behind

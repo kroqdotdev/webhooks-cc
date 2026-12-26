@@ -3,12 +3,7 @@ package agent
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
-	"io/fs"
-	"os"
-	"path/filepath"
-	"runtime"
 	"strconv"
 	"testing"
 	"time"
@@ -37,24 +32,8 @@ func checkNonces(challenge string, difficulty int, nonces []string) bool {
 	return true
 }
 
-// powVectors reads the server's proof-of-work vectors from the web app.
-func powVectors(t *testing.T) []struct {
-	Challenge  string   `json:"challenge"`
-	Difficulty int      `json:"difficulty"`
-	Count      int      `json:"count"`
-	Nonces     []string `json:"nonces"`
-} {
-	t.Helper()
-	_, file, _, _ := runtime.Caller(0)
-	path := filepath.Join(filepath.Dir(file), "..", "..", "..", "apps", "web", "lib", "agent", "pow-vectors.json")
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) && !conformance.Required() {
-		t.Skipf("proof-of-work vectors not found (%v); run the tests from the webhooks-cc repository", err)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	var doc struct {
+func TestSolveMatchesTheServerVectors(t *testing.T) {
+	var file struct {
 		Vectors []struct {
 			Challenge  string   `json:"challenge"`
 			Difficulty int      `json:"difficulty"`
@@ -62,14 +41,11 @@ func powVectors(t *testing.T) []struct {
 			Nonces     []string `json:"nonces"`
 		} `json:"vectors"`
 	}
-	if err := json.Unmarshal(data, &doc); err != nil || len(doc.Vectors) == 0 {
-		t.Fatalf("pow-vectors.json: %v", err)
+	conformance.Load(t, "../../../apps/web/lib/agent/pow-vectors.json", 0, &file)
+	if len(file.Vectors) == 0 {
+		t.Fatal("no vectors")
 	}
-	return doc.Vectors
-}
-
-func TestSolveMatchesTheServerVectors(t *testing.T) {
-	for _, vector := range powVectors(t) {
+	for _, vector := range file.Vectors {
 		if !checkNonces(vector.Challenge, vector.Difficulty, vector.Nonces) {
 			t.Fatalf("the checker refuses the vector's own nonces for difficulty %d", vector.Difficulty)
 		}

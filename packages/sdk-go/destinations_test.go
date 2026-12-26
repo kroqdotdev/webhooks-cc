@@ -378,10 +378,8 @@ func TestDestinationInputIsCheckedBeforeSending(t *testing.T) {
 			t.Errorf("%s: no error", name)
 		}
 	}
-	api.mu.Lock()
-	defer api.mu.Unlock()
-	if len(api.calls) != 0 {
-		t.Errorf("%d requests reached the API", len(api.calls))
+	if calls := api.count(); calls != 0 {
+		t.Errorf("%d requests reached the API", calls)
 	}
 }
 

@@ -254,18 +254,14 @@ func (s *LiveShare) escalate(grace time.Duration) {
 		return
 	case <-timer.C:
 	}
-	if s.cmd.Process != nil {
-		if runtime.GOOS == "windows" || s.cmd.Process.Signal(syscall.SIGTERM) != nil {
-			_ = s.cmd.Process.Kill()
-		}
+	if runtime.GOOS == "windows" || s.cmd.Process.Signal(syscall.SIGTERM) != nil {
+		_ = s.cmd.Process.Kill()
 	}
 	timer.Reset(grace)
 	select {
 	case <-s.done:
 	case <-timer.C:
-		if s.cmd.Process != nil {
-			_ = s.cmd.Process.Kill()
-		}
+		_ = s.cmd.Process.Kill()
 	}
 }
 
@@ -350,16 +346,15 @@ func Share(ctx context.Context, opts ShareOptions) (*LiveShare, error) {
 	}
 	opened := make(chan struct{})
 	var (
-		openOnce  sync.Once
-		words     string
 		lastRetry string
-		wordsMu   sync.Mutex
+		retryMu   sync.Mutex
 	)
 
 	go func() {
 		scanner := bufio.NewScanner(stdout)
 		scanner.Buffer(make([]byte, 64*1024), 1024*1024)
 		isOpen := false
+		said := ""
 		for scanner.Scan() {
 			event, ok := parseShareEvent(scanner.Bytes())
 			if !ok {
@@ -371,21 +366,17 @@ func Share(ctx context.Context, opts ShareOptions) (*LiveShare, error) {
 					isOpen = true
 					share.URL, share.Name = event.URL, event.Name
 					share.ExpiresAt, share.Notice, share.Password = event.ExpiresAt, event.Notice, event.Password
-					openOnce.Do(func() { close(opened) })
+					close(opened)
 					continue
 				}
 			case "retrying":
-				wordsMu.Lock()
+				retryMu.Lock()
 				lastRetry = event.Message
-				wordsMu.Unlock()
+				retryMu.Unlock()
 			case "stopped":
-				wordsMu.Lock()
-				words = event.Reason
-				wordsMu.Unlock()
+				said = event.Reason
 			case "error":
-				wordsMu.Lock()
-				words = event.Message
-				wordsMu.Unlock()
+				said = event.Message
 			}
 			if isOpen {
 				select {
@@ -398,9 +389,6 @@ func Share(ctx context.Context, opts ShareOptions) (*LiveShare, error) {
 		_, _ = io.Copy(io.Discard, stdout)
 		waitErr := cmd.Wait()
 
-		wordsMu.Lock()
-		said := words
-		wordsMu.Unlock()
 		if said == "" {
 			said = cliProblem(bin, stderr.String())
 		}
@@ -440,18 +428,14 @@ func Share(ctx context.Context, opts ShareOptions) (*LiveShare, error) {
 		}()
 		return share, nil
 	case <-share.done:
-		reason := share.Reason()
-		if reason == "" {
-			reason = "whk share exited before the link was ready"
-		}
-		return nil, &ShareError{Message: reason}
+		return nil, &ShareError{Message: share.Reason()}
 	case <-ctx.Done():
 		_ = share.Stop(context.Background())
 		return nil, &ShareError{Message: "the share did not open before the context ended", Err: ctx.Err()}
 	case <-timer.C:
-		wordsMu.Lock()
+		retryMu.Lock()
 		retry := lastRetry
-		wordsMu.Unlock()
+		retryMu.Unlock()
 		_ = share.Stop(context.Background())
 		message := fmt.Sprintf("the share did not open within %s", openTimeout)
 		if retry != "" {

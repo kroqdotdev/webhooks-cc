@@ -84,13 +84,9 @@ type waitOutcome struct {
 func TestWaitVectors(t *testing.T) {
 	t.Parallel()
 	var file struct {
-		Version int          `json:"version"`
 		Vectors []waitVector `json:"vectors"`
 	}
-	conformance.Load(t, "waits.json", &file)
-	if file.Version != 1 {
-		t.Fatalf("waits.json version %d; this test reads version 1", file.Version)
-	}
+	conformance.Load(t, "waits.json", 1, &file)
 	ms := func(n int64) time.Duration { return time.Duration(n) * time.Millisecond }
 	for _, vector := range file.Vectors {
 		t.Run(vector.Name, func(t *testing.T) {

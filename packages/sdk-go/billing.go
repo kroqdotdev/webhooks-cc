@@ -125,13 +125,7 @@ type CheckoutLink struct {
 // you own, can buy. Show the person its URL, which they open signed in as the
 // account's owner, then WaitForCheckout.
 func (s *BillingService) CreateCheckout(ctx context.Context, item CheckoutItem) (*CheckoutLink, error) {
-	var out struct {
-		Checkout CheckoutLink `json:"checkout"`
-	}
-	if err := s.c.api(ctx, http.MethodPost, "/billing/checkouts", nil, item, &out); err != nil {
-		return nil, err
-	}
-	return &out.Checkout, nil
+	return s.checkout(ctx, http.MethodPost, "/billing/checkouts", item)
 }
 
 // GetCheckout says where a checkout link stands: open, paid, expired or
@@ -140,13 +134,7 @@ func (s *BillingService) GetCheckout(ctx context.Context, id string) (*CheckoutL
 	if err := validateSegment(id, "checkout id"); err != nil {
 		return nil, err
 	}
-	var out struct {
-		Checkout CheckoutLink `json:"checkout"`
-	}
-	if err := s.c.api(ctx, http.MethodGet, "/billing/checkouts/"+id, nil, nil, &out); err != nil {
-		return nil, err
-	}
-	return &out.Checkout, nil
+	return s.checkout(ctx, http.MethodGet, "/billing/checkouts/"+id, nil)
 }
 
 // CancelCheckout cancels a checkout link the person has not opened yet, so
@@ -157,10 +145,15 @@ func (s *BillingService) CancelCheckout(ctx context.Context, id string) (*Checko
 	if err := validateSegment(id, "checkout id"); err != nil {
 		return nil, err
 	}
+	return s.checkout(ctx, http.MethodDelete, "/billing/checkouts/"+id, nil)
+}
+
+// checkout calls the API and unwraps the checkout link it answers with.
+func (s *BillingService) checkout(ctx context.Context, method, path string, body any) (*CheckoutLink, error) {
 	var out struct {
 		Checkout CheckoutLink `json:"checkout"`
 	}
-	if err := s.c.api(ctx, http.MethodDelete, "/billing/checkouts/"+id, nil, nil, &out); err != nil {
+	if err := s.c.api(ctx, method, path, nil, body, &out); err != nil {
 		return nil, err
 	}
 	return &out.Checkout, nil

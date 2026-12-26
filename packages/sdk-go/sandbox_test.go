@@ -22,10 +22,8 @@ import (
 // fakeReg is one registration the fake auth server knows.
 type fakeReg struct {
 	id         string
-	kind       string // anonymous or service_auth
 	assertion  string
 	claimToken string
-	email      string
 	claimed    bool
 	// account is the claimed assertion, once claimed.
 	account string
@@ -92,7 +90,7 @@ func (f *fakeAgentServer) newID() int {
 func (f *fakeAgentServer) addClaimed(id, assertion string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	reg := &fakeReg{id: id, kind: "service_auth", claimed: true, account: assertion}
+	reg := &fakeReg{id: id, claimed: true, account: assertion}
 	f.regs[assertion] = reg
 }
 
@@ -148,7 +146,6 @@ func (f *fakeAgentServer) identity(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Type        string `json:"type"`
 		ClientName  string `json:"client_name"`
-		LoginHint   string `json:"login_hint"`
 		ProofOfWork struct {
 			Challenge string   `json:"challenge"`
 			Nonces    []string `json:"nonces"`
@@ -173,7 +170,7 @@ func (f *fakeAgentServer) identity(w http.ResponseWriter, r *http.Request) {
 			f.t.Errorf("invalid proof %v", body.ProofOfWork)
 		}
 		f.registrations++
-		reg := &fakeReg{id: fmt.Sprintf("reg-%d", n), kind: "anonymous", assertion: fmt.Sprintf("assert-%d", n), claimToken: fmt.Sprintf("clm_%d", n)}
+		reg := &fakeReg{id: fmt.Sprintf("reg-%d", n), assertion: fmt.Sprintf("assert-%d", n), claimToken: fmt.Sprintf("clm_%d", n)}
 		f.regs[reg.assertion] = reg
 		f.byClaimToken[reg.claimToken] = reg
 		writeJSON(w, 200, map[string]any{
@@ -186,7 +183,7 @@ func (f *fakeAgentServer) identity(w http.ResponseWriter, r *http.Request) {
 		})
 	case "service_auth":
 		f.serviceAuths++
-		reg := &fakeReg{id: fmt.Sprintf("svc-%d", n), kind: "service_auth", claimToken: fmt.Sprintf("clm_%d", n), email: body.LoginHint}
+		reg := &fakeReg{id: fmt.Sprintf("svc-%d", n), claimToken: fmt.Sprintf("clm_%d", n)}
 		f.byClaimToken[reg.claimToken] = reg
 		writeJSON(w, 200, map[string]any{
 			"registration_id": reg.id, "registration_type": "service_auth",
@@ -202,7 +199,6 @@ func (f *fakeAgentServer) identity(w http.ResponseWriter, r *http.Request) {
 func (f *fakeAgentServer) claim(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		ClaimToken string `json:"claim_token"`
-		Email      string `json:"email"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	f.mu.Lock()
@@ -213,7 +209,6 @@ func (f *fakeAgentServer) claim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f.claimStarts++
-	reg.email = body.Email
 	writeJSON(w, 200, map[string]any{"registration_id": reg.id, "status": "initiated", "claim_attempt": claimBlock(fmt.Sprintf("%06d", f.newID()))})
 }
 
@@ -427,11 +422,7 @@ func slotIn(file map[string]any, issuer, name string) map[string]any {
 
 func writeAgentFile(t *testing.T, path, issuer string, slots map[string]map[string]any) {
 	t.Helper()
-	entry := map[string]any{}
-	for name, slot := range slots {
-		entry[name] = slot
-	}
-	data, _ := json.Marshal(map[string]any{"version": 1, "issuers": map[string]any{issuer: entry}})
+	data, _ := json.Marshal(map[string]any{"version": 1, "issuers": map[string]any{issuer: slots}})
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}

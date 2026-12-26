@@ -17,6 +17,15 @@ import (
 	"webhooks.cc/go/internal/agentfile"
 )
 
+func newTestClient(t *testing.T, serverURL string, opts ...Option) *Client {
+	t.Helper()
+	client, err := New(append([]Option{WithAPIKey("whcc_test"), WithBaseURL(serverURL)}, opts...)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client
+}
+
 func TestBackoffDelayDoublesUpToACap(t *testing.T) {
 	cases := []struct {
 		base    time.Duration
@@ -137,6 +146,18 @@ func TestDispositionFilenamePrefersAnEncodedNameThatDecodes(t *testing.T) {
 	}
 }
 
+// writeFirstPage answers a search with one match, or a count with 2, and more
+// to read at cursor c1.
+func writeFirstPage(w http.ResponseWriter, r *http.Request) {
+	if strings.HasSuffix(r.URL.Path, "/count") {
+		fmt.Fprint(w, `{"count":2,"exact":false,"cursor":"c1"}`)
+		return
+	}
+	w.Header().Set("X-Search-Complete", "false")
+	w.Header().Set("X-Search-Cursor", "c1")
+	fmt.Fprint(w, `[{"id":"r1"}]`)
+}
+
 // Search and Count stop following the cursor at their deadline and return
 // what they have.
 func TestSearchAndCountStopAtTheirDeadline(t *testing.T) {
@@ -157,10 +178,7 @@ func TestSearchAndCountStopAtTheirDeadline(t *testing.T) {
 		fmt.Fprint(w, `[{"id":"r1","slug":"acme-test","method":"POST","receivedAt":1767225000000}]`)
 	}))
 	defer server.Close()
-	client, err := New(WithAPIKey("whcc_test"), WithBaseURL(server.URL))
-	if err != nil {
-		t.Fatal(err)
-	}
+	client := newTestClient(t, server.URL)
 	ctx := context.Background()
 	found, err := client.Requests.Search(ctx, SearchOptions{Query: "rare"})
 	if err != nil || len(found) != 1 || found[0].ID != "r1" {
@@ -213,10 +231,7 @@ func busySearchServer(t *testing.T, retryAfter string, answers ...string) (*Clie
 		}
 	}))
 	t.Cleanup(server.Close)
-	client, err := New(WithAPIKey("whcc_test"), WithBaseURL(server.URL))
-	if err != nil {
-		t.Fatal(err)
-	}
+	client := newTestClient(t, server.URL)
 	return client, &cursors
 }
 
@@ -351,18 +366,9 @@ func TestAContextCancelledMidSearchEndsIt(t *testing.T) {
 				<-r.Context().Done()
 				return
 			}
-			w.Header().Set("X-Search-Complete", "false")
-			w.Header().Set("X-Search-Cursor", "c1")
-			if strings.HasSuffix(r.URL.Path, "/count") {
-				fmt.Fprint(w, `{"count":2,"exact":false,"cursor":"c1"}`)
-				return
-			}
-			fmt.Fprint(w, `[{"id":"r1"}]`)
+			writeFirstPage(w, r)
 		}))
-		client, err := New(WithAPIKey("whcc_test"), WithBaseURL(server.URL))
-		if err != nil {
-			t.Fatal(err)
-		}
+		client := newTestClient(t, server.URL)
 		if found, err := client.Requests.Search(ctx, SearchOptions{Query: "x"}); found != nil || !errors.Is(err, context.Canceled) {
 			t.Errorf("%s: search = %+v, %v", later, found, err)
 		}
@@ -396,10 +402,7 @@ func TestAPageNearTheDeadlineGetsAShorterTimeout(t *testing.T) {
 	}))
 	defer server.Close()
 	defer close(release)
-	client, err := New(WithAPIKey("whcc_test"), WithBaseURL(server.URL), WithTimeout(700*time.Millisecond))
-	if err != nil {
-		t.Fatal(err)
-	}
+	client := newTestClient(t, server.URL, WithTimeout(700*time.Millisecond))
 	ctx := context.Background()
 	var timeout *TimeoutError
 	started := time.Now()
@@ -437,13 +440,7 @@ func TestALaterPageCutShortByTheDeadlineEndsTheSearch(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		if strings.HasSuffix(r.URL.Path, "/count") {
-			fmt.Fprint(w, `{"count":2,"exact":false,"cursor":"c1"}`)
-			return
-		}
-		w.Header().Set("X-Search-Complete", "false")
-		w.Header().Set("X-Search-Cursor", "c1")
-		fmt.Fprint(w, `[{"id":"r1"}]`)
+		writeFirstPage(w, r)
 	}))
 	defer server.Close()
 	defer close(release)
@@ -451,10 +448,7 @@ func TestALaterPageCutShortByTheDeadlineEndsTheSearch(t *testing.T) {
 
 	// 300 ms to the deadline and 100 ms of grace: less than the client's 5 s.
 	searchDeadline = 300 * time.Millisecond
-	client, err := New(WithAPIKey("whcc_test"), WithBaseURL(server.URL), WithTimeout(5*time.Second))
-	if err != nil {
-		t.Fatal(err)
-	}
+	client := newTestClient(t, server.URL, WithTimeout(5*time.Second))
 	if found, err := client.Requests.Search(ctx, SearchOptions{Query: "x"}); err != nil || len(found) != 1 || found[0].ID != "r1" {
 		t.Errorf("search = %+v, %v", found, err)
 	}
@@ -464,10 +458,7 @@ func TestALaterPageCutShortByTheDeadlineEndsTheSearch(t *testing.T) {
 
 	// The client's own 100 ms ran out first: the error.
 	searchDeadline = time.Hour
-	own, err := New(WithAPIKey("whcc_test"), WithBaseURL(server.URL), WithTimeout(100*time.Millisecond))
-	if err != nil {
-		t.Fatal(err)
-	}
+	own := newTestClient(t, server.URL, WithTimeout(100*time.Millisecond))
 	if found, err := own.Requests.Search(ctx, SearchOptions{Query: "x"}); found != nil || !errors.Is(err, ErrTimeout) {
 		t.Errorf("own timeout: search = %+v, %v", found, err)
 	}
@@ -492,19 +483,10 @@ func TestRetriesInsideASearchStayWithinItsDeadline(t *testing.T) {
 				fmt.Fprintf(w, `{"error":%q}`, code)
 				return
 			}
-			if strings.HasSuffix(r.URL.Path, "/count") {
-				fmt.Fprint(w, `{"count":2,"exact":false,"cursor":"c1"}`)
-				return
-			}
-			w.Header().Set("X-Search-Complete", "false")
-			w.Header().Set("X-Search-Cursor", "c1")
-			fmt.Fprint(w, `[{"id":"r1"}]`)
+			writeFirstPage(w, r)
 		}))
 		t.Cleanup(server.Close)
-		client, err := New(WithAPIKey("whcc_test"), WithBaseURL(server.URL), retry)
-		if err != nil {
-			t.Fatal(err)
-		}
+		client := newTestClient(t, server.URL, retry)
 		return client, calls
 	}
 	started := time.Now()
@@ -556,11 +538,8 @@ func TestTimeoutRetriesInsideASearchGetTheTimeThatIsLeft(t *testing.T) {
 	}))
 	defer server.Close()
 	defer close(release)
-	client, err := New(WithAPIKey("whcc_test"), WithBaseURL(server.URL), WithTimeout(250*time.Millisecond),
+	client := newTestClient(t, server.URL, WithTimeout(250*time.Millisecond),
 		WithRetry(RetryOptions{MaxAttempts: 10, Backoff: 50 * time.Millisecond}))
-	if err != nil {
-		t.Fatal(err)
-	}
 	started := time.Now()
 	var timeout *TimeoutError
 	if _, err := client.Requests.Search(context.Background(), SearchOptions{Query: "x"}); !errors.As(err, &timeout) || timeout.After >= 250*time.Millisecond {
@@ -596,22 +575,15 @@ func TestASlowTokenRefreshInsideASearchEndsAtItsDeadline(t *testing.T) {
 		case r.URL.Query().Get("cursor") != "":
 			w.WriteHeader(http.StatusUnauthorized)
 			fmt.Fprint(w, `{"error":"Invalid token"}`)
-		case strings.HasSuffix(r.URL.Path, "/count"):
-			fmt.Fprint(w, `{"count":2,"exact":false,"cursor":"c1"}`)
 		default:
-			w.Header().Set("X-Search-Complete", "false")
-			w.Header().Set("X-Search-Cursor", "c1")
-			fmt.Fprint(w, `[{"id":"r1"}]`)
+			writeFirstPage(w, r)
 		}
 	}))
 	defer server.Close()
 	defer close(release)
 	agentClient := func(timeout time.Duration) *Client {
-		client, err := New(WithAPIKey("unused"), WithBaseURL(server.URL), WithTimeout(timeout),
+		client := newTestClient(t, server.URL, WithTimeout(timeout),
 			WithAgentFile(filepath.Join(t.TempDir(), "agent.json")))
-		if err != nil {
-			t.Fatal(err)
-		}
 		client.tokens = client.newTokenSource(agentfile.Claimed, agentfile.Slot{RegistrationID: "reg_1", IdentityAssertion: "assertion"})
 		return client
 	}
@@ -668,16 +640,13 @@ func TestAHeldCallThatStallsDoesNotHoldUpTheWait(t *testing.T) {
 		{"repeated with a renewed token", true, 4 * time.Second, 2, 850 * time.Millisecond},
 	} {
 		lists.Store(0)
-		client, err := New(WithAPIKey("whcc_test"), WithBaseURL(server.URL), WithTimeout(tc.clientTimeout),
+		client := newTestClient(t, server.URL, WithTimeout(tc.clientTimeout),
 			WithAgentFile(filepath.Join(t.TempDir(), "agent.json")))
-		if err != nil {
-			t.Fatal(err)
-		}
 		if tc.agent {
 			client.tokens = client.newTokenSource(agentfile.Claimed, agentfile.Slot{RegistrationID: "reg_1", IdentityAssertion: "assertion"})
 		}
 		started := time.Now()
-		_, err = client.Requests.WaitFor(context.Background(), "acme", WaitOptions{Timeout: 100 * time.Millisecond})
+		_, err := client.Requests.WaitFor(context.Background(), "acme", WaitOptions{Timeout: 100 * time.Millisecond})
 		if took := time.Since(started); !errors.Is(err, ErrTimeout) || took > tc.most || lists.Load() != tc.calls {
 			t.Errorf("%s: %v after %s and %d calls", tc.name, err, took, lists.Load())
 		}
@@ -759,16 +728,14 @@ func TestAWaitNamesTheFailureBeforeACallItsEndCutShort(t *testing.T) {
 				}))
 				defer server.Close()
 				defer close(over)
-				options := []Option{WithAPIKey("unused"), WithBaseURL(server.URL), WithHTTPClient(server.Client()), WithTimeout(time.Second), WithLongPoll(false), WithAgentFile(filepath.Join(t.TempDir(), "agent.json"))}
+				options := []Option{WithHTTPClient(server.Client()), WithTimeout(time.Second), WithLongPoll(false), WithAgentFile(filepath.Join(t.TempDir(), "agent.json"))}
 				if tc.retries {
 					options = append(options, WithRetry(RetryOptions{MaxAttempts: 2, Backoff: 5 * time.Millisecond}))
 				}
-				client, err := New(options...)
-				if err != nil {
-					t.Fatal(err)
-				}
+				client := newTestClient(t, server.URL, options...)
 				client.tokens = client.newTokenSource(agentfile.Claimed, agentfile.Slot{RegistrationID: "reg_1", IdentityAssertion: "assertion"})
 				const timeout, poll = 300 * time.Millisecond, 10 * time.Millisecond
+				var err error
 				if helper {
 					_, err = client.CaptureDuring(t.Context(), func(*Endpoint) error { return nil }, CaptureOptions{Timeout: timeout, PollInterval: poll})
 				} else {
@@ -796,11 +763,8 @@ func TestAFailedCheckLeavesTheQueryOut(t *testing.T) {
 		fmt.Fprint(w, `[{"id":"r1","receivedAt":1}]`)
 	}))
 	defer server.Close()
-	client, err := New(WithAPIKey("whcc_test"), WithBaseURL(server.URL))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = client.Requests.WaitFor(t.Context(), "acme", WaitOptions{Timeout: 100 * time.Millisecond, PollInterval: time.Second,
+	client := newTestClient(t, server.URL)
+	_, err := client.Requests.WaitFor(t.Context(), "acme", WaitOptions{Timeout: 100 * time.Millisecond, PollInterval: time.Second,
 		Match: func(*Request) bool { return false }})
 	// net/http sends the second one again by itself.
 	if lists.Load() < 2 || !strings.Contains(err.Error(), `Get "`+server.URL+`/api/endpoints/acme/requests": EOF`) || len(err.Error()) > 400 {
@@ -841,10 +805,7 @@ func TestHeldCallsThatWaitForAConnectionAreNoRepeats(t *testing.T) {
 		time.Sleep(repeatWithin + 300*time.Millisecond)
 		return (&net.Dialer{}).DialContext(ctx, network, address)
 	}
-	client, err := New(WithAPIKey("whcc_test"), WithBaseURL(server.URL), WithHTTPClient(doer))
-	if err != nil {
-		t.Fatal(err)
-	}
+	client := newTestClient(t, server.URL, WithHTTPClient(doer))
 	failed := make(chan error, 8)
 	for range cap(failed) {
 		go func() {

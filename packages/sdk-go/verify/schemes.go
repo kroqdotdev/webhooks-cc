@@ -27,9 +27,10 @@ import (
 var ErrInvalidPublicKey = errors.New("a whpk_ public key must be the base64 of a 32-byte Ed25519 key")
 
 // lookupHeader reads one header and says whether the request carries it at
-// all, so a header sent empty can be told apart from a missing one. A
-// Headers other than http.Header and Map counts as carrying a header when
-// Get returns something.
+// all, so a header sent empty can be told apart from a missing one. Repeated
+// headers in an http.Header are joined with ", ", as Node.js joins them, and a
+// key that is not in canonical form is still found. A Headers other than
+// http.Header and Map counts as carrying a header when Get returns something.
 func lookupHeader(headers Headers, name string) (string, bool) {
 	switch h := headers.(type) {
 	case nil:
@@ -194,8 +195,6 @@ func hubspotVersion(version string) string {
 	}
 	return "v1"
 }
-
-func hubspotV1(version string) bool { return hubspotVersion(version) == "v1" }
 
 // hubspotLegacy checks HubSpot's x-hubspot-signature. v1 is the hex SHA-256
 // (a plain hash, not an HMAC) of the client secret and the body; v2 is the

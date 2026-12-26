@@ -165,10 +165,10 @@ func TestSubscribeStopsOnClientErrorsAndRetriesServerErrors(t *testing.T) {
 	if err != nil || fmt.Sprint(ids) != "[r1]" || fmt.Sprint(reconnects) != "[1 2]" {
 		t.Errorf("ids %v, err %v, reconnects %v", ids, err, reconnects)
 	}
-	for _, err := range client.Requests.Subscribe(context.Background(), "other", webhookscc.SubscribeOptions{Reconnect: true}) {
-		if !errors.Is(err, webhookscc.ErrUnauthorized) {
-			t.Errorf("err = %v", err)
-		}
+	for _, err = range client.Requests.Subscribe(context.Background(), "other", webhookscc.SubscribeOptions{Reconnect: true}) {
+	}
+	if !errors.Is(err, webhookscc.ErrUnauthorized) {
+		t.Errorf("err = %v", err)
 	}
 }
 

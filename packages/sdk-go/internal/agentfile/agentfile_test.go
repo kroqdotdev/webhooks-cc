@@ -56,7 +56,7 @@ type vectors struct {
 func load(t *testing.T) vectors {
 	t.Helper()
 	var v vectors
-	conformance.Load(t, "agent-credentials.json", &v)
+	conformance.Load(t, "agent-credentials.json", 1, &v)
 	if len(v.Paths) == 0 || len(v.Issuers) == 0 || len(v.Reads) == 0 || len(v.Writes) == 0 {
 		t.Fatal("agent-credentials.json has an empty section")
 	}

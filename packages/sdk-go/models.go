@@ -22,15 +22,8 @@ type Headers map[string]string
 
 // Get returns the value of the header name, in any case, or "".
 func (h Headers) Get(name string) string {
-	if value, ok := h[name]; ok {
-		return value
-	}
-	for key, value := range h {
-		if strings.EqualFold(key, name) {
-			return value
-		}
-	}
-	return ""
+	value, _ := h.Lookup(name)
+	return value
 }
 
 // Lookup returns the value of the header name, in any case, and whether it is present.
@@ -185,31 +178,16 @@ func (r *Request) UnmarshalJSON(data []byte) error {
 			r.EmailFields[name] = fields.str(name)
 		}
 	}
-	if email := o.raw("email"); isJSONObject(email) {
-		r.Email = new(EmailCapture)
-		if err := json.Unmarshal(email, r.Email); err != nil {
-			return err
-		}
+	if err := o.optional("email", &r.Email); err != nil {
+		return err
 	}
-	if extracts := o.raw("extracts"); isJSONObject(extracts) {
-		r.Extracts = new(EmailExtracts)
-		if err := json.Unmarshal(extracts, r.Extracts); err != nil {
-			return err
-		}
+	if err := o.optional("extracts", &r.Extracts); err != nil {
+		return err
 	}
-	if parsed := o.raw("parsed"); isJSONObject(parsed) {
-		r.Parsed = new(ParsedEmail)
-		if err := json.Unmarshal(parsed, r.Parsed); err != nil {
-			return err
-		}
+	if err := o.optional("parsed", &r.Parsed); err != nil {
+		return err
 	}
-	if live := o.raw("liveResponse"); isJSONObject(live) {
-		r.LiveResponse = new(LiveResponse)
-		if err := json.Unmarshal(live, r.LiveResponse); err != nil {
-			return err
-		}
-	}
-	return nil
+	return o.optional("liveResponse", &r.LiveResponse)
 }
 
 // MarshalJSON writes the request in the API's shape, so UnmarshalJSON reads
@@ -252,9 +230,6 @@ func (r Request) MarshalJSON() ([]byte, error) {
 // emailFieldValuesJSON is a request's field values in the API's shape, null
 // for a field that found nothing.
 func emailFieldValuesJSON(fields map[string]string) map[string]*string {
-	if fields == nil {
-		return nil
-	}
 	out := make(map[string]*string, len(fields))
 	for name, value := range fields {
 		out[name] = nonEmpty(value)
@@ -391,11 +366,11 @@ func (e *EmailCapture) UnmarshalJSON(data []byte) error {
 	}
 	*e = EmailCapture{
 		Subject:      o.str("subject"),
-		From:         o.addresses("from"),
-		To:           o.addresses("to"),
-		Cc:           o.addresses("cc"),
-		ReplyTo:      o.addresses("replyTo"),
-		Sender:       o.addresses("sender"),
+		From:         objects[EmailAddress](o, "from"),
+		To:           objects[EmailAddress](o, "to"),
+		Cc:           objects[EmailAddress](o, "cc"),
+		ReplyTo:      objects[EmailAddress](o, "replyTo"),
+		Sender:       objects[EmailAddress](o, "sender"),
 		Date:         o.str("date"),
 		MessageID:    o.str("messageId"),
 		InReplyTo:    o.strList("inReplyTo"),
@@ -408,14 +383,7 @@ func (e *EmailCapture) UnmarshalJSON(data []byte) error {
 		Stored:       o.boolean("stored"),
 		Raw:          bytes.Clone(data),
 	}
-	for _, item := range o.array("attachments") {
-		if isJSONObject(item) {
-			var attachment EmailAttachment
-			if err := json.Unmarshal(item, &attachment); err == nil {
-				e.Attachments = append(e.Attachments, attachment)
-			}
-		}
-	}
+	e.Attachments = objects[EmailAttachment](o, "attachments")
 	for _, key := range []string{"auth", "spam", "smtp"} {
 		if value := o.raw(key); isJSONObject(value) {
 			switch key {
@@ -668,13 +636,7 @@ func (p *ResponsePreview) UnmarshalJSON(data []byte) error {
 	if rule := o.object("rule"); rule != nil {
 		p.Rule = &PreviewRule{Index: int(rule.num("index")), Name: rule.str("name")}
 	}
-	if response := o.raw("response"); isJSONObject(response) {
-		p.Response = new(MockResponse)
-		if err := json.Unmarshal(response, p.Response); err != nil {
-			return err
-		}
-	}
-	return nil
+	return o.optional("response", &p.Response)
 }
 
 // MarshalJSON writes the preview in the API's shape, so UnmarshalJSON reads
@@ -1373,36 +1335,18 @@ func (e *Endpoint) UnmarshalJSON(data []byte) error {
 			}
 		}
 	}
-	if mock := o.raw("mockResponse"); isJSONObject(mock) {
-		e.MockResponse = new(MockResponse)
-		if err := json.Unmarshal(mock, e.MockResponse); err != nil {
-			return err
-		}
+	if err := o.optional("mockResponse", &e.MockResponse); err != nil {
+		return err
 	}
-	for _, item := range o.array("responseRules") {
-		var rule ResponseRule
-		if isJSONObject(item) && json.Unmarshal(item, &rule) == nil {
-			e.ResponseRules = append(e.ResponseRules, rule)
-		}
-	}
-	for _, item := range o.array("emailFields") {
-		var field EmailField
-		if isJSONObject(item) && json.Unmarshal(item, &field) == nil {
-			e.EmailFields = append(e.EmailFields, field)
-		}
-	}
+	e.ResponseRules = objects[ResponseRule](o, "responseRules")
+	e.EmailFields = objects[EmailField](o, "emailFields")
 	if days, ok := o.numOK("retentionDays"); ok {
 		value := int(days)
 		e.RetentionDays = &value
 	}
 	e.RetentionCapDays = int(o.num("retentionCapDays"))
 	e.DeleteAfterDelivery = o.optBool("deleteAfterDelivery")
-	for _, item := range o.array("layouts") {
-		var layout Layout
-		if isJSONObject(item) && json.Unmarshal(item, &layout) == nil {
-			e.Layouts = append(e.Layouts, layout)
-		}
-	}
+	e.Layouts = objects[Layout](o, "layouts")
 	e.LayoutsCap = int(o.num("layoutsCap"))
 	return nil
 }
@@ -1718,6 +1662,14 @@ func (o rawObject) boolean(key string) bool {
 	return bytes.Equal(bytes.TrimSpace(o[key]), []byte("true"))
 }
 
+// boolOr is the boolean at key, or fallback when there is none.
+func (o rawObject) boolOr(key string, fallback bool) bool {
+	if value := o.optBool(key); value != nil {
+		return *value
+	}
+	return fallback
+}
+
 func (o rawObject) optBool(key string) *bool {
 	switch string(bytes.TrimSpace(o[key])) {
 	case "true":
@@ -1768,30 +1720,34 @@ func (o rawObject) strList(key string) []string {
 	return out
 }
 
-func (o rawObject) addresses(key string) []EmailAddress {
-	var out []EmailAddress
+// objects reads an array of objects, leaving out what is not one or does not
+// decode; nil when none is left.
+func objects[T any](o rawObject, key string) []T {
+	var out []T
 	for _, raw := range o.array(key) {
-		var address EmailAddress
-		if isJSONObject(raw) && json.Unmarshal(raw, &address) == nil {
-			out = append(out, address)
+		var value T
+		if isJSONObject(raw) && json.Unmarshal(raw, &value) == nil {
+			out = append(out, value)
 		}
 	}
 	return out
 }
 
+// optional decodes the object at key into target, and leaves target alone
+// when there is no object there.
+func (o rawObject) optional(key string, target any) error {
+	if raw := o.raw(key); isJSONObject(raw) {
+		return json.Unmarshal(raw, target)
+	}
+	return nil
+}
+
 func (o rawObject) teams(key string) []TeamShare {
-	items := o.array(key)
-	if items == nil {
-		return nil
+	shares := objects[TeamShare](o, key)
+	if shares == nil && o.array(key) != nil {
+		return []TeamShare{}
 	}
-	out := []TeamShare{}
-	for _, raw := range items {
-		var share TeamShare
-		if isJSONObject(raw) && json.Unmarshal(raw, &share) == nil {
-			out = append(out, share)
-		}
-	}
-	return out
+	return shares
 }
 
 func isJSONObject(raw json.RawMessage) bool {

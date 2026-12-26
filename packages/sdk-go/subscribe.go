@@ -73,7 +73,7 @@ func (s *RequestsService) Subscribe(ctx context.Context, slug string, opts Subsc
 			maxAttempts: opts.MaxReconnectAttempts,
 			backoff:     durationOr(opts.ReconnectBackoff, defaultReconnectBackoff),
 			idle:        opts.IdleTimeout,
-			seen:        newRecentIDs(streamDedupWindow),
+			seen:        &recentIDs{ids: map[string]bool{}},
 		}
 		if stream.maxAttempts <= 0 {
 			stream.maxAttempts = defaultReconnectAttempts
@@ -369,26 +369,18 @@ func streamRequest(data string) *Request {
 	return &request
 }
 
-// recentIDs remembers the last capacity ids, oldest evicted first.
+// recentIDs remembers the last streamDedupWindow ids, oldest evicted first.
 type recentIDs struct {
 	ids   map[string]bool
 	order []string
-	limit int
-}
-
-func newRecentIDs(limit int) *recentIDs {
-	return &recentIDs{ids: map[string]bool{}, limit: max(1, limit)}
 }
 
 func (r *recentIDs) has(id string) bool { return r.ids[id] }
 
 func (r *recentIDs) add(id string) {
-	if r.ids[id] {
-		return
-	}
 	r.ids[id] = true
 	r.order = append(r.order, id)
-	if len(r.order) > r.limit {
+	if len(r.order) > streamDedupWindow {
 		delete(r.ids, r.order[0])
 		r.order = r.order[1:]
 	}

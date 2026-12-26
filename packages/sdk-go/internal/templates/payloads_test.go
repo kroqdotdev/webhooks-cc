@@ -9,15 +9,12 @@ import (
 
 // buildSample builds a provider's sample payload directly, so these tests do
 // not depend on the template lists in templates.go.
-func buildSample(t *testing.T, provider, template, event string) (map[string]any, built) {
+func buildSample(t *testing.T, provider, template string) (map[string]any, built) {
 	t.Helper()
-	if event == "" {
-		event = template
-	}
 	out, err := buildPayload(payloadContext{
 		provider: provider,
 		template: template,
-		event:    event,
+		event:    template,
 		nowSec:   1767225600,
 		nowISO:   "2026-01-01T00:00:00.000Z",
 	})
@@ -50,7 +47,7 @@ func dig(value any, path ...string) any {
 
 func TestStripePayloadShapes(t *testing.T) {
 	for _, template := range []string{"payment_intent.succeeded", "checkout.session.completed", "invoice.paid"} {
-		body, out := buildSample(t, "stripe", template, "")
+		body, out := buildSample(t, "stripe", template)
 		if out.contentType != "application/json; charset=utf-8" {
 			t.Errorf("%s content-type = %q", template, out.contentType)
 		}
@@ -58,7 +55,7 @@ func TestStripePayloadShapes(t *testing.T) {
 			t.Errorf("%s api_version = %v", template, body["api_version"])
 		}
 	}
-	body, _ := buildSample(t, "stripe", "invoice.paid", "")
+	body, _ := buildSample(t, "stripe", "invoice.paid")
 	invoice := dig(body, "data", "object").(map[string]any)
 	if invoice["status"] != "paid" || invoice["amount_paid"] != float64(2000) {
 		t.Errorf("invoice = %v", invoice)
@@ -67,7 +64,7 @@ func TestStripePayloadShapes(t *testing.T) {
 		!strings.HasPrefix(dig(invoice, "parent", "subscription_details", "subscription").(string), "sub_") {
 		t.Errorf("invoice parent = %v", invoice["parent"])
 	}
-	thin, out := buildSample(t, "stripe", "v1.billing.meter.error_report_triggered", "")
+	thin, out := buildSample(t, "stripe", "v1.billing.meter.error_report_triggered")
 	if out.contentType != "application/json; charset=utf-8" {
 		t.Errorf("thin content-type = %q", out.contentType)
 	}
@@ -85,7 +82,7 @@ func TestStripePayloadShapes(t *testing.T) {
 }
 
 func TestGitHubHookHeaders(t *testing.T) {
-	body, out := buildSample(t, "github", "ping", "")
+	body, out := buildSample(t, "github", "ping")
 	hookID := out.headers["x-github-hook-id"]
 	if hookID == "" || jsonNumber(body["hook_id"]) != hookID || jsonNumber(dig(body, "hook", "id")) != hookID {
 		t.Errorf("hook id header %q, body %v / %v", hookID, body["hook_id"], dig(body, "hook", "id"))
@@ -111,7 +108,7 @@ func jsonNumber(value any) string {
 
 func TestSquareDataIDIsTheAffectedObjectsID(t *testing.T) {
 	for _, template := range []string{"payment.created", "payment.updated", "refund.created"} {
-		body, _ := buildSample(t, "square", template, "")
+		body, _ := buildSample(t, "square", template)
 		kind, _ := dig(body, "data", "type").(string)
 		id, _ := dig(body, "data", "id").(string)
 		if id == "" || id != dig(body, "data", "object", kind, "id") {
@@ -121,14 +118,14 @@ func TestSquareDataIDIsTheAffectedObjectsID(t *testing.T) {
 }
 
 func TestMetaPayloadShapes(t *testing.T) {
-	body, _ := buildSample(t, "meta", "whatsapp.messages", "")
+	body, _ := buildSample(t, "meta", "whatsapp.messages")
 	value := dig(body["entry"].([]any)[0], "changes").([]any)[0].(map[string]any)["value"]
 	contact := dig(value, "contacts").([]any)[0].(map[string]any)
 	message := dig(value, "messages").([]any)[0].(map[string]any)
 	if contact["wa_id"] != "15551234567" || !strings.HasPrefix(contact["user_id"].(string), "US.") || message["from_user_id"] != contact["user_id"] {
 		t.Errorf("whatsapp contact %v, message %v", contact, message)
 	}
-	body, _ = buildSample(t, "meta", "instagram.comments", "")
+	body, _ = buildSample(t, "meta", "instagram.comments")
 	value = dig(body["entry"].([]any)[0], "changes").([]any)[0].(map[string]any)["value"]
 	if dig(value, "from", "username") != "acme_fan" || dig(value, "media", "media_product_type") != "FEED" {
 		t.Errorf("instagram comment = %v", value)
@@ -136,7 +133,7 @@ func TestMetaPayloadShapes(t *testing.T) {
 }
 
 func TestLemonSqueezyPayloadShape(t *testing.T) {
-	body, _ := buildSample(t, "lemonsqueezy", "subscription_created", "")
+	body, _ := buildSample(t, "lemonsqueezy", "subscription_created")
 	if dig(body, "meta", "test_mode") != true || dig(body, "meta", "webhook_id") == nil {
 		t.Errorf("meta = %v", body["meta"])
 	}
@@ -152,28 +149,28 @@ func TestLemonSqueezyPayloadShape(t *testing.T) {
 	if dig(data, "links", "self") != "https://api.lemonsqueezy.com/v1/subscriptions/"+id {
 		t.Errorf("links = %v", data["links"])
 	}
-	order, _ := buildSample(t, "lemonsqueezy", "order_created", "")
+	order, _ := buildSample(t, "lemonsqueezy", "order_created")
 	if dig(order, "data", "attributes", "order_number") == nil {
 		t.Error("order has no order_number")
 	}
 }
 
 func TestCoinbaseRazorpayCalShapes(t *testing.T) {
-	body, _ := buildSample(t, "coinbase-commerce", "charge:confirmed", "")
+	body, _ := buildSample(t, "coinbase-commerce", "charge:confirmed")
 	if body["attempt_number"] != float64(1) || dig(body, "event", "resource") != "event" || dig(body, "event", "data", "resource") != "charge" || dig(body, "event", "data", "id") == nil {
 		t.Errorf("coinbase = %v", body)
 	}
-	failed, _ := buildSample(t, "razorpay", "payment.failed", "")
+	failed, _ := buildSample(t, "razorpay", "payment.failed")
 	payment := dig(failed, "payload", "payment", "entity").(map[string]any)
 	if payment["status"] != "failed" || payment["error_code"] != "BAD_REQUEST_ERROR" || payment["captured"] != false || payment["error_reason"] != "card_declined" {
 		t.Errorf("failed payment = %v", payment)
 	}
-	paid, _ := buildSample(t, "razorpay", "order.paid", "")
+	paid, _ := buildSample(t, "razorpay", "order.paid")
 	contains, _ := json.Marshal(paid["contains"])
 	if string(contains) != `["payment","order"]` || dig(paid, "payload", "order", "entity", "entity") != "order" {
 		t.Errorf("order.paid = %v", paid)
 	}
-	cancelled, _ := buildSample(t, "cal", "BOOKING_CANCELLED", "")
+	cancelled, _ := buildSample(t, "cal", "BOOKING_CANCELLED")
 	payload := cancelled["payload"].(map[string]any)
 	if payload["status"] != "CANCELLED" || payload["iCalUID"] != payload["uid"].(string)+"@Cal.com" || payload["bookingId"] == nil {
 		t.Errorf("cal payload = %v", payload)
@@ -181,29 +178,29 @@ func TestCoinbaseRazorpayCalShapes(t *testing.T) {
 }
 
 func TestIntercomItemFollowsTopic(t *testing.T) {
-	contact, _ := buildSample(t, "intercom", "contact.user.created", "")
+	contact, _ := buildSample(t, "intercom", "contact.user.created")
 	if dig(contact, "data", "item", "type") != "contact" || dig(contact, "data", "item", "role") != "user" {
 		t.Errorf("contact item = %v", dig(contact, "data", "item"))
 	}
-	conversation, _ := buildSample(t, "intercom", "conversation.user.created", "")
+	conversation, _ := buildSample(t, "intercom", "conversation.user.created")
 	if dig(conversation, "data", "item", "type") != "conversation" || conversation["delivery_attempts"] != float64(1) || !strings.HasPrefix(conversation["id"].(string), "notif_") {
 		t.Errorf("conversation = %v", conversation)
 	}
 }
 
 func TestHubSpotNotificationShape(t *testing.T) {
-	change, _ := buildSample(t, "hubspot", "contact.propertyChange", "")
+	change, _ := buildSample(t, "hubspot", "contact.propertyChange")
 	if change["propertyName"] != "lifecyclestage" || change["propertyValue"] != "customer" || change["changeSource"] != "CRM" || change["appId"] == nil {
 		t.Errorf("propertyChange = %v", change)
 	}
-	creation, _ := buildSample(t, "hubspot", "contact.creation", "")
+	creation, _ := buildSample(t, "hubspot", "contact.creation")
 	if _, ok := creation["propertyName"]; ok || creation["changeFlag"] != "NEW" {
 		t.Errorf("creation = %v", creation)
 	}
 }
 
 func TestMailgunPayloadShape(t *testing.T) {
-	failed, _ := buildSample(t, "mailgun", "failed", "")
+	failed, _ := buildSample(t, "mailgun", "failed")
 	data := failed["event-data"].(map[string]any)
 	if data["severity"] != "permanent" || data["reason"] != "bounce" || data["log-level"] != "error" || dig(data, "delivery-status", "code") != float64(550) {
 		t.Errorf("failed = %v", data)
@@ -220,7 +217,7 @@ func TestMailgunPayloadShape(t *testing.T) {
 }
 
 func TestCalendlyPayloadShape(t *testing.T) {
-	canceled, _ := buildSample(t, "calendly", "invitee.canceled", "")
+	canceled, _ := buildSample(t, "calendly", "invitee.canceled")
 	if canceled["created_by"] == nil {
 		t.Error("no created_by")
 	}
@@ -228,11 +225,11 @@ func TestCalendlyPayloadShape(t *testing.T) {
 	if invitee["status"] != "canceled" || dig(invitee, "cancellation", "canceler_type") != "invitee" || invitee["uri"] == nil {
 		t.Errorf("canceled invitee = %v", invitee)
 	}
-	created, _ := buildSample(t, "calendly", "invitee.created", "")
+	created, _ := buildSample(t, "calendly", "invitee.created")
 	if _, ok := created["payload"].(map[string]any)["cancellation"]; ok {
 		t.Error("a created invitee has a cancellation")
 	}
-	routing, _ := buildSample(t, "calendly", "routing_form_submission.created", "")
+	routing, _ := buildSample(t, "calendly", "routing_form_submission.created")
 	if dig(routing, "payload", "submitter_type") != "Invitee" || dig(routing, "payload", "result", "type") != "event_type" {
 		t.Errorf("routing = %v", routing["payload"])
 	}
@@ -240,16 +237,16 @@ func TestCalendlyPayloadShape(t *testing.T) {
 
 func TestMuxPayloadShape(t *testing.T) {
 	for _, template := range []string{"video.asset.created", "video.asset.ready", "video.upload.asset_created"} {
-		body, _ := buildSample(t, "mux", template, "")
+		body, _ := buildSample(t, "mux", template)
 		if dig(body, "data", "id") != dig(body, "object", "id") || dig(body, "environment", "name") != "Production" {
 			t.Errorf("%s = %v", template, body)
 		}
 	}
-	upload, _ := buildSample(t, "mux", "video.upload.asset_created", "")
+	upload, _ := buildSample(t, "mux", "video.upload.asset_created")
 	if dig(upload, "object", "type") != "upload" || dig(upload, "data", "asset_id") == nil {
 		t.Errorf("upload = %v", upload)
 	}
-	ready, _ := buildSample(t, "mux", "video.asset.ready", "")
+	ready, _ := buildSample(t, "mux", "video.asset.ready")
 	if dig(ready, "data", "duration") != 23.84 {
 		t.Errorf("ready = %v", ready["data"])
 	}
