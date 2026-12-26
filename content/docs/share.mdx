@@ -167,7 +167,7 @@ Add it, then run the same command again. It says how far the domain is: the reco
 
 - Use a subdomain. A CNAME record cannot sit on a bare domain such as `example.com`.
 - On Cloudflare, set the record to DNS only (grey cloud), not proxied.
-- If the domain has CAA records, they must allow `ssl.com`, which issues the certificate.
+- If the domain has CAA records, they must allow one of the issuers Cloudflare uses for the certificate: Let's Encrypt, Google Trust Services or SSL.com.
 - A name has one domain. The CNAME target is the same for every domain of your account, or of a team.
 - A dev server or framework setting that lists `*.sharehooks.cc` or your name (allowed hosts, trusted or allowed origins; see the [framework guides](#frameworks)) needs your own domain listed too, since your app sees it as the forwarded host.
 

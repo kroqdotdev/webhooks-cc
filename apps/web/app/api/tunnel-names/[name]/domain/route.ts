@@ -18,7 +18,7 @@ async function change(
   params: Promise<{ name: string }>,
   domain: string | null
 ): Promise<Response> {
-  if (!tunnelConfig() || !customHostnamesOn()) return sharingOff();
+  if (!tunnelConfig() || (domain !== null && !customHostnamesOn())) return sharingOff();
   const auth = await authenticateRequestRequireUser(request);
   if (!auth.success) return auth.response;
   const name = (await params).name.toLowerCase();

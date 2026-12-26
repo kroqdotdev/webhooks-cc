@@ -1,4 +1,5 @@
 import { serverEnv } from "@/lib/env";
+import { reportError } from "@/lib/observability";
 
 /*
  * Custom hostnames on the preview zone (Cloudflare for SaaS): Cloudflare
@@ -61,7 +62,17 @@ export async function addHostname(domain: string): Promise<{ active: boolean }> 
   return { active: host.status === "active" && host.ssl?.status === "active" };
 }
 
+/**
+ * Stops Cloudflare serving the domain. Never throws: a name lets go of its
+ * domain whatever Cloudflare answers. One left there shows no preview, and
+ * setting the domain again takes it up.
+ */
 export async function removeHostname(domain: string): Promise<void> {
-  const host = await find(domain);
-  if (host) await cloudflare(`/${host.id}`, "DELETE");
+  if (!customHostnamesOn()) return;
+  try {
+    const host = await find(domain);
+    if (host) await cloudflare(`/${host.id}`, "DELETE");
+  } catch (error) {
+    reportError("Failed to remove a custom hostname from Cloudflare", error);
+  }
 }

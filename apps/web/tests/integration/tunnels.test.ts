@@ -346,6 +346,7 @@ describe("edge routes", () => {
 
   it("shows a kept name at its account's own domain, proved by a CNAME of that account", async () => {
     const { resolveReportTarget } = await import("@/lib/abuse/targets");
+    const { domainOfName } = await import("@/lib/tunnels/domains");
     const domain = `preview-${ts}.example.com`;
     const cnames = new Map<string, string>();
     vi.spyOn(Resolver.prototype, "resolveCname").mockImplementation(async (host) => {
@@ -357,6 +358,7 @@ describe("edge routes", () => {
     const hostnames = new Map<string, { id: string; hostname: string; status: string }>();
     const ssl = { status: "initializing" };
     const forgotten: string[] = [];
+    let down = false;
     const realFetch = globalThis.fetch;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = new URL(input instanceof Request ? input.url : input);
@@ -365,6 +367,7 @@ describe("edge routes", () => {
         return Response.json({});
       }
       if (url.hostname !== "api.cloudflare.com") return realFetch(input, init);
+      if (down) return Response.json({ success: false }, { status: 503 });
       const answer = (result: unknown) => Response.json({ success: true, result });
       if (init?.method === "POST") {
         const { hostname } = JSON.parse(init.body as string) as { hostname: string };
@@ -459,6 +462,24 @@ describe("edge routes", () => {
       expect(await two.clear()).toBe(200);
       expect(hostnames.size).toBe(0);
       await admin.from("teams").update({ subscription_status: "active" }).eq("id", team);
+
+      // A member may not move it off the owner's team name to their own.
+      const member = await keep();
+      await admin
+        .from("team_members")
+        .insert({ team_id: team, user_id: member.id, role: "member" });
+      await admin.from("tunnel_names").update({ team_id: team }).eq("name", member.name);
+      expect(await two.put(domain)).toMatchObject({ status: "active" });
+      expect((await member.put(domain)).code).toBe(403);
+      expect(await domainOfName(two.name)).toBe(domain);
+
+      // It comes off whatever Cloudflare answers; set again, it takes up the
+      // hostname left there.
+      down = true;
+      expect(await two.clear()).toBe(200);
+      expect(await domainOfName(two.name)).toBeNull();
+      down = false;
+      expect(hostnames.size).toBe(1);
 
       // A name that goes takes its domain along: released, or with its team
       // or account.

@@ -517,16 +517,21 @@ export async function releaseName(
   const admin = createAdminClient();
   const { data: row, error } = await admin
     .from("tunnel_names")
-    .select("user_id, team_id, domain")
+    .select("user_id, team_id")
     .eq("name", name)
     .maybeSingle();
   if (error) throw error;
   if (!row) return { error: NAME_NOT_FOUND, status: 404 };
   const refusal = await nameManageRefusal(userId, row, teamIds, null);
   if (refusal) return refusal;
-  if (row.domain) await removeHostname(row.domain);
-  const { error: deleteError } = await admin.from("tunnel_names").delete().eq("name", name);
+  const { data: gone, error: deleteError } = await admin
+    .from("tunnel_names")
+    .delete()
+    .eq("name", name)
+    .select("domain")
+    .maybeSingle();
   if (deleteError) throw deleteError;
+  if (gone?.domain) await removeHostname(gone.domain);
   await stopShares({ name }, "released");
   return { ok: true };
 }

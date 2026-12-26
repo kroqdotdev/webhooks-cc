@@ -40,12 +40,22 @@ async function manageableName(userId: string, teamIds: string[], name: string) {
   return (await nameManageRefusal(userId, row, teamIds, null)) ?? row;
 }
 
-async function store(name: string, domain: string | null): Promise<void> {
-  const { error } = await createAdminClient()
+/** False when the name changed hands or domain since `row` was read. */
+async function store(
+  name: string,
+  row: { user_id: string; domain: string | null },
+  domain: string | null
+): Promise<boolean> {
+  const update = createAdminClient()
     .from("tunnel_names")
     .update({ domain })
-    .eq("name", name);
+    .eq("name", name)
+    .eq("user_id", row.user_id);
+  const { data, error } = await (
+    row.domain ? update.eq("domain", row.domain) : update.is("domain", null)
+  ).select("name");
   if (error) throw error;
+  return data.length > 0;
 }
 
 /**
@@ -75,13 +85,21 @@ export async function setNameDomain(
 
   const { active } = await addHostname(domain);
   if (row.domain !== domain) {
-    // Another name had it: the record now names this account, so it moves.
-    const { error } = await createAdminClient()
+    // Another name has it: the record now names this account, so it moves,
+    // unless that name is a team's and not this member's to change.
+    const { data: holder, error } = await createAdminClient()
       .from("tunnel_names")
-      .update({ domain: null })
-      .eq("domain", domain);
+      .select("name, user_id, team_id, domain")
+      .eq("domain", domain)
+      .maybeSingle();
     if (error) throw error;
-    await store(name, domain);
+    if (holder) {
+      const refusal = await nameManageRefusal(userId, holder, plan.teamIds, null);
+      if (refusal?.status === 403) return refusal;
+      await store(holder.name, holder, null);
+    }
+    if (!(await store(name, row, domain)))
+      return { error: "That name changed in the meantime. Try again.", status: 409 };
     if (row.domain) await removeHostname(row.domain);
   }
   return { domain, cname, status: active ? "active" : "pending" };
@@ -95,11 +113,8 @@ export async function clearNameDomain(
 ): Promise<{ ok: true } | NameRefusal> {
   const row = await manageableName(userId, teamIds, name);
   if ("error" in row) return row;
-  if (row.domain) {
-    // Cloudflare first: a failure leaves the name's domain to try again with.
-    await removeHostname(row.domain);
-    await store(name, null);
-  }
+  // Not when it moved to another name meanwhile, which needs it there.
+  if (row.domain && (await store(name, row, null))) await removeHostname(row.domain);
   return { ok: true };
 }
 
