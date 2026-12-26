@@ -3723,7 +3723,9 @@ export function registerTools(
       url: httpUrlSchema
         .nullable()
         .optional()
-        .describe("https URL on a public host name, or null to remove it (forwarding must be off)"),
+        .describe(
+          "https URL on a public host name, or null to delete the destination with its settings and signing secret (forwarding must be off)"
+        ),
       enabled: z
         .boolean()
         .optional()

@@ -140,6 +140,15 @@ export class TooManyDestinationsError extends Error {
   }
 }
 
+/** Thrown when a cleared forwardUrl could mean more than one destination. */
+export class SeveralDestinationsError extends Error {
+  constructor() {
+    super(
+      "This endpoint has more than one destination that sends to a URL, so forwardUrl: null cannot tell which to remove. Remove one with DELETE /api/endpoints/{slug}/destinations/{id}."
+    );
+  }
+}
+
 const COLUMNS =
   "id, endpoint_id, position, name, enabled, url, secret_encrypted, http, email, format, filter, body_template, message_template, headers_encrypted, append_path, retry_seconds, keep_order, sent_field, throttle_seconds, delay_seconds, last_queued_at, legacy_role, created_at, updated_at, mailgun_key_encrypted, attachments, config, drop_secret_encrypted";
 
@@ -651,8 +660,9 @@ export interface LegacyForwarding {
 /**
  * Applies the old forward* fields to the primary destination: made on the
  * first URL (switched off until forwardEnabled says otherwise, as before),
- * changed after that. A null URL switches it off and keeps it, so its secret
- * and log stay.
+ * changed after that. Null or empty removes it (a destination always has a
+ * URL) while it is the only one: beside others, a repeated request would find
+ * the next one in its place and remove that too.
  */
 export async function applyLegacyForwarding(
   endpointId: string,
@@ -696,10 +706,13 @@ export async function applyLegacyForwarding(
   }
   if (url === null || url === "") {
     if (fields.forwardEnabled) throw new Error("Add a URL before turning forwarding on.");
-    changes.enabled = false;
-  } else if (url !== undefined) {
-    changes.url = url;
+    if (destinations.filter((destination) => primaryDestination([destination])).length > 1) {
+      throw new SeveralDestinationsError();
+    }
+    await deleteDestination(endpointId, primary.id);
+    return;
   }
+  if (url !== undefined) changes.url = url;
   await updateDestination(endpointId, primary.id, changes);
 }
 

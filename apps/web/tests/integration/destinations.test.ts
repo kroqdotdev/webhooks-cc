@@ -606,6 +606,19 @@ describe("destinations through the API: formats and their configs", () => {
       format: "json",
       role: "forward",
     });
+    // Clearing it could mean either of two URLs: refused, and nothing changes.
+    const other = await createDestination(e.id, { url: `${base}/other` });
+    const clear = { forwardEnabled: false, forwardUrl: null };
+    const both = await listDestinations(e.id);
+    expect((await call("PATCH", `/endpoints/${e.slug}`, clear)).status).toBe(409);
+    expect(await listDestinations(e.id)).toEqual(both);
+    // With one it removes that one, and again changes nothing.
+    await deleteDestination(e.id, other.id);
+    for (let i = 0; i < 2; i++) {
+      const cleared = await call("PATCH", `/endpoints/${e.slug}`, clear);
+      expect(await cleared.json()).toMatchObject(clear);
+      expect((await listDestinations(e.id)).map((d) => d.id)).toEqual([sheets.id]);
+    }
   });
 
   it("moves the forward role off a destination that becomes a Sheets one, for good", async () => {
