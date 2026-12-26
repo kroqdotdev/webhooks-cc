@@ -167,7 +167,7 @@ Names past your plan's count are kept, oldest first counted, but nothing can be 
 
 Data is what passes through your shares both ways (what visitors download and what they upload, WebSockets included), counted per calendar month in UTC. Your plan is the best of your own plan and any subscribed team you belong to. When the month's data runs out, your previews show "This preview is paused" until the month turns (or you move to a bigger plan), and `whk share` says so. One visitor can move at most 250 MB a day through a share, so a stranger cannot use up your month.
 
-A Free share ends after 2 hours; run `whk share` again for a new one. Each share also has a request rate limit (50 requests a second, with room for a burst of a few hundred for a page load), and each visitor 25 a second.
+A Free share ends after 2 hours; run `whk share` again for a new one. A share takes up to 50 requests a second and each visitor 25 a second, both with room for bursts: a visitor's burst covers a page load of 1,000 files, three times in a row. When a visitor has more than 64 requests in flight, the rest wait their turn for up to 30 seconds instead of being refused. A request that waits longer than that, or that goes past the rate, gets "Too many requests" (429).
 
 ## What visitors see
 

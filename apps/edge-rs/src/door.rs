@@ -6,9 +6,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Instant;
 
-use crate::limits::{ShareLimits, Streams};
+use tokio_util::sync::CancellationToken;
+
+use crate::limits::{SHARE_STREAMS, ShareLimits, Streams};
 use crate::pace::Paces;
 use crate::registry::Account;
+use crate::turns::SHARE_WAITING;
 
 pub struct Door {
     /// The share's id.
@@ -25,7 +28,13 @@ pub struct Door {
     pub streams: Arc<Streams>,
     /// This share's own, so one share cannot take all the account's
     /// (limits.rs, SHARE_STREAMS).
-    pub share_streams: Arc<Streams>,
+    pub share_streams: Streams,
+    /// Requests waiting for their turn (turns.rs): this share's, and the
+    /// account's.
+    pub share_waiting: Streams,
+    pub waiting: Arc<Streams>,
+    /// Set once the share ended: whoever waits stops waiting.
+    pub ended: CancellationToken,
     /// The account's live requests in flight, a pool apart from its
     /// visitors' (relay.rs, LIVE_STREAMS).
     pub live_streams: Arc<Streams>,
@@ -57,7 +66,10 @@ impl Door {
             gate: RwLock::new(gate),
             limits: ShareLimits::new(Instant::now()),
             streams: account.streams,
-            share_streams: Arc::default(),
+            share_streams: Streams::new(SHARE_STREAMS),
+            share_waiting: Streams::new(SHARE_WAITING),
+            waiting: account.waiting,
+            ended: CancellationToken::new(),
             live_streams: account.live_streams,
             paces: account.paces,
             flagged: AtomicBool::new(false),

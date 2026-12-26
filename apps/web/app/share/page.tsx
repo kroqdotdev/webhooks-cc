@@ -85,7 +85,7 @@ const REFUSED = [
   "Web pages only: HTML, CSS, JavaScript, JSON, XML, images, fonts, WebAssembly and text",
   "No videos, audio, documents, archives or downloads; no response over 50 MB",
   "Plain HTTP on the local port; a local HTTPS server is refused",
-  "50 requests a second per share, with room for a page load's burst of a few hundred",
+  "50 requests a second per share and 25 per visitor, with room for bursts like an app loading 1,000 modules at once",
 ];
 
 function planRow(
