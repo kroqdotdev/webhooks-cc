@@ -59,6 +59,7 @@ import {
 } from "@/lib/integrations/sheets";
 import {
   accessToken as googleAccessToken,
+  appendBody,
   appendRows,
   GoogleError,
   googleConfig,
@@ -960,8 +961,8 @@ type SheetsBatchItem = { claim: Claim; rows: string[][] };
  * released or failed here as a single delivery would be). Each admitted
  * delivery is handed to `onItem` as its request loads, so a large batch never
  * holds every request at once. Once `isFull` says so (the batch is full, or
- * out of time) or the others' searches take long, the rest goes back to the
- * queue unread.
+ * out of time), the others' searches take long or the process stops, the rest
+ * goes back to the queue unread.
  */
 async function admitBatch(
   claim: Claim,
@@ -973,7 +974,7 @@ async function admitBatch(
 ): Promise<void> {
   const extra = inQueueOrder(more.filter((row) => row.delivery_id !== claim.delivery_id));
   let searchedLong = false;
-  const isOver = () => searchedLong || isFull();
+  const isOver = () => searchedLong || stop.signal.aborted || isFull();
   const settle = async (itemClaim: Claim, settling: (target: Claim) => Promise<void>) => {
     try {
       await settling(itemClaim);
@@ -1159,7 +1160,13 @@ async function deliverSheets(claim: Claim, request: RequestRecord): Promise<void
     }
     const token = await googleAccessToken(google, refreshToken);
     const rows = batch.flatMap((item) => item.rows);
-    if (rows.length > 0) await appendRows(token, config.spreadsheetId, config.sheet, rows);
+    const body = rows.length > 0 ? await appendBody(rows) : null;
+    // An append that the process does not live to record would be made again.
+    if (stop.signal.aborted) {
+      await Promise.all(batch.map((item) => release(item.claim, 0)));
+      return;
+    }
+    if (body) await appendRows(token, config.spreadsheetId, config.sheet, body);
     const durationMs = Math.round(performance.now() - sendStarted);
     for (const item of batch) {
       await record(

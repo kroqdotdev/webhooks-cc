@@ -629,27 +629,31 @@ function* valuesJson(rows: string[][]): Generator<string, void, void> {
   yield "]}";
 }
 
-/** Appends rows below the sheet's table, as text (never formulas). */
-export async function appendRows(
-  token: string,
-  spreadsheetId: string,
-  sheet: string,
-  rows: string[][]
-): Promise<number> {
+/** What appendRows() sends for these rows. */
+export async function appendBody(rows: string[][]): Promise<Blob> {
   // A Blob of Blobs is sent a piece at a time and never copied as a whole.
   const body: Blob[] = [];
   for (const chunk of await encodeInTurns(valuesJson(rows))) {
     body.push(new Blob([chunk]));
     await rest();
   }
+  return new Blob(body);
+}
+
+/** Appends rows (from appendBody()) below the sheet's table, as text (never formulas). */
+export async function appendRows(
+  token: string,
+  spreadsheetId: string,
+  sheet: string,
+  body: Blob
+): Promise<void> {
   const range = encodeURIComponent(`${quotedSheet(sheet)}!A1`);
-  const result = await sheetsCall<{ updates?: { updatedRows?: number } }>(
+  await sheetsCall(
     token,
     `/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${range}:append` +
       `?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
-    { method: "POST", body: new Blob(body) }
+    { method: "POST", body }
   );
-  return result.updates?.updatedRows ?? rows.length;
 }
 
 /** The spreadsheet id in a Google Sheets URL, or null. */

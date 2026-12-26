@@ -71,6 +71,8 @@ const queue = {
   batchesEnd: false,
   /** Rows appended to a sheet. */
   appended: [] as string[][],
+  /** How long Google takes to give an access token. */
+  tokenMs: 0,
 };
 
 /** A claimed row, as claim_email_deliveries() returns it. */
@@ -374,7 +376,8 @@ vi.mock("node:worker_threads", async () => {
 vi.mock("@/lib/integrations/google", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/integrations/google")>()),
   googleConfig: () => ({}),
-  accessToken: async () => "token",
+  accessToken: async () => (await wait(queue.tokenMs), "token"),
+  appendBody: async (rows: string[][]) => rows,
   appendRows: async (_token: string, _id: string, _sheet: string, rows: string[][]) =>
     void queue.appended.push(...rows),
 }));
@@ -466,6 +469,7 @@ describe("the forwarding loop", () => {
       takenAlong: [],
       batchesEnd: false,
       appended: [],
+      tokenMs: 0,
     });
   });
 
@@ -965,6 +969,24 @@ describe("the forwarding loop", () => {
       expect(queue.appended).toEqual([]);
       expect(queue.recorded).toEqual([]);
     });
+  });
+
+  it("puts a Sheets batch back when the process stops before its append", async () => {
+    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+    queue.batchesEnd = true;
+    queue.tokenMs = 1000;
+    enqueue("sheet", 3, { claim: sheets });
+    const rows = [...queue.rows];
+    await start();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(rows.map((row) => row.attempts)).toEqual([1, 1, 1]);
+    process.emit("SIGTERM");
+    process.exit(0);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(exit).toHaveBeenCalled();
+    expect(queue.appended).toEqual([]);
+    expect(queue.recorded).toEqual([]);
+    expect(rows.map((row) => [row.attempts, row.lockedUntil])).toEqual(Array(3).fill([0, 0]));
   });
 
   it.each([
