@@ -114,11 +114,11 @@ const LARGE_CONCURRENCY = 8;
  * What keeps a thread or a place among the large ones for long has places of
  * its own, which accounts share (places.ts): deliveries whose searches (their
  * filter and email fields) go to a thread, by how many ms those may take in
- * all, so quick ones never wait for slow ones; and Sheets and file drop
- * batches, which leave two large places to the others. One that finds no
- * place waits with its lease and nothing else: no slot, and its request is
- * read again. The claim counts its lease, so an account that waits is given
- * little more.
+ * all, so quick ones never wait for slow ones; Sheets and file drop batches,
+ * which leave two large places to the others; and every large send, batches
+ * too. One that finds no place waits with its lease and nothing else: no slot,
+ * and its request is read again. The claim counts its lease, so an account
+ * that waits is given little more.
  */
 const searches = [
   { upTo: 300, places: new Places(8) },
@@ -127,6 +127,7 @@ const searches = [
 ];
 const sheetsBatches = new Places(4);
 const drops = new Places(2);
+const largeSends = new Places(LARGE_CONCURRENCY);
 /** How many wait like that; what is over goes back to the queue for a while. */
 const MAX_WAITING = 100;
 const OVER_WAIT_MS = 30_000;
@@ -1457,7 +1458,10 @@ interface Place {
   enter(places: Places): void;
   /** Waits for a large place again, before the body is built, if it was given up. */
   takeBack(): Promise<void>;
-  /** Hears how large the body came out, before it is sent; Infinity when it did not. */
+  /**
+   * Hears how large the body came out, before it is sent; Infinity when it did
+   * not. A large one needs a place among the large sends, or throws PutOff.
+   */
   built(bytes: number): void;
 }
 
@@ -1486,6 +1490,7 @@ async function deliver(
   const goes = await keepingLease(claim, async () => {
     if (!(await admitted(claim, request, place))) return false;
     place.enter(format === "sheets" ? sheetsBatches : drops);
+    place.enter(largeSends);
     await place.takeBack();
     return true;
   });
@@ -1556,7 +1561,12 @@ async function deliverOne(
     return record(claim, result, true);
   }
   const { facts } = prepared;
-  place.built("reason" in prepared ? Infinity : (prepared.outgoing.body?.byteLength ?? 0));
+  try {
+    place.built("reason" in prepared ? Infinity : (prepared.outgoing.body?.byteLength ?? 0));
+  } catch (putOff) {
+    await putBackSlot();
+    throw putOff;
+  }
   const noResult = (reason: string) => ({
     status: null,
     durationMs: 0,
@@ -1937,8 +1947,9 @@ export function startForwardingWorker(): void {
       },
       built: (bytes) => {
         small &&= bytes <= SMALL_BODY_BYTES;
-        if (small) makeRoom();
-        else unbuilt.delete(claim);
+        if (small) return makeRoom();
+        unbuilt.delete(claim);
+        if (bytes < Infinity) enter(largeSends);
       },
     };
     let waitsFor: Places | undefined;

@@ -627,6 +627,28 @@ describe("the forwarding loop", () => {
     expect(rows.map((row) => row.attempts)).toEqual(rows.map(() => 1));
   });
 
+  it("shares the places of large sends between accounts", async () => {
+    queue.answersIn.set("*", 14_000);
+    for (let i = 0; i < 10; i++) enqueue(`hang${i}`, 4, { ...large, account: "hang" });
+    await start();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(queue.sending).toBe(4);
+    for (let i = 0; i < 10; i++) {
+      const shop = `shop${i}`;
+      queue.answersIn.set(shop, 20);
+      const queued = Date.now();
+      enqueue(shop, 1, large);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(sentTo(shop)).toHaveLength(1);
+      expect(sentTo(shop)[0]!.at - queued).toBeLessThan(500);
+    }
+    // What waited for a place is sent in its turn, on its first try.
+    const rows = queue.rows.filter((row) => row.destination.startsWith("hang"));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(queue.sent.filter((send) => send.id.startsWith("hang")).length).toBeGreaterThan(8);
+    expect(Math.max(...rows.map((row) => row.attempts))).toBe(1);
+  });
+
   it("starts those only on the tick too, and what fails while its body is built", async () => {
     queue.answersIn.set("*", 1);
     const fails = { claim: { forward_format: "template", forward_secret_encrypted: "x" } };
