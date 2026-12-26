@@ -1,9 +1,11 @@
 import Link from "next/link";
 import { createPageMetadata } from "@/lib/seo";
-import { JsonLd, breadcrumbSchema, faqSchema } from "@/lib/schemas";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
-import { CompareUpdated } from "@/components/compare/compare-updated";
+import { CompareFaq } from "@/components/compare/compare-faq";
+import { CompareFrame } from "@/components/compare/compare-frame";
+import { SeeAlso } from "@/components/compare/see-also";
+import { WhenToChoose } from "@/components/compare/when-to-choose";
 import { InlineCode } from "@/components/ui/code";
 import { Card } from "@/components/ui/card";
 import { PairLinks } from "@/components/compare/pair-links";
@@ -126,193 +128,142 @@ export const metadata = createPageMetadata({
 
 export default function CompareMailtrapPage() {
   return (
-    <main className="min-h-screen pt-12 pb-20 px-4">
-      <JsonLd
-        data={breadcrumbSchema([
-          { name: "Home", path: "/" },
-          { name: "Compare", path: "/compare" },
-          { name: "webhooks.cc vs Mailtrap", path: "/compare/mailtrap" },
-        ])}
+    <CompareFrame
+      path="/compare/mailtrap"
+      breadcrumb="webhooks.cc vs Mailtrap"
+      heading="Mailtrap alternative for email tests: webhooks.cc vs Mailtrap"
+      faq={FAQ_ITEMS}
+    >
+      <p className="text-lg text-muted-foreground mb-4">
+        Mailtrap sells three products: Email Live Sending, Email Sandbox and Email Marketing.
+        webhooks.cc replaces Email Sandbox, the one for testing. It does not send your production
+        email, so keep Mailtrap or another provider for that.
+      </p>
+      <p className="text-lg text-muted-foreground mb-10">
+        Mailtrap Email Sandbox is a fake SMTP server: point your app at it and it traps what the app
+        sends, then checks the HTML and the spam score. webhooks.cc takes the other route to{" "}
+        <Link href="/email-testing" className="text-primary font-bold hover:underline">
+          email testing
+        </Link>
+        : every endpoint has a real address, your app sends through its normal provider, and the SDK
+        hands your test the one-time code or the link from the email that arrived. If you are
+        looking for a Mailtrap alternative for end-to-end tests in Playwright, Cypress or CI, this
+        is how the two compare.
+      </p>
+
+      <h2 className="text-2xl font-bold mb-4">Mailtrap Email Sandbox alternatives at a glance</h2>
+      <AlternativesTable
+        alternatives={[
+          EMAIL_TESTING_ALTERNATIVES.webhooksCc,
+          EMAIL_TESTING_ALTERNATIVES.mailosaur,
+          EMAIL_TESTING_ALTERNATIVES.mailslurp,
+          EMAIL_TESTING_ALTERNATIVES.mailpit,
+          EMAIL_TESTING_ALTERNATIVES.mailhog,
+        ]}
+        className="mb-10"
       />
-      <JsonLd data={faqSchema(FAQ_ITEMS)} />
 
-      <article className="max-w-4xl mx-auto">
-        <CompareUpdated
-          path="/compare/mailtrap"
-          name="Mailtrap alternative for email tests: webhooks.cc vs Mailtrap"
-        />
-        <h1 className="text-4xl md:text-5xl font-bold mb-4">
-          Mailtrap alternative for email tests: webhooks.cc vs Mailtrap
-        </h1>
-        <p className="text-lg text-muted-foreground mb-4">
-          Mailtrap sells three products: Email Live Sending, Email Sandbox and Email Marketing.
-          webhooks.cc replaces Email Sandbox, the one for testing. It does not send your production
-          email, so keep Mailtrap or another provider for that.
-        </p>
-        <p className="text-lg text-muted-foreground mb-10">
-          Mailtrap Email Sandbox is a fake SMTP server: point your app at it and it traps what the
-          app sends, then checks the HTML and the spam score. webhooks.cc takes the other route to{" "}
-          <Link href="/email-testing" className="text-primary font-bold hover:underline">
-            email testing
-          </Link>
-          : every endpoint has a real address, your app sends through its normal provider, and the
-          SDK hands your test the one-time code or the link from the email that arrived. If you are
-          looking for a Mailtrap alternative for end-to-end tests in Playwright, Cypress or CI, this
-          is how the two compare.
-        </p>
+      {/* Feature table */}
+      <h2 className="text-2xl font-bold mb-4">Feature comparison</h2>
+      <ComparisonTable
+        tools={[{ name: "webhooks.cc", ours: true }, { name: "Mailtrap Email Sandbox" }]}
+        rows={ROWS}
+        className="mb-3"
+      />
+      <p className="text-sm text-muted-foreground mb-10">
+        Mailtrap as listed on mailtrap.io and docs.mailtrap.io in December 2026, monthly billing;
+        &quot;not documented&quot; means we did not find it there. Check its pricing before you buy.
+      </p>
 
-        <h2 className="text-2xl font-bold mb-4">Mailtrap Email Sandbox alternatives at a glance</h2>
-        <AlternativesTable
-          alternatives={[
-            EMAIL_TESTING_ALTERNATIVES.webhooksCc,
-            EMAIL_TESTING_ALTERNATIVES.mailosaur,
-            EMAIL_TESTING_ALTERNATIVES.mailslurp,
-            EMAIL_TESTING_ALTERNATIVES.mailpit,
-            EMAIL_TESTING_ALTERNATIVES.mailhog,
-          ]}
-          className="mb-10"
-        />
+      <ComparisonCTA compact />
 
-        {/* Feature table */}
-        <h2 className="text-2xl font-bold mb-4">Feature comparison</h2>
-        <ComparisonTable
-          tools={[{ name: "webhooks.cc", ours: true }, { name: "Mailtrap Email Sandbox" }]}
-          rows={ROWS}
-          className="mb-3"
-        />
-        <p className="text-sm text-muted-foreground mb-10">
-          Mailtrap as listed on mailtrap.io and docs.mailtrap.io in December 2026, monthly billing;
-          &quot;not documented&quot; means we did not find it there. Check its pricing before you
-          buy.
-        </p>
+      {/* Key differences */}
+      <h2 className="text-2xl font-bold mb-4">Key differences</h2>
+      <div className="space-y-6 mb-10">
+        <Card>
+          <h3 className="text-lg font-bold mb-2">A real address or a fake SMTP server</h3>
+          <p className="text-muted-foreground">
+            With Mailtrap you swap your app&apos;s SMTP settings for a sandbox&apos;s credentials,
+            and every message the app sends is trapped there whoever it is addressed to. That is
+            safe for staging, and it means the test does not exercise your real mail provider. With
+            webhooks.cc nothing in the app changes: the test signs up with{" "}
+            <InlineCode>my-app+run-42@mailhooks.cc</InlineCode>, the app sends through Resend,
+            Postmark, SES or whatever it uses in production, and the email is captured as it really
+            arrived, sender checks included.
+          </p>
+        </Card>
 
-        <ComparisonCTA compact />
+        <Card>
+          <h3 className="text-lg font-bold mb-2">Built for the test, or for the template</h3>
+          <p className="text-muted-foreground">
+            webhooks.cc is built around what an automated test needs: a tag per test run,{" "}
+            <InlineCode>emails.waitFor()</InlineCode> in the TypeScript, Python and Go SDKs, and the
+            code or the link already picked out. Mailtrap is stronger on the message itself: HTML
+            Check lists the email clients that lack support for each element, the spam report runs
+            SpamAssassin and a blacklist lookup, and Device Previews (an add-on on paid plans, on
+            request) screenshots the email in more than 100 client configurations. webhooks.cc has a
+            spam score and a deliverability report, but no client support check and no screenshots.
+          </p>
+        </Card>
 
-        {/* Key differences */}
-        <h2 className="text-2xl font-bold mb-4">Key differences</h2>
-        <div className="space-y-6 mb-10">
-          <Card>
-            <h3 className="text-lg font-bold mb-2">A real address or a fake SMTP server</h3>
-            <p className="text-muted-foreground">
-              With Mailtrap you swap your app&apos;s SMTP settings for a sandbox&apos;s credentials,
-              and every message the app sends is trapped there whoever it is addressed to. That is
-              safe for staging, and it means the test does not exercise your real mail provider.
-              With webhooks.cc nothing in the app changes: the test signs up with{" "}
-              <InlineCode>my-app+run-42@mailhooks.cc</InlineCode>, the app sends through Resend,
-              Postmark, SES or whatever it uses in production, and the email is captured as it
-              really arrived, sender checks included.
-            </p>
-          </Card>
+        <Card>
+          <h3 className="text-lg font-bold mb-2">Volume and price</h3>
+          <p className="text-muted-foreground">
+            Mailtrap&apos;s free sandbox takes 50 test emails a month and keeps 10; its paid plans
+            run from $17 a month (500 test emails, 50 kept) to $498 (unlimited). webhooks.cc counts
+            an email as one request: 50 a day on Free, 100,000 a month on Pro at $8, and 250,000 on
+            Business at $29, kept for 7, 31 and 90 days. Mailtrap includes seats in each plan (3 on
+            Basic, 5 on Team); webhooks.cc shares endpoints through Teams at $12 per seat.
+          </p>
+        </Card>
 
-          <Card>
-            <h3 className="text-lg font-bold mb-2">Built for the test, or for the template</h3>
-            <p className="text-muted-foreground">
-              webhooks.cc is built around what an automated test needs: a tag per test run,{" "}
-              <InlineCode>emails.waitFor()</InlineCode> in the TypeScript, Python and Go SDKs, and
-              the code or the link already picked out. Mailtrap is stronger on the message itself:
-              HTML Check lists the email clients that lack support for each element, the spam report
-              runs SpamAssassin and a blacklist lookup, and Device Previews (an add-on on paid
-              plans, on request) screenshots the email in more than 100 client configurations.
-              webhooks.cc has a spam score and a deliverability report, but no client support check
-              and no screenshots.
-            </p>
-          </Card>
+        <Card>
+          <h3 className="text-lg font-bold mb-2">Email and webhooks in one place</h3>
+          <p className="text-muted-foreground">
+            A signup usually sends a confirmation email and fires a webhook. On webhooks.cc both
+            land on the same endpoint and in the same list, and each endpoint can send what it
+            receives on to your server as signed JSON, to Slack, Discord, Google Sheets, Zapier or
+            Make. Mailtrap covers the other direction too: the same account sends production email
+            through its Email API, with one SDK that switches to the sandbox by a flag.
+          </p>
+        </Card>
+      </div>
 
-          <Card>
-            <h3 className="text-lg font-bold mb-2">Volume and price</h3>
-            <p className="text-muted-foreground">
-              Mailtrap&apos;s free sandbox takes 50 test emails a month and keeps 10; its paid plans
-              run from $17 a month (500 test emails, 50 kept) to $498 (unlimited). webhooks.cc
-              counts an email as one request: 50 a day on Free, 100,000 a month on Pro at $8, and
-              250,000 on Business at $29, kept for 7, 31 and 90 days. Mailtrap includes seats in
-              each plan (3 on Basic, 5 on Team); webhooks.cc shares endpoints through Teams at $12
-              per seat.
-            </p>
-          </Card>
+      <WhenToChoose
+        webhooksCc={[
+          "Signup, magic link and password reset tests in Playwright, Cypress or CI",
+          "The one-time code or the link handed to the test",
+          "Mail sent through your real provider, with SPF, DKIM and DMARC results",
+          "More than a handful of test emails on a free plan",
+          "Webhooks and email on the same endpoint",
+          "A webhook or a Slack message when an email arrives",
+          "Open-source code you can inspect",
+        ]}
+        other="Mailtrap"
+        otherNeeds={[
+          "A fake SMTP server that traps everything staging sends",
+          "An HTML and CSS support check across email clients",
+          "Screenshots of the email in real clients and devices",
+          "Test mail forwarded to real inboxes for review",
+          "Sending and testing from one vendor",
+          "SSO and audit logs on Enterprise",
+        ]}
+      />
 
-          <Card>
-            <h3 className="text-lg font-bold mb-2">Email and webhooks in one place</h3>
-            <p className="text-muted-foreground">
-              A signup usually sends a confirmation email and fires a webhook. On webhooks.cc both
-              land on the same endpoint and in the same list, and each endpoint can send what it
-              receives on to your server as signed JSON, to Slack, Discord, Google Sheets, Zapier or
-              Make. Mailtrap covers the other direction too: the same account sends production email
-              through its Email API, with one SDK that switches to the sandbox by a flag.
-            </p>
-          </Card>
-        </div>
+      <CompareFaq items={FAQ_ITEMS} />
 
-        {/* When to choose */}
-        <div className="grid md:grid-cols-2 gap-4 mb-10">
-          <Card>
-            <h2 className="text-xl font-bold mb-3">Choose webhooks.cc when you need</h2>
-            <ul className="list-disc list-inside text-muted-foreground space-y-1.5">
-              <li>Signup, magic link and password reset tests in Playwright, Cypress or CI</li>
-              <li>The one-time code or the link handed to the test</li>
-              <li>Mail sent through your real provider, with SPF, DKIM and DMARC results</li>
-              <li>More than a handful of test emails on a free plan</li>
-              <li>Webhooks and email on the same endpoint</li>
-              <li>A webhook or a Slack message when an email arrives</li>
-              <li>Open-source code you can inspect</li>
-            </ul>
-          </Card>
-          <Card>
-            <h2 className="text-xl font-bold mb-3">Choose Mailtrap when you need</h2>
-            <ul className="list-disc list-inside text-muted-foreground space-y-1.5">
-              <li>A fake SMTP server that traps everything staging sends</li>
-              <li>An HTML and CSS support check across email clients</li>
-              <li>Screenshots of the email in real clients and devices</li>
-              <li>Test mail forwarded to real inboxes for review</li>
-              <li>Sending and testing from one vendor</li>
-              <li>SSO and audit logs on Enterprise</li>
-            </ul>
-          </Card>
-        </div>
+      {/* More comparisons */}
+      <PairLinks tool="/compare/mailtrap" />
+      <SeeAlso
+        links={[
+          ["/compare/mailosaur", "Mailosaur alternative"],
+          ["/compare/mailslurp", "MailSlurp alternative"],
+          ["/docs/guides/test-signup-emails-playwright", "Email testing in Playwright"],
+        ]}
+      />
 
-        {/* FAQ */}
-        <h2 className="text-2xl font-bold mb-4">Frequently asked questions</h2>
-        <div className="space-y-4 mb-4">
-          {FAQ_ITEMS.map((item) => (
-            <Card key={item.question}>
-              <h3 className="font-bold mb-2">{item.question}</h3>
-              <p className="text-muted-foreground text-sm">{item.answer}</p>
-            </Card>
-          ))}
-        </div>
-
-        {/* More comparisons */}
-        <PairLinks tool="/compare/mailtrap" />
-        <p className="text-sm text-muted-foreground mb-0">
-          See also:{" "}
-          <Link
-            href="/compare/mailosaur"
-            className="font-semibold hover:text-primary transition-colors"
-          >
-            Mailosaur alternative
-          </Link>
-          {" · "}
-          <Link
-            href="/compare/mailslurp"
-            className="font-semibold hover:text-primary transition-colors"
-          >
-            MailSlurp alternative
-          </Link>
-          {" · "}
-          <Link
-            href="/docs/guides/test-signup-emails-playwright"
-            className="font-semibold hover:text-primary transition-colors"
-          >
-            Email testing in Playwright
-          </Link>
-          {" · "}
-          <Link href="/compare" className="font-semibold hover:text-primary transition-colors">
-            All comparisons
-          </Link>
-        </p>
-
-        {/* CTA */}
-        <ComparisonCTA heading="Start testing email in under a minute" />
-      </article>
-    </main>
+      {/* CTA */}
+      <ComparisonCTA heading="Start testing email in under a minute" />
+    </CompareFrame>
   );
 }

@@ -3330,7 +3330,6 @@ export interface WebhookProviderPage {
   templates: readonly string[];
   defaultTemplate: string | null;
   signatureHeader: string | null;
-  signatureAlgorithm: string | null;
   signatureAlgorithmLabel: string | null;
   secretRequired: boolean;
   /** Whether the dashboard/SDK can verify inbound signatures for this provider. */
@@ -3446,7 +3445,6 @@ function buildWebhookProviderPage(provider: TemplateProvider): WebhookProviderPa
     templates: meta.templates,
     defaultTemplate,
     signatureHeader,
-    signatureAlgorithm: resolvedAlgorithm,
     signatureAlgorithmLabel,
     secretRequired: meta.secretRequired,
     verifySupported: info?.verificationMode === "secret" || info?.verificationMode === "publicKey",
@@ -3470,7 +3468,6 @@ function buildCaptureOnlyPage(slug: string, provider: CaptureOnlyProvider): Webh
     templates: [],
     defaultTemplate: null,
     signatureHeader: provider.signatureHeader,
-    signatureAlgorithm: provider.signatureAlgorithm,
     signatureAlgorithmLabel: provider.signatureAlgorithm
       ? (ALGORITHM_LABELS[provider.signatureAlgorithm] ?? provider.signatureAlgorithm)
       : null,

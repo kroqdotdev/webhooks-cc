@@ -6,10 +6,7 @@ import { Button } from "@/components/ui/button";
 import { ArrowRight } from "lucide-react";
 import { trackCTAClick } from "@/lib/analytics";
 import { OAuthSignInButtons } from "@/components/auth/oauth-signin-buttons";
-import {
-  SupabaseAuthProvider,
-  useIsAuthenticated,
-} from "@/components/providers/supabase-auth-provider";
+import { useIsAuthenticated } from "@/components/providers/supabase-auth-provider";
 
 interface StartFreeCTAProps {
   align?: "start" | "center";
@@ -18,15 +15,7 @@ interface StartFreeCTAProps {
   goCta?: string | null;
 }
 
-export function StartFreeCTA(props: StartFreeCTAProps) {
-  return (
-    <SupabaseAuthProvider>
-      <StartFreeCTAInner {...props} />
-    </SupabaseAuthProvider>
-  );
-}
-
-function StartFreeCTAInner({
+export function StartFreeCTA({
   align = "start",
   size = "md",
   goCta = "try the webhook tester without an account",

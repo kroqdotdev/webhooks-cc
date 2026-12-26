@@ -9,7 +9,7 @@ import { CODE_PATTERN, EnterCode, formatCode, Notice } from "@/components/auth/c
 import { FormAlert, NetworkNoticeBox } from "@/components/form-alert";
 import { SiteHeader } from "@/components/nav/site-header";
 import { InlineLoading, PageLoading } from "@/components/page-loading";
-import { SupabaseAuthProvider, useAuth } from "@/components/providers/supabase-auth-provider";
+import { useAuth } from "@/components/providers/supabase-auth-provider";
 import { MfaGate } from "@/components/auth/mfa-challenge";
 import { askedAgo, countryName } from "@/lib/asked-from";
 import { networkNotice } from "@/lib/device-login-notice";
@@ -25,13 +25,11 @@ import { pickFromDrive } from "@/lib/integrations/drive-pick";
 
 export default function ApprovePage() {
   return (
-    <SupabaseAuthProvider>
-      <MfaGate>
-        <Suspense fallback={<PageLoading />}>
-          <ApproveContent />
-        </Suspense>
-      </MfaGate>
-    </SupabaseAuthProvider>
+    <MfaGate>
+      <Suspense fallback={<PageLoading />}>
+        <ApproveContent />
+      </Suspense>
+    </MfaGate>
   );
 }
 

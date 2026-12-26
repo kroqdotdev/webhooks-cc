@@ -1,56 +1,19 @@
 "use client";
 
-import { useState, useMemo } from "react";
 import Link from "next/link";
 import { Tabs, TabsList, TabsTab, TabsPanel } from "@/components/ui/tabs";
-import { CopyButton } from "@/components/ui/copy-button";
 import { SiteHeader } from "@/components/nav/site-header";
 import { DocsSidebar } from "@/components/docs/sidebar";
 import { DocsBreadcrumbs } from "@/components/docs/breadcrumbs";
 import { SearchModal } from "@/components/docs/search-modal";
-import { AgentSkillInstall } from "@/components/docs/agent-skill-install";
-import { CodeBox } from "@/components/ui/code";
+import { CopyableCode } from "@/components/docs/copyable-code";
+import { McpInstallGuide } from "@/components/docs/mdx/mcp-setup";
 
 const TABS = ["cli", "sdk", "mcp"] as const;
 
 const REMOTE_MCP_URL = "https://webhooks.cc/mcp";
-const KEY_PLACEHOLDER = "whcc_...";
-const KEY_REGEX = /^whcc_[A-Za-z0-9_-]+$/;
-
-function buildCursorUrl(apiKey: string) {
-  const config = JSON.stringify({
-    command: "npx",
-    args: ["-y", "@webhooks-cc/mcp"],
-    env: { WHK_API_KEY: apiKey },
-  });
-  // Use TextEncoder for Unicode safety (btoa only handles Latin-1)
-  const encoded = btoa(String.fromCharCode(...new TextEncoder().encode(config)));
-  return `https://cursor.com/en/install-mcp?name=webhooks-cc&config=${encoded}`;
-}
-
-const VSCODE_URL =
-  "https://insiders.vscode.dev/redirect/mcp/install?name=webhooks-cc&config=%7B%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40webhooks-cc%2Fmcp%22%5D%2C%22env%22%3A%7B%22WHK_API_KEY%22%3A%22%24%7Binput%3Awhk_api_key%7D%22%7D%7D&inputs=%5B%7B%22id%22%3A%22whk_api_key%22%2C%22type%22%3A%22promptString%22%2C%22description%22%3A%22webhooks.cc%20API%20key%20%28get%20yours%20at%20webhooks.cc%2Faccount%29%22%2C%22password%22%3Atrue%7D%5D";
-
-function CodeBlock({ children, copyText }: { children: string; copyText?: string }) {
-  return (
-    <div className="relative">
-      <CopyButton text={copyText ?? children} />
-      <CodeBox
-        className="text-sm overflow-x-auto whitespace-pre-wrap break-words pr-10"
-        render={<pre />}
-      >
-        {children}
-      </CodeBox>
-    </div>
-  );
-}
 
 export default function InstallationPage() {
-  const [apiKey, setApiKey] = useState("");
-  const trimmed = apiKey.trim();
-  const key = trimmed && KEY_REGEX.test(trimmed) ? trimmed : KEY_PLACEHOLDER;
-  const cursorUrl = useMemo(() => buildCursorUrl(key), [key]);
-
   return (
     <div className="min-h-screen">
       <SiteHeader />
@@ -84,12 +47,12 @@ export default function InstallationPage() {
               <TabsPanel value="cli" keepMounted className="space-y-6">
                 <section>
                   <h2 className="text-lg font-bold mb-3">Homebrew (macOS / Linux)</h2>
-                  <CodeBlock>{`brew install kroqdotdev/tap/whk`}</CodeBlock>
+                  <CopyableCode>{`brew install kroqdotdev/tap/whk`}</CopyableCode>
                 </section>
 
                 <section>
                   <h2 className="text-lg font-bold mb-3">Shell script (macOS / Linux)</h2>
-                  <CodeBlock>{`curl -fsSL https://webhooks.cc/install.sh | sh`}</CodeBlock>
+                  <CopyableCode>{`curl -fsSL https://webhooks.cc/install.sh | sh`}</CopyableCode>
                   <p className="text-sm text-muted-foreground mt-2">
                     Downloads the latest binary for your platform, verifies its checksum, and
                     installs it to <code className="font-mono font-bold">/usr/local/bin</code>, with
@@ -97,7 +60,7 @@ export default function InstallationPage() {
                     pick a directory you can write to; it is created when missing:
                   </p>
                   <div className="mt-3">
-                    <CodeBlock>{`curl -fsSL https://webhooks.cc/install.sh | WHK_INSTALL_DIR="$HOME/.local/bin" sh`}</CodeBlock>
+                    <CopyableCode>{`curl -fsSL https://webhooks.cc/install.sh | WHK_INSTALL_DIR="$HOME/.local/bin" sh`}</CopyableCode>
                   </div>
                 </section>
 
@@ -119,7 +82,7 @@ export default function InstallationPage() {
 
                 <section>
                   <h2 className="text-lg font-bold mb-3">Verify</h2>
-                  <CodeBlock>{`whk --version`}</CodeBlock>
+                  <CopyableCode>{`whk --version`}</CopyableCode>
                 </section>
 
                 <section>
@@ -141,8 +104,8 @@ export default function InstallationPage() {
                     Run <code className="font-mono font-bold">whk</code> on its own to list its
                     commands, or start with these:
                   </p>
-                  <CodeBlock copyText="whk auth login">{`whk auth login      # authenticate via browser
-whk tunnel 3000     # forward webhooks to localhost:3000`}</CodeBlock>
+                  <CopyableCode copyText="whk auth login">{`whk auth login      # authenticate via browser
+whk tunnel 3000     # forward webhooks to localhost:3000`}</CopyableCode>
                   <p className="text-sm text-muted-foreground mt-2">
                     See the{" "}
                     <Link href="/docs/cli" className="text-primary hover:underline font-bold">
@@ -156,27 +119,27 @@ whk tunnel 3000     # forward webhooks to localhost:3000`}</CodeBlock>
               <TabsPanel value="sdk" keepMounted className="space-y-6">
                 <section>
                   <h2 className="text-lg font-bold mb-3">npm</h2>
-                  <CodeBlock>{`npm install @webhooks-cc/sdk`}</CodeBlock>
+                  <CopyableCode>{`npm install @webhooks-cc/sdk`}</CopyableCode>
                 </section>
 
                 <section>
                   <h2 className="text-lg font-bold mb-3">pnpm</h2>
-                  <CodeBlock>{`pnpm add @webhooks-cc/sdk`}</CodeBlock>
+                  <CopyableCode>{`pnpm add @webhooks-cc/sdk`}</CopyableCode>
                 </section>
 
                 <section>
                   <h2 className="text-lg font-bold mb-3">bun</h2>
-                  <CodeBlock>{`bun add @webhooks-cc/sdk`}</CodeBlock>
+                  <CopyableCode>{`bun add @webhooks-cc/sdk`}</CopyableCode>
                 </section>
 
                 <section>
                   <h2 className="text-lg font-bold mb-3">yarn</h2>
-                  <CodeBlock>{`yarn add @webhooks-cc/sdk`}</CodeBlock>
+                  <CopyableCode>{`yarn add @webhooks-cc/sdk`}</CopyableCode>
                 </section>
 
                 <section>
                   <h2 className="text-lg font-bold mb-3">Quick start</h2>
-                  <CodeBlock>
+                  <CopyableCode>
                     {`import { WebhooksCC } from "@webhooks-cc/sdk";
 
 const client = new WebhooksCC({
@@ -188,7 +151,7 @@ const endpoint = await client.endpoints.create({
 });
 
 console.log(endpoint.url);`}
-                  </CodeBlock>
+                  </CopyableCode>
                 </section>
 
                 <p className="text-sm text-muted-foreground">
@@ -205,7 +168,7 @@ console.log(endpoint.url);`}
 
                 <section>
                   <h2 className="text-lg font-bold mb-3">Python</h2>
-                  <CodeBlock>{`pip install webhooks-cc`}</CodeBlock>
+                  <CopyableCode>{`pip install webhooks-cc`}</CopyableCode>
                   <p className="text-sm text-muted-foreground mt-3">
                     The same testing tools for Python, with pytest fixtures. See the{" "}
                     <Link
@@ -220,7 +183,7 @@ console.log(endpoint.url);`}
 
                 <section>
                   <h2 className="text-lg font-bold mb-3">Go</h2>
-                  <CodeBlock>{`go get webhooks.cc/go`}</CodeBlock>
+                  <CopyableCode>{`go get webhooks.cc/go`}</CopyableCode>
                   <p className="text-sm text-muted-foreground mt-3">
                     The same testing tools for Go, with helpers for <code>testing.TB</code>. See the{" "}
                     <Link href="/docs/sdk/go" className="text-primary hover:underline font-bold">
@@ -245,7 +208,7 @@ console.log(endpoint.url);`}
 
                   <section>
                     <h3 className="text-lg font-bold mb-3">Claude Code</h3>
-                    <CodeBlock>{`claude mcp add -s user --transport http webhooks-cc ${REMOTE_MCP_URL}`}</CodeBlock>
+                    <CopyableCode>{`claude mcp add -s user --transport http webhooks-cc ${REMOTE_MCP_URL}`}</CopyableCode>
                     <p className="text-sm text-muted-foreground mt-2">
                       Then run <code className="font-mono font-bold">/mcp</code> in Claude Code and
                       pick webhooks-cc to sign in.
@@ -254,7 +217,7 @@ console.log(endpoint.url);`}
 
                   <section>
                     <h3 className="text-lg font-bold mb-3">OpenAI Codex</h3>
-                    <CodeBlock>{`codex mcp add webhooks-cc --url ${REMOTE_MCP_URL}`}</CodeBlock>
+                    <CopyableCode>{`codex mcp add webhooks-cc --url ${REMOTE_MCP_URL}`}</CopyableCode>
                     <p className="text-sm text-muted-foreground mt-2">
                       Codex opens your browser to sign in. If it does not, run{" "}
                       <code className="font-mono font-bold">codex mcp login webhooks-cc</code>.
@@ -266,7 +229,7 @@ console.log(endpoint.url);`}
                     <p className="text-sm text-muted-foreground mb-3">
                       In <code className="font-mono font-bold">.cursor/mcp.json</code>:
                     </p>
-                    <CodeBlock>{`{ "mcpServers": { "webhooks-cc": { "url": "${REMOTE_MCP_URL}" } } }`}</CodeBlock>
+                    <CopyableCode>{`{ "mcpServers": { "webhooks-cc": { "url": "${REMOTE_MCP_URL}" } } }`}</CopyableCode>
                   </section>
 
                   <section>
@@ -274,7 +237,7 @@ console.log(endpoint.url);`}
                     <p className="text-sm text-muted-foreground mb-3">
                       In <code className="font-mono font-bold">.vscode/mcp.json</code>:
                     </p>
-                    <CodeBlock>{`{ "servers": { "webhooks-cc": { "type": "http", "url": "${REMOTE_MCP_URL}" } } }`}</CodeBlock>
+                    <CopyableCode>{`{ "servers": { "webhooks-cc": { "type": "http", "url": "${REMOTE_MCP_URL}" } } }`}</CopyableCode>
                   </section>
 
                   <section>
@@ -283,7 +246,7 @@ console.log(endpoint.url);`}
                       In Settings, Connectors, add a custom connector with this URL. ChatGPT takes
                       the same URL as a custom connector, in developer mode.
                     </p>
-                    <CodeBlock>{REMOTE_MCP_URL}</CodeBlock>
+                    <CopyableCode>{REMOTE_MCP_URL}</CopyableCode>
                   </section>
 
                   <p className="text-sm text-muted-foreground">
@@ -315,119 +278,7 @@ console.log(endpoint.url);`}
                     </p>
                   </div>
 
-                  <section>
-                    <h3 className="text-lg font-bold mb-3">Your API key</h3>
-                    <p className="text-sm text-muted-foreground mb-3">
-                      Paste your API key to fill it into every command below. It stays in your
-                      browser only. Nothing is sent or stored.
-                    </p>
-                    <input
-                      type="password"
-                      value={apiKey}
-                      onChange={(e) => setApiKey(e.target.value)}
-                      placeholder="whcc_..."
-                      className="w-full px-3 py-2 border rounded-md bg-background text-sm font-mono focus:outline-none focus:ring-2 focus:ring-primary"
-                      autoComplete="off"
-                      spellCheck={false}
-                      aria-label="webhooks.cc API key"
-                    />
-                    <p className="text-sm text-muted-foreground mt-2">
-                      Get your key from your{" "}
-                      <Link
-                        href="/account/api-keys"
-                        className="text-primary hover:underline font-bold"
-                      >
-                        API keys page
-                      </Link>
-                      .
-                    </p>
-                  </section>
-
-                  <AgentSkillInstall />
-
-                  <section>
-                    <h3 className="text-lg font-bold mb-3">One-click install</h3>
-                    <div className="space-y-3">
-                      <div>
-                        <a
-                          href={cursorUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-2 px-4 py-2 border rounded-md bg-background font-bold text-sm shadow-surface hover:shadow-none transition-all hover:bg-muted"
-                        >
-                          Add to Cursor
-                        </a>
-                        <p className="text-sm text-muted-foreground mt-1.5">
-                          {key !== KEY_PLACEHOLDER
-                            ? "Your key is included in the link, so do not share this URL."
-                            : "Paste your key above first. It gets baked into the install link."}
-                        </p>
-                      </div>
-                      <div>
-                        <a
-                          href={VSCODE_URL}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-2 px-4 py-2 border rounded-md bg-background font-bold text-sm shadow-surface hover:shadow-none transition-all hover:bg-muted"
-                        >
-                          Add to VS Code
-                        </a>
-                        <p className="text-sm text-muted-foreground mt-1.5">
-                          VS Code prompts you for your key during install.
-                        </p>
-                      </div>
-                    </div>
-                  </section>
-
-                  <section>
-                    <h3 className="text-lg font-bold mb-3">Claude Code</h3>
-                    <CodeBlock>{`claude mcp add -s user webhooks-cc -e WHK_API_KEY=${key} -- npx -y @webhooks-cc/mcp`}</CodeBlock>
-                  </section>
-
-                  <section>
-                    <h3 className="text-lg font-bold mb-3">Cursor (CLI)</h3>
-                    <CodeBlock>{`npx @webhooks-cc/mcp setup cursor --api-key ${key}`}</CodeBlock>
-                  </section>
-
-                  <section>
-                    <h3 className="text-lg font-bold mb-3">VS Code (CLI)</h3>
-                    <CodeBlock>{`npx @webhooks-cc/mcp setup vscode --api-key ${key}`}</CodeBlock>
-                  </section>
-
-                  <section>
-                    <h3 className="text-lg font-bold mb-3">OpenAI Codex</h3>
-                    <CodeBlock>{`codex mcp add webhooks-cc -e WHK_API_KEY=${key} -- npx -y @webhooks-cc/mcp`}</CodeBlock>
-                  </section>
-
-                  <section>
-                    <h3 className="text-lg font-bold mb-3">Devin Desktop (formerly Windsurf)</h3>
-                    <CodeBlock>{`npx @webhooks-cc/mcp setup devin --api-key ${key}`}</CodeBlock>
-                  </section>
-
-                  <section>
-                    <h3 className="text-lg font-bold mb-3">Claude Desktop</h3>
-                    <CodeBlock>{`npx @webhooks-cc/mcp setup claude-desktop --api-key ${key}`}</CodeBlock>
-                  </section>
-
-                  <section>
-                    <h3 className="text-lg font-bold mb-3">Manual config</h3>
-                    <p className="text-sm text-muted-foreground mb-3">
-                      For any tool that reads an MCP config JSON file:
-                    </p>
-                    <CodeBlock>
-                      {`{
-  "mcpServers": {
-    "webhooks-cc": {
-      "command": "npx",
-      "args": ["-y", "@webhooks-cc/mcp"],
-      "env": {
-        "WHK_API_KEY": "${key}"
-      }
-    }
-  }
-}`}
-                    </CodeBlock>
-                  </section>
+                  <McpInstallGuide compact />
 
                   <p className="text-sm text-muted-foreground">
                     See the{" "}

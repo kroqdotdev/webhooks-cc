@@ -1,17 +1,11 @@
 import { notFound } from "next/navigation";
-import { compileMDX } from "next-mdx-remote/rsc";
-import rehypePrettyCode from "rehype-pretty-code";
-import { prettyCodeOptions } from "@/lib/code-highlight";
-import rehypeSlug from "rehype-slug";
-import remarkGfm from "remark-gfm";
+import { compileContentMDX } from "@/lib/content-mdx";
 import { getAllDocSlugs, getDocBySlug } from "@/lib/docs";
 import { SITE_URL, createPageMetadata } from "@/lib/seo";
-import { mdxComponents } from "@/components/docs/mdx-components";
 import { PrevNextNav } from "@/components/docs/prev-next";
 import { DocsCTA } from "@/components/docs/docs-cta";
 import { getPrevNext } from "@/lib/docs-nav";
-import { rehypeExtractHeadings } from "@/lib/rehype-extract-headings";
-import { TableOfContents, type TocItem } from "@/components/docs/toc";
+import { TableOfContents } from "@/components/docs/toc";
 import { MovedAnchors } from "@/components/docs/moved-anchors";
 import { MOVED_ANCHORS } from "@/lib/docs-moved-anchors";
 import { JsonLd, faqSchema, howToSchema, webPageSchema } from "@/lib/schemas";
@@ -73,22 +67,7 @@ export async function DocPage({ params }: DocPageProps) {
 
   const { content, frontmatter: fm } = doc;
 
-  const headings: TocItem[] = [];
-
-  const { content: mdxContent } = await compileMDX({
-    source: content,
-    components: mdxComponents,
-    options: {
-      mdxOptions: {
-        remarkPlugins: [remarkGfm],
-        rehypePlugins: [
-          rehypeSlug,
-          rehypeExtractHeadings(headings),
-          [rehypePrettyCode, prettyCodeOptions],
-        ],
-      },
-    },
-  });
+  const { content: mdxContent, headings } = await compileContentMDX(content);
 
   const href = slugPath ? `/docs/${slugPath}` : "/docs";
   const { prev, next } = getPrevNext(href);

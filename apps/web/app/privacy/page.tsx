@@ -38,7 +38,6 @@ export default function PrivacyPage() {
           </p>
         </div>
 
-        {/* Who We Are */}
         <section className="border-t pt-8 mt-8">
           <h2 className="text-xl font-bold mb-3">Who We Are</h2>
           <div className="space-y-3 text-sm text-muted-foreground">
@@ -62,7 +61,6 @@ export default function PrivacyPage() {
           </div>
         </section>
 
-        {/* Where Your Data Is Stored */}
         <section className="border-t pt-8 mt-8">
           <h2 className="text-xl font-bold mb-3">Where Your Data Is Stored</h2>
           <div className="space-y-3 text-sm text-muted-foreground">
@@ -104,7 +102,6 @@ export default function PrivacyPage() {
           </div>
         </section>
 
-        {/* What We Collect */}
         <section className="border-t pt-8 mt-8">
           <h2 className="text-xl font-bold mb-3">What We Collect</h2>
           <div className="space-y-3 text-sm text-muted-foreground">
@@ -247,7 +244,6 @@ export default function PrivacyPage() {
           </div>
         </section>
 
-        {/* Why We Use It */}
         <section className="border-t pt-8 mt-8">
           <h2 className="text-xl font-bold mb-3">Why We Use It</h2>
           <div className="space-y-3 text-sm text-muted-foreground">
@@ -286,7 +282,6 @@ export default function PrivacyPage() {
           </div>
         </section>
 
-        {/* Webhook Contents */}
         <section id="webhook-contents" className="border-t pt-8 mt-8">
           <h2 className="text-xl font-bold mb-3">Webhook Contents</h2>
           <div className="space-y-3 text-sm text-muted-foreground">
@@ -336,7 +331,6 @@ export default function PrivacyPage() {
           </div>
         </section>
 
-        {/* Third-Party Services */}
         <section className="border-t pt-8 mt-8">
           <h2 className="text-xl font-bold mb-3">Third-Party Services</h2>
           <div className="space-y-3 text-sm text-muted-foreground">
@@ -372,7 +366,6 @@ export default function PrivacyPage() {
           </div>
         </section>
 
-        {/* International Transfers */}
         <section id="international-transfers" className="border-t pt-8 mt-8">
           <h2 className="text-xl font-bold mb-3">International Transfers</h2>
           <div className="space-y-3 text-sm text-muted-foreground">
@@ -386,7 +379,6 @@ export default function PrivacyPage() {
           </div>
         </section>
 
-        {/* Analytics */}
         <section id="analytics" className="border-t pt-8 mt-8">
           <h2 className="text-xl font-bold mb-3">Analytics</h2>
           <div className="space-y-3 text-sm text-muted-foreground">
@@ -484,7 +476,6 @@ export default function PrivacyPage() {
           </div>
         </section>
 
-        {/* Data Retention */}
         <section id="data-retention" className="border-t pt-8 mt-8">
           <h2 className="text-xl font-bold mb-3">Data Retention</h2>
           <div className="space-y-3 text-sm text-muted-foreground">
@@ -599,7 +590,6 @@ export default function PrivacyPage() {
           </div>
         </section>
 
-        {/* Cookies & Storage */}
         <section className="border-t pt-8 mt-8">
           <h2 className="text-xl font-bold mb-3">Cookies & Storage</h2>
           <div className="space-y-3 text-sm text-muted-foreground">
@@ -623,7 +613,6 @@ export default function PrivacyPage() {
           </div>
         </section>
 
-        {/* Your Rights */}
         <section className="border-t pt-8 mt-8">
           <h2 className="text-xl font-bold mb-3">Your Rights</h2>
           <div className="space-y-3 text-sm text-muted-foreground">
@@ -657,7 +646,6 @@ export default function PrivacyPage() {
           </div>
         </section>
 
-        {/* Changes */}
         <section className="border-t pt-8 mt-8">
           <h2 className="text-xl font-bold mb-3">Changes</h2>
           <div className="space-y-3 text-sm text-muted-foreground">
@@ -665,7 +653,6 @@ export default function PrivacyPage() {
           </div>
         </section>
 
-        {/* Contact */}
         <section className="border-t pt-8 mt-8">
           <h2 className="text-xl font-bold mb-3">Contact</h2>
           <div className="space-y-3 text-sm text-muted-foreground">

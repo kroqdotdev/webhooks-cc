@@ -1,9 +1,10 @@
-import Link from "next/link";
 import { createPageMetadata } from "@/lib/seo";
-import { JsonLd, breadcrumbSchema, faqSchema } from "@/lib/schemas";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
-import { CompareUpdated } from "@/components/compare/compare-updated";
+import { CompareFaq } from "@/components/compare/compare-faq";
+import { CompareFrame } from "@/components/compare/compare-frame";
+import { SeeAlso } from "@/components/compare/see-also";
+import { WhenToChoose } from "@/components/compare/when-to-choose";
 import { InlineCode } from "@/components/ui/code";
 import { Card } from "@/components/ui/card";
 import { PairLinks } from "@/components/compare/pair-links";
@@ -106,178 +107,129 @@ export const metadata = createPageMetadata({
 
 export default function CompareRequestBinPage() {
   return (
-    <main className="min-h-screen pt-12 pb-20 px-4">
-      <JsonLd
-        data={breadcrumbSchema([
-          { name: "Home", path: "/" },
-          { name: "Compare", path: "/compare" },
-          { name: "webhooks.cc vs RequestBin", path: "/compare/requestbin" },
-        ])}
+    <CompareFrame
+      path="/compare/requestbin"
+      breadcrumb="webhooks.cc vs RequestBin"
+      heading="RequestBin alternative: Pipedream's RequestBin shuts down on 31 March 2027"
+      faq={FAQ_ITEMS}
+    >
+      <p className="text-lg text-muted-foreground mb-10">
+        requestbin.com now redirects to Pipedream, whose workflow platform, Pipedream Workflows,
+        takes no new signups and shuts down on March 31, 2027, with its data deleted by April 30,
+        2027. webhooks.cc picks up where the original RequestBin left off: a free, open-source tool
+        for capturing, inspecting, replaying, and testing webhooks and email, with a CLI, SDKs for
+        TypeScript, Python and Go, and an MCP server. (requestbin.net is a different service, not
+        part of Pipedream; this shutdown is not about it.)
+      </p>
+
+      {/* The plural search: the other tools at a glance */}
+      <h2 className="text-2xl font-bold mb-4">RequestBin alternatives at a glance</h2>
+      <AlternativesTable
+        alternatives={[
+          ALT.webhooksCc,
+          ALT.hookdeckInspect,
+          ALT.webhookSite,
+          ALT.beeceptor,
+          ALT.postBin,
+          ALT.requestBinNet,
+          ALT.webhookTester,
+        ]}
+        className="mb-10"
       />
-      <JsonLd data={faqSchema(FAQ_ITEMS)} />
 
-      <article className="max-w-4xl mx-auto">
-        <CompareUpdated
-          path="/compare/requestbin"
-          name="RequestBin alternative: Pipedream's RequestBin shuts down on 31 March 2027"
-        />
-        <h1 className="text-4xl md:text-5xl font-bold mb-4">
-          RequestBin alternative: Pipedream&apos;s RequestBin shuts down on 31 March 2027
-        </h1>
-        <p className="text-lg text-muted-foreground mb-10">
-          requestbin.com now redirects to Pipedream, whose workflow platform, Pipedream Workflows,
-          takes no new signups and shuts down on March 31, 2027, with its data deleted by April 30,
-          2027. webhooks.cc picks up where the original RequestBin left off: a free, open-source
-          tool for capturing, inspecting, replaying, and testing webhooks and email, with a CLI,
-          SDKs for TypeScript, Python and Go, and an MCP server. (requestbin.net is a different
-          service, not part of Pipedream; this shutdown is not about it.)
-        </p>
+      {/* Feature table */}
+      <h2 className="text-2xl font-bold mb-4">Feature comparison</h2>
+      <ComparisonTable
+        tools={[{ name: "webhooks.cc", ours: true }, { name: "RequestBin (Pipedream)" }]}
+        rows={ROWS}
+        className="mb-10"
+      />
 
-        {/* The plural search: the other tools at a glance */}
-        <h2 className="text-2xl font-bold mb-4">RequestBin alternatives at a glance</h2>
-        <AlternativesTable
-          alternatives={[
-            ALT.webhooksCc,
-            ALT.hookdeckInspect,
-            ALT.webhookSite,
-            ALT.beeceptor,
-            ALT.postBin,
-            ALT.requestBinNet,
-            ALT.webhookTester,
-          ]}
-          className="mb-10"
-        />
+      <ComparisonCTA compact label="Get a replacement URL" />
 
-        {/* Feature table */}
-        <h2 className="text-2xl font-bold mb-4">Feature comparison</h2>
-        <ComparisonTable
-          tools={[{ name: "webhooks.cc", ours: true }, { name: "RequestBin (Pipedream)" }]}
-          rows={ROWS}
-          className="mb-10"
-        />
+      {/* Key differences */}
+      <h2 className="text-2xl font-bold mb-4">Key differences</h2>
+      <div className="space-y-6 mb-10">
+        <Card>
+          <h3 className="text-lg font-bold mb-2">Testing tool vs automation platform</h3>
+          <p className="text-muted-foreground">
+            webhooks.cc is built for development and testing: capture a webhook from Stripe, inspect
+            the payload, replay it against your handler, write SDK assertions in CI. RequestBin
+            (Pipedream) is built for production automation: receive a webhook, transform the data,
+            call downstream APIs, store results. They solve adjacent but different problems.
+          </p>
+        </Card>
 
-        <ComparisonCTA compact label="Get a replacement URL" />
+        <Card>
+          <h3 className="text-lg font-bold mb-2">Developer tooling</h3>
+          <p className="text-muted-foreground">
+            webhooks.cc includes a native CLI for tunneling webhooks to localhost, SDKs for
+            TypeScript, Python and Go with <InlineCode>waitFor()</InlineCode> for test assertions,
+            and an MCP server for AI agent integration. Team collaboration on webhooks.cc costs
+            $12/seat/month, with each seat adding 100,000 pooled requests a month; Pipedream
+            includes team features on all plans with unlimited members. RequestBin focuses on the
+            Pipedream workflow editor and API, without webhook-specific dev tooling.
+          </p>
+        </Card>
 
-        {/* Key differences */}
-        <h2 className="text-2xl font-bold mb-4">Key differences</h2>
-        <div className="space-y-6 mb-10">
-          <Card>
-            <h3 className="text-lg font-bold mb-2">Testing tool vs automation platform</h3>
-            <p className="text-muted-foreground">
-              webhooks.cc is built for development and testing: capture a webhook from Stripe,
-              inspect the payload, replay it against your handler, write SDK assertions in CI.
-              RequestBin (Pipedream) is built for production automation: receive a webhook,
-              transform the data, call downstream APIs, store results. They solve adjacent but
-              different problems.
-            </p>
-          </Card>
+        <Card>
+          <h3 className="text-lg font-bold mb-2">Open source</h3>
+          <p className="text-muted-foreground">
+            webhooks.cc is open source: the web app and receiver under AGPL-3.0, the CLI, SDKs and
+            MCP server under MIT, so you can read exactly how your requests are handled. The
+            original RequestBin was open source too; the Pipedream version is a closed, hosted
+            platform.
+          </p>
+        </Card>
+      </div>
 
-          <Card>
-            <h3 className="text-lg font-bold mb-2">Developer tooling</h3>
-            <p className="text-muted-foreground">
-              webhooks.cc includes a native CLI for tunneling webhooks to localhost, SDKs for
-              TypeScript, Python and Go with <InlineCode>waitFor()</InlineCode> for test assertions,
-              and an MCP server for AI agent integration. Team collaboration on webhooks.cc costs
-              $12/seat/month, with each seat adding 100,000 pooled requests a month; Pipedream
-              includes team features on all plans with unlimited members. RequestBin focuses on the
-              Pipedream workflow editor and API, without webhook-specific dev tooling.
-            </p>
-          </Card>
+      <WhenToChoose
+        webhooksCc={[
+          "A focused webhook testing and debugging tool",
+          "Request replay for re-triggering handlers",
+          "SDK assertions in CI test suites",
+          "CLI tunnel for local webhook development",
+          "Open-source code you can inspect",
+          "A home for RequestBin traffic before Pipedream Workflows closes",
+        ]}
+        other="RequestBin (Pipedream)"
+        otherNeeds={[
+          "Workflow automation triggered by webhooks",
+          "Integrations with 3,000+ third-party apps",
+          "Code execution steps after webhook receipt",
+          "Production webhook processing, until Workflows closes in March 2027",
+        ]}
+      />
 
-          <Card>
-            <h3 className="text-lg font-bold mb-2">Open source</h3>
-            <p className="text-muted-foreground">
-              webhooks.cc is open source: the web app and receiver under AGPL-3.0, the CLI, SDKs and
-              MCP server under MIT, so you can read exactly how your requests are handled. The
-              original RequestBin was open source too; the Pipedream version is a closed, hosted
-              platform.
-            </p>
-          </Card>
-        </div>
+      <CompareFaq items={FAQ_ITEMS} />
 
-        {/* When to choose */}
-        <div className="grid md:grid-cols-2 gap-4 mb-10">
-          <Card>
-            <h2 className="text-xl font-bold mb-3">Choose webhooks.cc when you need</h2>
-            <ul className="list-disc list-inside text-muted-foreground space-y-1.5">
-              <li>A focused webhook testing and debugging tool</li>
-              <li>Request replay for re-triggering handlers</li>
-              <li>SDK assertions in CI test suites</li>
-              <li>CLI tunnel for local webhook development</li>
-              <li>Open-source code you can inspect</li>
-              <li>A home for RequestBin traffic before Pipedream Workflows closes</li>
-            </ul>
-          </Card>
-          <Card>
-            <h2 className="text-xl font-bold mb-3">Choose RequestBin (Pipedream) when you need</h2>
-            <ul className="list-disc list-inside text-muted-foreground space-y-1.5">
-              <li>Workflow automation triggered by webhooks</li>
-              <li>Integrations with 3,000+ third-party apps</li>
-              <li>Code execution steps after webhook receipt</li>
-              <li>Production webhook processing, until Workflows closes in March 2027</li>
-            </ul>
-          </Card>
-        </div>
+      {/* More comparisons */}
+      <PairLinks tool="/compare/requestbin" />
+      <SeeAlso
+        links={[
+          ["/compare/webhook-site", "Webhook.site alternative"],
+          ["/compare/beeceptor", "Beeceptor alternative"],
+          ["/compare/hookdeck", "Hookdeck alternative"],
+        ]}
+      />
 
-        {/* FAQ */}
-        <h2 className="text-2xl font-bold mb-4">Frequently asked questions</h2>
-        <div className="space-y-4 mb-4">
-          {FAQ_ITEMS.map((item) => (
-            <Card key={item.question}>
-              <h3 className="font-bold mb-2">{item.question}</h3>
-              <p className="text-muted-foreground text-sm">{item.answer}</p>
-            </Card>
-          ))}
-        </div>
-
-        {/* More comparisons */}
-        <PairLinks tool="/compare/requestbin" />
-        <p className="text-sm text-muted-foreground mb-0">
-          See also:{" "}
-          <Link
-            href="/compare/webhook-site"
-            className="font-semibold hover:text-primary transition-colors"
-          >
-            Webhook.site alternative
-          </Link>
-          {" · "}
-          <Link
-            href="/compare/beeceptor"
-            className="font-semibold hover:text-primary transition-colors"
-          >
-            Beeceptor alternative
-          </Link>
-          {" · "}
-          <Link
-            href="/compare/hookdeck"
-            className="font-semibold hover:text-primary transition-colors"
-          >
-            Hookdeck alternative
-          </Link>
-          {" · "}
-          <Link href="/compare" className="font-semibold hover:text-primary transition-colors">
-            All comparisons
-          </Link>
-        </p>
-
-        {/* CTA */}
-        <ComparisonCTA
-          heading="Move off RequestBin before March 31, 2027"
-          steps={[
-            <>
-              Copy the endpoint&apos;s URL,{" "}
-              <InlineCode className="break-all">https://go.webhooks.cc/w/{"{slug}"}</InlineCode>,
-              and paste it wherever a sender has your RequestBin or Pipedream trigger URL. Mail goes
-              to <InlineCode className="break-all">{"{slug}"}@mailhooks.cc</InlineCode>.
-            </>,
-            <>
-              Trigger an event in the sender, or use <strong>Send test request</strong>, and inspect
-              the first POST in the dashboard. Where a workflow passed requests on, add a
-              destination to the endpoint.
-            </>,
-          ]}
-        />
-      </article>
-    </main>
+      {/* CTA */}
+      <ComparisonCTA
+        heading="Move off RequestBin before March 31, 2027"
+        steps={[
+          <>
+            Copy the endpoint&apos;s URL,{" "}
+            <InlineCode className="break-all">https://go.webhooks.cc/w/{"{slug}"}</InlineCode>, and
+            paste it wherever a sender has your RequestBin or Pipedream trigger URL. Mail goes to{" "}
+            <InlineCode className="break-all">{"{slug}"}@mailhooks.cc</InlineCode>.
+          </>,
+          <>
+            Trigger an event in the sender, or use <strong>Send test request</strong>, and inspect
+            the first POST in the dashboard. Where a workflow passed requests on, add a destination
+            to the endpoint.
+          </>,
+        ]}
+      />
+    </CompareFrame>
   );
 }

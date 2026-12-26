@@ -4,10 +4,7 @@ import { usePageSignUpHref } from "@/lib/use-sign-up-href";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { OAuthSignInButtons } from "@/components/auth/oauth-signin-buttons";
-import {
-  SupabaseAuthProvider,
-  useIsAuthenticated,
-} from "@/components/providers/supabase-auth-provider";
+import { useIsAuthenticated } from "@/components/providers/supabase-auth-provider";
 import { ArrowRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -22,15 +19,7 @@ interface PricingCTAProps {
   quietWhenSignedIn?: boolean;
 }
 
-export function PricingCTA(props: PricingCTAProps) {
-  return (
-    <SupabaseAuthProvider>
-      <PricingCTAInner {...props} />
-    </SupabaseAuthProvider>
-  );
-}
-
-function PricingCTAInner({
+export function PricingCTA({
   inverted = false,
   primary = false,
   emailAlign = "center",
@@ -97,14 +86,6 @@ export function PaidPlanCTA({
   plan: "Pro" | "Business";
   primary?: boolean;
 }) {
-  return (
-    <SupabaseAuthProvider>
-      <PaidPlanCTAInner plan={plan} primary={primary} />
-    </SupabaseAuthProvider>
-  );
-}
-
-function PaidPlanCTAInner({ plan, primary }: { plan: "Pro" | "Business"; primary: boolean }) {
   const isAuthenticated = useIsAuthenticated();
   const signUp = usePageSignUpHref("/account/plan");
   return (

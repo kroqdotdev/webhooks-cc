@@ -16,7 +16,7 @@ const admin = createClient<Database>(SUPABASE_URL, SERVICE_ROLE_KEY, {
   auth: { autoRefreshToken: false, persistSession: false },
 });
 
-// site_stats is not in the generated Database type yet (see app/page.tsx).
+// site_stats is not in the generated Database type yet.
 const stats = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
   auth: { autoRefreshToken: false, persistSession: false },
 });

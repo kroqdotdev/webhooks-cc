@@ -3,11 +3,7 @@
 import { PageLoading } from "@/components/page-loading";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import {
-  SupabaseAuthProvider,
-  useAuth,
-  useSessionChecked,
-} from "@/components/providers/supabase-auth-provider";
+import { useAuth, useSessionChecked } from "@/components/providers/supabase-auth-provider";
 import { MfaChallenge, useNeedsSecondFactor } from "./mfa-challenge";
 
 /**
@@ -33,14 +29,6 @@ export function signedInHere(
 }
 
 export function RequireAuth({ children }: { children: React.ReactNode }) {
-  return (
-    <SupabaseAuthProvider>
-      <RequireAuthInner>{children}</RequireAuthInner>
-    </SupabaseAuthProvider>
-  );
-}
-
-function RequireAuthInner({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, isLoading, session } = useAuth();
   const sessionChecked = useSessionChecked();
   const router = useRouter();

@@ -431,6 +431,27 @@ const FAQ_ITEMS: FAQItem[] = [
   },
 ];
 
+function ComparisonCards({
+  items,
+}: {
+  items: readonly { href: string; title: string; summary: string }[];
+}) {
+  return (
+    <div className="space-y-4">
+      {items.map((item) => (
+        <Card
+          key={item.href}
+          className="block transition-colors hover:bg-muted"
+          render={<Link href={item.href} />}
+        >
+          <h3 className="text-xl font-bold mb-2">{item.title}</h3>
+          <p className="text-muted-foreground">{item.summary}</p>
+        </Card>
+      ))}
+    </div>
+  );
+}
+
 export default function CompareIndexPage() {
   return (
     <main className="min-h-screen pt-12 pb-20 px-4">
@@ -502,18 +523,7 @@ export default function CompareIndexPage() {
           Other tools as listed on their own sites when we compared in December 2026; &quot;not
           documented&quot; means we did not find it there.
         </p>
-        <div className="space-y-4">
-          {TUNNEL_COMPARISONS.map((item) => (
-            <Card
-              key={item.href}
-              className="block transition-colors hover:bg-muted"
-              render={<Link href={item.href} />}
-            >
-              <h3 className="text-xl font-bold mb-2">{item.title}</h3>
-              <p className="text-muted-foreground">{item.summary}</p>
-            </Card>
-          ))}
-        </div>
+        <ComparisonCards items={TUNNEL_COMPARISONS} />
 
         <h2 id="email-testing-tools" className="text-2xl font-bold mt-12 mb-4 scroll-mt-24">
           Email testing tools compared
@@ -531,18 +541,7 @@ export default function CompareIndexPage() {
           Other tools as listed on their own sites when we compared in December 2026; &quot;not
           documented&quot; means we did not find it there.
         </p>
-        <div className="space-y-4">
-          {EMAIL_COMPARISONS.map((item) => (
-            <Card
-              key={item.href}
-              className="block transition-colors hover:bg-muted"
-              render={<Link href={item.href} />}
-            >
-              <h3 className="text-xl font-bold mb-2">{item.title}</h3>
-              <p className="text-muted-foreground">{item.summary}</p>
-            </Card>
-          ))}
-        </div>
+        <ComparisonCards items={EMAIL_COMPARISONS} />
 
         <h2 id="ai-agents" className="text-2xl font-bold mt-12 mb-4 scroll-mt-24">
           For AI agents
@@ -551,18 +550,7 @@ export default function CompareIndexPage() {
           Coding agents receive webhooks and read test email through MCP servers. These pages
           compare the servers and inboxes they can use, webhooks.cc&apos;s among them.
         </p>
-        <div className="space-y-4">
-          {AGENT_COMPARISONS.map((item) => (
-            <Card
-              key={item.href}
-              className="block transition-colors hover:bg-muted"
-              render={<Link href={item.href} />}
-            >
-              <h3 className="text-xl font-bold mb-2">{item.title}</h3>
-              <p className="text-muted-foreground">{item.summary}</p>
-            </Card>
-          ))}
-        </div>
+        <ComparisonCards items={AGENT_COMPARISONS} />
 
         <h2 id="tool-against-tool" className="text-2xl font-bold mt-12 mb-4 scroll-mt-24">
           Tool against tool

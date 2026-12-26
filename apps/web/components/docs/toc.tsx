@@ -101,8 +101,6 @@ export function TableOfContents({
 function MobileToc({ headings, activeId }: { headings: TocItem[]; activeId: string }) {
   const [open, setOpen] = useState(false);
 
-  if (headings.length < 3) return null;
-
   return (
     <Collapsible
       open={open}

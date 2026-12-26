@@ -7,7 +7,7 @@ import { Suspense, useCallback, useEffect, useState } from "react";
 import { CodeInput } from "@/components/ui/code-input";
 import { Button } from "@/components/ui/button";
 import { SiteHeader } from "@/components/nav/site-header";
-import { SupabaseAuthProvider, useAuth } from "@/components/providers/supabase-auth-provider";
+import { useAuth } from "@/components/providers/supabase-auth-provider";
 import { MfaGate } from "@/components/auth/mfa-challenge";
 import type { AttemptView } from "@/lib/agent/claims";
 import { createClient } from "@/lib/supabase/client";
@@ -30,13 +30,11 @@ type Phase =
 
 export default function AgentClaimPage() {
   return (
-    <SupabaseAuthProvider>
-      <MfaGate>
-        <Suspense fallback={<PageLoading />}>
-          <AgentClaimContent />
-        </Suspense>
-      </MfaGate>
-    </SupabaseAuthProvider>
+    <MfaGate>
+      <Suspense fallback={<PageLoading />}>
+        <AgentClaimContent />
+      </Suspense>
+    </MfaGate>
   );
 }
 

@@ -1,7 +1,7 @@
 import { cache } from "react";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
-import { compileBlogMDX } from "@/lib/blog-mdx";
+import { compileContentMDX } from "@/lib/content-mdx";
 import { pickRelatedPosts } from "@/lib/blog-related";
 import { createDynamicBlogPostMetadata } from "@/lib/seo";
 import { BlogPostShell, type BlogPostData } from "@/components/blog/blog-post-shell";
@@ -45,7 +45,7 @@ export default async function BlogPostPage({ params }: PageProps) {
   if (!post) notFound();
 
   const [{ content, headings }, allPosts] = await Promise.all([
-    compileBlogMDX(post.content),
+    compileContentMDX(post.content),
     listPublishedBlogPosts(),
   ]);
 

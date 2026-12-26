@@ -7,12 +7,13 @@ import { mdxComponents } from "@/components/docs/mdx-components";
 import { rehypeExtractHeadings } from "@/lib/rehype-extract-headings";
 import type { TocItem } from "@/components/docs/toc";
 
-export interface CompiledBlogPost {
+export interface CompiledMDX {
   content: React.ReactElement;
   headings: TocItem[];
 }
 
-export async function compileBlogMDX(source: string): Promise<CompiledBlogPost> {
+/** Compiles the MDX of a doc page or a blog post, and collects its headings. */
+export async function compileContentMDX(source: string): Promise<CompiledMDX> {
   const headings: TocItem[] = [];
 
   const { content } = await compileMDX({

@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { SiteHeader } from "@/components/nav/site-header";
 import { InlineLoading, PageLoading } from "@/components/page-loading";
-import { SupabaseAuthProvider, useAuth } from "@/components/providers/supabase-auth-provider";
+import { useAuth } from "@/components/providers/supabase-auth-provider";
 import { MfaGate } from "@/components/auth/mfa-challenge";
 import { CheckoutReview, type CheckoutReviewData } from "@/components/billing/checkout-review";
 import { supersededExplanation } from "@/lib/billing/superseded-copy";
@@ -32,11 +32,9 @@ import { createClient } from "@/lib/supabase/client";
 
 export default function CheckoutLinkPage() {
   return (
-    <SupabaseAuthProvider>
-      <MfaGate>
-        <CheckoutLinkContent />
-      </MfaGate>
-    </SupabaseAuthProvider>
+    <MfaGate>
+      <CheckoutLinkContent />
+    </MfaGate>
   );
 }
 
