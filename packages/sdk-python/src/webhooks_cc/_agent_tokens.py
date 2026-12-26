@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 from dataclasses import dataclass
@@ -11,7 +12,7 @@ import httpx
 
 from .agent import AccessToken, AgentAuthError, exchange
 from .credentials import AgentCredentialStore, AgentSlot, SlotName, parse_timestamp
-from .errors import TimeoutError
+from .errors import TimeoutError, UnauthorizedError
 
 # Exchange again this long before a token expires.
 _REFRESH_MARGIN_S = 60
@@ -90,9 +91,16 @@ class AgentTokens:
                 raise TimeoutError(timeout_ms)
             left_ms = max(timeout_ms - (time.monotonic() - started) * 1000, 1.0)
         try:
-            return self._get_locked(force_refresh, left_ms)
+            token = self._get_locked(force_refresh, left_ms).strip()
         finally:
             self._lock.release()
+        if re.search(r"[^\x20-\x7e]", token):
+            # Refused here, because the HTTP client's own error quotes the token.
+            raise UnauthorizedError(
+                "The agent's access token has a character in it that cannot be sent, "
+                "such as a line break."
+            )
+        return token
 
     def _get_locked(self, force_refresh: bool, timeout_ms: float) -> str:
         current = self._token

@@ -45,7 +45,8 @@ import {
   WebhooksCC,
 } from "./client";
 import { apiUserAgent } from "./user-agent";
-import { RateLimitError, WebhooksCCError } from "./errors";
+import { RateLimitError, UnauthorizedError, WebhooksCCError } from "./errors";
+import { sendable } from "./utils";
 import type {
   CreateEndpointOptions,
   Endpoint,
@@ -55,6 +56,8 @@ import type {
 } from "./types";
 
 const DEFAULT_BASE_URL = "https://webhooks.cc";
+const DAMAGED_TOKEN =
+  "The agent's access token has a character in it that cannot be sent, such as a line break.";
 /** Re-exchange this long before a token expires. */
 const REFRESH_MARGIN_MS = 60_000;
 /** Captures one sandbox endpoint takes before it answers 429 (as on the server). */
@@ -145,6 +148,15 @@ interface PersistedSlot {
   slot: CredentialSlot;
 }
 
+/** The token to send, unless the credential file or the server gave a damaged one. */
+function usable({ accessToken }: AccessToken): string {
+  try {
+    return sendable(accessToken, DAMAGED_TOKEN);
+  } catch {
+    throw new UnauthorizedError(DAMAGED_TOKEN);
+  }
+}
+
 /**
  * Keeps an access token fresh from an identity assertion: exchanges on
  * first use, again shortly before expiry, and on demand after a 401. With a
@@ -187,7 +199,7 @@ class AssertionTokens {
       this.current &&
       this.current.expiresAt.getTime() - Date.now() > REFRESH_MARGIN_MS
     ) {
-      return this.current.accessToken;
+      return usable(this.current);
     }
     if (!this.pending) {
       this.pending = exchange({
@@ -216,7 +228,7 @@ class AssertionTokens {
         });
     }
     this.current = await this.pending;
-    return this.current.accessToken;
+    return usable(this.current);
   }
 
   peek(): string | null {

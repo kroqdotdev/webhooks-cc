@@ -136,7 +136,7 @@ import {
   TimeoutError,
 } from "./errors";
 import type { RateLimitMeta } from "./errors";
-import { parseDuration } from "./utils";
+import { parseDuration, sendable } from "./utils";
 import { parseSSE, type SSEFrame } from "./sse";
 import {
   assertTemplateProvider,
@@ -1272,8 +1272,6 @@ export async function collectMatchingRequests(
         }
       }
 
-      // Only now: a match that threw leaves the rest of the answer to be
-      // given again.
       if (hold.sent) {
         cursor = hold.next;
         restMs = restBeforeNext(
@@ -1287,8 +1285,10 @@ export async function collectMatchingRequests(
         restMs = 0;
       }
     } catch (error) {
+      // The caller's match threw: theirs to see, not a check that failed.
+      if (answered) throw error;
       lastError = whyChecksFail(hold, error, lastError);
-      const next = hold.sent && !answered ? afterHeldFailure(error) : undefined;
+      const next = hold.sent ? afterHeldFailure(error) : undefined;
       if (next === "once") {
         plainOnce = true;
       } else if (next) {
@@ -1363,7 +1363,7 @@ export class WebhooksCC {
 
   constructor(options: ClientOptions) {
     if (typeof options?.getAccessToken !== "function") {
-      if (!options?.apiKey || typeof options.apiKey !== "string") {
+      if (typeof options?.apiKey !== "string" || !options.apiKey.trim()) {
         throw new Error(
           "Missing API key: pass apiKey (usually process.env.WHK_API_KEY; create one at " +
             "https://webhooks.cc/account/api-keys). Without an account, WebhooksCC.sandbox() captures for 24 " +
@@ -1371,7 +1371,14 @@ export class WebhooksCC {
         );
       }
     }
-    this.apiKey = options.apiKey;
+    this.apiKey =
+      typeof options.apiKey === "string"
+        ? sendable(
+            options.apiKey,
+            "The API key has a character in it that cannot be sent, such as a line break. " +
+              "This usually happens when copying and pasting. Copy the key again from https://webhooks.cc/account/api-keys."
+          )
+        : undefined;
     this.getAccessToken = options.getAccessToken;
     this.baseUrl = stripTrailingSlashes(options.baseUrl ?? DEFAULT_BASE_URL);
     this.webhookUrl = stripTrailingSlashes(options.webhookUrl ?? DEFAULT_WEBHOOK_URL);
@@ -1505,7 +1512,10 @@ export class WebhooksCC {
   private async bearer(forceRefresh = false): Promise<string> {
     if (!this.getAccessToken) return this.apiKey as string;
     try {
-      return await this.getAccessToken({ forceRefresh });
+      return sendable(
+        await this.getAccessToken({ forceRefresh }),
+        "the token has a character in it that cannot be sent, such as a line break."
+      );
     } catch (error) {
       if (error instanceof WebhooksCCError) throw error;
       throw new UnauthorizedError(

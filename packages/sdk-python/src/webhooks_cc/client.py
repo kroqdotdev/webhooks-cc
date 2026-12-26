@@ -513,6 +513,13 @@ class WebhooksCC:
                 "WebhooksCC.sandbox() captures webhooks for 24 hours; "
                 "WebhooksCC.connect(email) connects an agent to your account."
             )
+        if re.search(r"[^\x20-\x7e]", key):
+            # Refused here, because the HTTP client's own error quotes the key.
+            raise ValueError(
+                "The API key has a character in it that cannot be sent, such as a line break. "
+                "This usually happens when copying and pasting. "
+                "Copy the key again from https://webhooks.cc/account/api-keys."
+            )
         self._configure(
             base_url=resolved_base,
             webhook_url=webhook_url,

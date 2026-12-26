@@ -97,6 +97,44 @@ describe("WebhooksCC", () => {
     vi.restoreAllMocks();
   });
 
+  describe("credentials", () => {
+    it("refuses a key or token that no header can carry, without quoting it", async () => {
+      const real = globalThis.fetch;
+      // As fetch does it: Headers refuses such a value in an error that quotes it.
+      globalThis.fetch = vi.fn(async (_url, init) => {
+        new Headers(init?.headers);
+        return new Response("{}", { headers: { "content-type": "application/json" } });
+      });
+      try {
+        for (const bad of ["whcc_sec\nret", "whcc_sec\r\nret", "whcc_sec\0ret", "whcc_sec€ret"]) {
+          for (const use of [
+            async () => new WebhooksCC({ apiKey: bad }),
+            () => new WebhooksCC({ getAccessToken: async () => bad }).usage(),
+          ]) {
+            const error: Error = await use().then(
+              () => expect.unreachable(),
+              (caught) => caught
+            );
+            expect(error.message).toMatch(/such as a line break/);
+            expect(error.message).not.toMatch(/whcc_|sec|ret$/);
+          }
+        }
+        expect(globalThis.fetch).not.toHaveBeenCalled();
+        // Whitespace around one is left out, also a line break in front.
+        for (const padded of [" whcc_secret\n", "\nwhcc_secret", "\r\n whcc_secret\r\n"]) {
+          for (const options of [{ apiKey: padded }, { getAccessToken: async () => padded }]) {
+            await new WebhooksCC(options).usage();
+            const [, init] = vi.mocked(globalThis.fetch).mock.lastCall!;
+            expect(new Headers(init?.headers).get("authorization")).toBe("Bearer whcc_secret");
+          }
+        }
+        expect(() => new WebhooksCC({ apiKey: " \n" })).toThrow(/Missing API key/);
+      } finally {
+        globalThis.fetch = real;
+      }
+    });
+  });
+
   describe("endpoints.create", () => {
     it("sends POST /api/endpoints with auth header", async () => {
       const endpoint = {
@@ -2268,6 +2306,22 @@ describe("WebhooksCC", () => {
           // Held for 100 ms, and then 500 ms of room.
           expect(Date.now() - started).toBeLessThan(850);
           expect(calls).toBe(expectedCalls);
+        }
+      });
+
+      it("gives an error that match throws to the caller, at once", async () => {
+        for (const longPoll of [true, false]) {
+          for (const error of [new Error("no such field"), new TimeoutError(1)]) {
+            const calls = serveHeld([{ body: [captured("r1")], cursor: "c1" }]);
+            const client = createClient({ longPoll });
+            const match = () => {
+              throw error;
+            };
+            await expect(
+              client.requests.waitFor("abc123", { timeout: 150, pollInterval: 10, match })
+            ).rejects.toBe(error);
+            expect(calls).toHaveLength(1);
+          }
         }
       });
 

@@ -45,7 +45,8 @@ const INSTRUCTIONS =
  * ```
  */
 export function createServer(options: CreateServerOptions = {}): McpServer {
-  const apiKey = options.apiKey ?? process.env.WHK_API_KEY;
+  // Blank counts as none: configs carry empty placeholders.
+  const apiKey = (options.apiKey ?? process.env.WHK_API_KEY)?.trim();
 
   const webhookUrl = options.webhookUrl ?? process.env.WHK_WEBHOOK_URL;
   const baseUrl = options.baseUrl ?? process.env.WHK_BASE_URL;

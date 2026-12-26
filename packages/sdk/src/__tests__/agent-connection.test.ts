@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebhooksCC } from "../client";
+import { UnauthorizedError } from "../errors";
 import { captureDuring } from "../testing";
 
 const BASE = "https://agent.test";
@@ -403,4 +404,37 @@ describe("WebhooksCC.connected", () => {
     expect(onRevoked).toHaveBeenCalledTimes(1);
     expect(readFile()!.issuers[BASE].claimed?.registration_id).toBe("svc-new");
   });
+});
+
+it("refuses a damaged token from the credential file without quoting it", async () => {
+  const slot = {
+    registration_id: "reg-1",
+    identity_assertion: "assertion-1",
+    assertion_expires: iso(DAY),
+    access_token: "whcc_sec\nret",
+    access_token_expires: iso(DAY / 2),
+  };
+  writeFileSync(
+    file,
+    JSON.stringify({ version: 1, issuers: { [BASE]: { claimed: slot, sandbox: slot } } })
+  );
+  const calls = mockFetch();
+  const refusal = async (use: () => Promise<unknown>) => {
+    const error: Error = await use().then(
+      () => expect.unreachable(),
+      (caught) => caught
+    );
+    expect(error).toBeInstanceOf(UnauthorizedError);
+    expect(error.message).toMatch(/such as a line break/);
+    expect(error.message).not.toMatch(/whcc_|sec|ret$/);
+  };
+  await refusal(() =>
+    WebhooksCC.connected({ baseUrl: BASE, credentialsFile: file }).then((c) => c!.usage())
+  );
+  await refusal(() =>
+    WebhooksCC.sandbox({ baseUrl: BASE, credentialsFile: file }).then((s) =>
+      s.requests.waitFor("sbx1", { timeout: "5s" })
+    )
+  );
+  expect(calls).toHaveLength(0);
 });
