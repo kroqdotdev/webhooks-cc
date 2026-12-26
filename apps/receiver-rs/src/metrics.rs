@@ -58,8 +58,9 @@ pub fn counted_here() -> String {
     COUNTED_HERE.with(|counts| counts.take_line(0))
 }
 
-/// Record the status returned by `capture_webhook()`: ok, not_found,
-/// expired, quota_exceeded or unknown.
+/// Record what became of a capture: the status `capture_webhook()` returned
+/// (ok, not_found, expired, disabled, quota_exceeded or unknown), or
+/// network_blocked for one refused before it was called.
 pub fn capture_result(status: &'static str) {
     add("capture", status);
 }
@@ -96,8 +97,9 @@ pub fn mail_ingest(outcome: &'static str) {
 
 /// Record one live relay outcome (`whk tunnel --live`): `answered`,
 /// `offline`, `timeout`, `unreachable` or `busy` as the edge marked it, or
-/// `receiver_busy`, `edge_unreachable`, `edge_timeout`, `refused`,
-/// `head_too_large`, `no_room`, `body_failed`, `record_failed`, `relay_task_failed`.
+/// `receiver_busy`, `not_configured`, `edge_unreachable`, `edge_timeout`,
+/// `edge_down_answered`, `refused`, `bad_path`, `head_too_large`, `too_large`,
+/// `no_room`, `body_failed`, `record_failed`, `relay_task_failed`.
 pub fn live(outcome: &'static str) {
     add("live", outcome);
 }

@@ -6,13 +6,16 @@
 //! rather than pulling in an SDK. Path-style URLs (`{endpoint}/{bucket}/{key}`)
 //! work with every S3-compatible service, Hetzner's included.
 
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use sha2::{Digest, Sha256};
+use url::{Position, Url};
 
 use crate::crypto::hmac_sha256 as hmac;
+use crate::handlers::log_throttle::LogThrottle;
 
 /// How long one attempt at an upload or delete may take, body included.
 /// Messages are at most 10 MB and the bucket sits in the same data centre, so
@@ -76,7 +79,6 @@ pub enum StoreError {
     /// when it gave one (`AccessDenied`, `RequestTimeTooSkewed`, `SlowDown`):
     /// a 403 alone does not say whether the clock or the key is wrong.
     Status(u16, Option<String>),
-    InvalidEndpoint,
     /// An upload's task stopped before it answered (it panicked).
     Aborted,
 }
@@ -89,7 +91,7 @@ impl StoreError {
         match self {
             StoreError::Http(_) => true,
             StoreError::Status(status, _) => *status >= 500 || *status == 429,
-            StoreError::InvalidEndpoint | StoreError::Aborted => false,
+            StoreError::Aborted => false,
         }
     }
 }
@@ -121,7 +123,6 @@ impl std::fmt::Display for StoreError {
                 write!(f, "object storage answered {status} {code}")
             }
             StoreError::Status(status, None) => write!(f, "object storage answered {status}"),
-            StoreError::InvalidEndpoint => write!(f, "object storage endpoint is not a valid URL"),
             StoreError::Aborted => write!(f, "an object storage upload stopped before it answered"),
         }
     }
@@ -129,6 +130,8 @@ impl std::fmt::Display for StoreError {
 
 pub struct ObjectStore {
     config: ObjectStoreConfig,
+    /// `config.endpoint`, which start-up has checked (`config.rs`).
+    endpoint: Url,
     client: reqwest::Client,
 }
 
@@ -140,7 +143,13 @@ impl ObjectStore {
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .expect("failed to build the object storage HTTP client");
-        Self { config, client }
+        let endpoint =
+            Url::parse(&config.endpoint).expect("the object storage endpoint is not a URL");
+        Self {
+            config,
+            endpoint,
+            client,
+        }
     }
 
     pub async fn put(&self, key: &str, body: Bytes, content_type: &str) -> Result<(), StoreError> {
@@ -154,10 +163,7 @@ impl ObjectStore {
                 Err(e) if attempt < PUT_ATTEMPTS && e.is_retryable() => {
                     // A message and each attachment retry on their own, so an
                     // outage would print one line per object: one a minute.
-                    if retry_log_throttle()
-                        .check("put", std::time::Instant::now())
-                        .is_some()
-                    {
+                    if RETRY_LOG.check("put", std::time::Instant::now()).is_some() {
                         tracing::warn!(error = %e, "an object storage upload failed; trying again");
                     }
                     let pause = RETRY_PAUSES[(attempt as usize - 1).min(RETRY_PAUSES.len() - 1)];
@@ -177,7 +183,7 @@ impl ObjectStore {
         payload_hash: &str,
     ) -> Result<(), StoreError> {
         // Signed per attempt, so a retry carries a fresh date.
-        let (url, headers) = self.signed("PUT", key, payload_hash, Utc::now())?;
+        let (url, headers) = self.signed("PUT", key, payload_hash, Utc::now());
         let mut request = self
             .client
             .put(url)
@@ -196,7 +202,7 @@ impl ObjectStore {
 
     pub async fn delete(&self, key: &str) -> Result<(), StoreError> {
         let payload_hash = hex::encode(Sha256::digest(b""));
-        let (url, headers) = self.signed("DELETE", key, &payload_hash, Utc::now())?;
+        let (url, headers) = self.signed("DELETE", key, &payload_hash, Utc::now());
         let mut request = self.client.delete(url);
         for (name, value) in headers {
             request = request.header(name, value);
@@ -217,15 +223,10 @@ impl ObjectStore {
         key: &str,
         payload_hash: &str,
         now: DateTime<Utc>,
-    ) -> Result<SignedRequest, StoreError> {
-        let base =
-            url::Url::parse(&self.config.endpoint).map_err(|_| StoreError::InvalidEndpoint)?;
-        let host = match (base.host_str(), base.port()) {
-            (Some(host), Some(port)) => format!("{host}:{port}"),
-            (Some(host), None) => host.to_string(),
-            (None, _) => return Err(StoreError::InvalidEndpoint),
-        };
-        let base_path = base.path().trim_end_matches('/');
+    ) -> SignedRequest {
+        // With the port, when it is not the scheme's own.
+        let host = &self.endpoint[Position::BeforeHost..Position::AfterPort];
+        let base_path = self.endpoint.path().trim_end_matches('/');
         let path = format!(
             "{base_path}/{}/{}",
             uri_encode(&self.config.bucket, false),
@@ -235,9 +236,8 @@ impl ObjectStore {
         let authorization = authorization(
             &SigningInput {
                 method,
-                host: &host,
+                host,
                 path: &path,
-                query: "",
                 extra_headers: &[],
                 payload_hash,
                 amz_date: &amz_date,
@@ -246,15 +246,15 @@ impl ObjectStore {
             &self.config.access_key_id,
             &self.config.secret_access_key,
         );
-        let url = format!("{}://{host}{path}", base.scheme());
-        Ok((
+        let url = format!("{}://{host}{path}", self.endpoint.scheme());
+        (
             url,
             vec![
                 ("x-amz-date", amz_date),
                 ("x-amz-content-sha256", payload_hash.to_string()),
                 ("authorization", authorization),
             ],
-        ))
+        )
     }
 }
 
@@ -286,12 +286,8 @@ fn s3_error_code(body: &str) -> Option<String> {
         .then(|| code.to_string())
 }
 
-fn retry_log_throttle() -> &'static crate::handlers::log_throttle::LogThrottle {
-    static THROTTLE: std::sync::OnceLock<crate::handlers::log_throttle::LogThrottle> =
-        std::sync::OnceLock::new();
-    THROTTLE
-        .get_or_init(|| crate::handlers::log_throttle::LogThrottle::new(Duration::from_secs(60), 1))
-}
+static RETRY_LOG: LazyLock<LogThrottle> =
+    LazyLock::new(|| LogThrottle::new(Duration::from_secs(60), 1));
 
 /// A request URL and the headers to send with it.
 type SignedRequest = (String, Vec<(&'static str, String)>);
@@ -301,8 +297,6 @@ struct SigningInput<'a> {
     host: &'a str,
     /// Already URI-encoded.
     path: &'a str,
-    /// Canonical query string (sorted, encoded); empty for none.
-    query: &'a str,
     /// Lowercase names, sorted, besides host and the x-amz ones.
     extra_headers: &'a [(&'a str, &'a str)],
     payload_hash: &'a str,
@@ -327,14 +321,10 @@ fn authorization(input: &SigningInput<'_>, region: &str, access_key: &str, secre
         .map(|(name, _)| *name)
         .collect::<Vec<_>>()
         .join(";");
+    // The empty line is the query string: no request here has one.
     let canonical_request = format!(
-        "{}\n{}\n{}\n{}\n{}\n{}",
-        input.method,
-        input.path,
-        input.query,
-        canonical_headers,
-        signed_headers,
-        input.payload_hash
+        "{}\n{}\n\n{}\n{}\n{}",
+        input.method, input.path, canonical_headers, signed_headers, input.payload_hash
     );
     let date = &input.amz_date[..8];
     let scope = format!("{date}/{region}/s3/aws4_request");
@@ -375,7 +365,7 @@ pub fn request_prefix(request_id: &uuid::Uuid) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// The GET Object example from the AWS Signature V4 documentation for S3
@@ -388,7 +378,6 @@ mod tests {
                 method: "GET",
                 host: "examplebucket.s3.amazonaws.com",
                 path: "/test.txt",
-                query: "",
                 extra_headers: &[("range", "bytes=0-9")],
                 payload_hash: empty_hash,
                 amz_date: "20130524T000000Z",
@@ -414,21 +403,13 @@ mod tests {
 
     #[test]
     fn builds_path_style_urls_with_the_port() {
-        let store = ObjectStore::new(ObjectStoreConfig {
-            endpoint: "http://127.0.0.1:8333".into(),
-            region: "us-east-1".into(),
-            bucket: "mail".into(),
-            access_key_id: "id".into(),
-            secret_access_key: "secret".into(),
-        });
-        let (url, headers) = store
-            .signed("PUT", "m/x/raw.eml", "hash", Utc::now())
-            .unwrap();
+        let store = store_at("http://127.0.0.1:8333".into());
+        let (url, headers) = store.signed("PUT", "m/x/raw.eml", "hash", Utc::now());
         assert_eq!(url, "http://127.0.0.1:8333/mail/m/x/raw.eml");
         assert!(headers.iter().any(|(name, _)| *name == "authorization"));
     }
 
-    fn store_at(endpoint: String) -> ObjectStore {
+    pub(crate) fn store_at(endpoint: String) -> ObjectStore {
         ObjectStore::new(ObjectStoreConfig {
             endpoint,
             region: "us-east-1".into(),
@@ -436,6 +417,14 @@ mod tests {
             access_key_id: "id".into(),
             secret_access_key: "secret".into(),
         })
+    }
+
+    /// Serves `app` on a free local port and gives its base URL.
+    pub(crate) async fn serving(app: axum::Router) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        format!("http://{addr}")
     }
 
     /// A fake S3 endpoint that answers PUTs with `statuses` in turn (the last
@@ -451,10 +440,7 @@ mod tests {
             let status = statuses[n.min(statuses.len() - 1)];
             async move { axum::http::StatusCode::from_u16(status).unwrap() }
         });
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        (store_at(format!("http://{addr}")), puts)
+        (store_at(serving(app).await), puts)
     }
 
     #[tokio::test]
@@ -503,10 +489,7 @@ mod tests {
                 axum::http::StatusCode::OK
             }
         });
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        store_at(format!("http://{addr}"))
+        store_at(serving(app).await)
             .put("m/x/raw.eml", Bytes::from_static(b"x"), "message/rfc822")
             .await
             .unwrap();
@@ -519,10 +502,7 @@ mod tests {
             std::future::pending::<()>().await;
             axum::http::StatusCode::OK
         });
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let error = store_at(format!("http://{addr}"))
+        let error = store_at(serving(app).await)
             .put("m/x/raw.eml", Bytes::from_static(b"x"), "message/rfc822")
             .await
             .unwrap_err()
@@ -554,10 +534,7 @@ mod tests {
                 "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>RequestTimeTooSkewed</Code><Message>The difference between the request time and the current time is too large.</Message></Error>",
             )
         });
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let error = store_at(format!("http://{addr}"))
+        let error = store_at(serving(app).await)
             .put("m/x/raw.eml", Bytes::from_static(b"x"), "message/rfc822")
             .await
             .unwrap_err();

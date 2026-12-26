@@ -1,0 +1,6 @@
+{
+  "title": "Tidier webhook receiver",
+  "items": [
+    "The code behind signature checks and email capture in the webhook receiver was tidied; it works as before"
+  ]
+}

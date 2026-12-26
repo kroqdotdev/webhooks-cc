@@ -17,7 +17,7 @@
 //! Because retries cannot double-count, every outcome that is not certain is
 //! reported as `transient` rather than bounced.
 
-use std::sync::OnceLock;
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -64,7 +64,6 @@ const MAX_TEXT_FIELD: usize = 255;
 pub const DELIVER_BYTES: usize = 80 * 1024 * 1024;
 const DELIVERY_COPIES: usize = 3;
 const DELIVER_SLOT_WAIT: Duration = Duration::from_secs(10);
-const UNAUTHORIZED_LOG_WINDOW: Duration = Duration::from_secs(60);
 
 #[derive(Deserialize)]
 struct CheckRequest {
@@ -74,8 +73,6 @@ struct CheckRequest {
 #[derive(Serialize)]
 struct CheckResponse {
     status: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    endpoint_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -137,16 +134,14 @@ struct EmailCapture {
     billing_key: Option<String>,
 }
 
-fn unauthorized_log_throttle() -> &'static LogThrottle {
-    static THROTTLE: OnceLock<LogThrottle> = OnceLock::new();
-    THROTTLE.get_or_init(|| LogThrottle::new(UNAUTHORIZED_LOG_WINDOW, 16))
-}
+static UNAUTHORIZED_LOG: LazyLock<LogThrottle> =
+    LazyLock::new(|| LogThrottle::new(Duration::from_secs(60), 16));
 
 /// 401 for a request whose signature is missing, stale or wrong. Logged at
 /// most once a minute per path.
 pub(crate) fn unauthorized(path: &str, reason: &auth::AuthError) -> Response {
     metrics::mail_ingest("unauthorized");
-    if let Some(suppressed) = unauthorized_log_throttle().check(path, Instant::now()) {
+    if let Some(suppressed) = UNAUTHORIZED_LOG.check(path, Instant::now()) {
         tracing::warn!(
             path,
             ?reason,
@@ -194,7 +189,7 @@ fn retry_later() -> Response {
     (StatusCode::SERVICE_UNAVAILABLE, "retry").into_response()
 }
 
-/// `POST /internal/mail/check` `{address}` → `{status, endpoint_id?}`.
+/// `POST /internal/mail/check` `{address}` → `{status}`.
 pub async fn check(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
     if let Some(denied) = authenticate(&state, &headers, CHECK_PATH, &body) {
         return denied;
@@ -205,11 +200,7 @@ pub async fn check(State(state): State<AppState>, headers: HeaderMap, body: Byte
 
     if state.config.mail_ingest_paused {
         metrics::mail_ingest("check_paused");
-        return axum::Json(CheckResponse {
-            status: "paused",
-            endpoint_id: None,
-        })
-        .into_response();
+        return axum::Json(CheckResponse { status: "paused" }).into_response();
     }
 
     let address = match resolve_recipient(&state, &request.address).await {
@@ -220,11 +211,7 @@ pub async fn check(State(state): State<AppState>, headers: HeaderMap, body: Byte
                 "unknown" => "check_unknown",
                 _ => "check_relay_denied",
             });
-            return axum::Json(CheckResponse {
-                status,
-                endpoint_id: None,
-            })
-            .into_response();
+            return axum::Json(CheckResponse { status }).into_response();
         }
         Resolved::Transient => {
             metrics::mail_ingest("check_failed");
@@ -269,15 +256,7 @@ pub async fn check(State(state): State<AppState>, headers: HeaderMap, body: Byte
         }
     };
     metrics::mail_ingest(outcome);
-    let endpoint_id = value
-        .get("endpoint_id")
-        .and_then(Value::as_str)
-        .map(str::to_string);
-    axum::Json(CheckResponse {
-        status,
-        endpoint_id,
-    })
-    .into_response()
+    axum::Json(CheckResponse { status }).into_response()
 }
 
 /// One endpoint's share of a message: every recipient address that resolved to
@@ -650,7 +629,7 @@ async fn capture_for_slug(
             let prefix = crate::object_store::request_prefix(&request_id);
             match store_objects(store, &prefix, objects).await {
                 Ok(()) => {
-                    storage_streak().succeeded();
+                    STORAGE_STREAK.succeeded();
                     // The exact message is kept whatever its size; the
                     // database copy may still be cut (raw_truncated).
                     if let Value::Object(map) = &mut email {
@@ -666,12 +645,12 @@ async fn capture_for_slug(
                     // 4xx: the key, the bucket, the clock) or failures that
                     // keep coming are errors.
                     let now = Instant::now();
-                    let sustained = storage_streak().failed(now);
+                    let sustained = STORAGE_STREAK.failed(now);
                     if sustained || !e.is_retryable() {
-                        if storage_log_throttle().check("put", now).is_some() {
+                        if STORAGE_LOG.check("put", now).is_some() {
                             tracing::error!(error = %e, "storing an email in object storage failed");
                         }
-                    } else if storage_log_throttle().check("put_passing", now).is_some() {
+                    } else if STORAGE_LOG.check("put_passing", now).is_some() {
                         tracing::warn!(
                             error = %e,
                             "storing an email in object storage failed; the sender will try again"
@@ -875,11 +854,7 @@ async fn delete_objects(
     while let Some(joined) = deletes.join_next().await {
         failed |= !matches!(joined, Ok(Ok(())));
     }
-    if failed
-        && storage_log_throttle()
-            .check("delete", Instant::now())
-            .is_some()
-    {
+    if failed && STORAGE_LOG.check("delete", Instant::now()).is_some() {
         tracing::warn!(
             "deleting unreferenced email objects failed; the bucket lifecycle rule will"
         );
@@ -899,16 +874,11 @@ async fn discard_objects(
 }
 
 /// One storage line a minute for each kind; the counter has every one.
-fn storage_log_throttle() -> &'static LogThrottle {
-    static THROTTLE: OnceLock<LogThrottle> = OnceLock::new();
-    THROTTLE.get_or_init(|| LogThrottle::new(Duration::from_secs(60), 4))
-}
+static STORAGE_LOG: LazyLock<LogThrottle> =
+    LazyLock::new(|| LogThrottle::new(Duration::from_secs(60), 4));
 
 /// Whether storing messages keeps failing, or failed once in passing.
-fn storage_streak() -> &'static FailureStreak {
-    static STREAK: FailureStreak = FailureStreak::new();
-    &STREAK
-}
+static STORAGE_STREAK: FailureStreak = FailureStreak::new();
 
 /// How a failed capture query is reported. Only data errors (SQLSTATE classes
 /// 22 and 23), where the message itself is the problem and a retry would fail
@@ -968,6 +938,7 @@ pub(crate) mod tests {
     }
     use crate::config::Config;
     use crate::handlers::capture_limiter::CaptureLimiter;
+    use crate::object_store::tests::{serving, store_at};
     use axum::http::HeaderValue;
     use std::sync::Arc;
 
@@ -1322,17 +1293,7 @@ pub(crate) mod tests {
                 }
             }
         });
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let store = crate::object_store::ObjectStore::new(crate::object_store::ObjectStoreConfig {
-            endpoint: format!("http://{addr}"),
-            region: "us-east-1".into(),
-            bucket: "mail".into(),
-            access_key_id: "id".into(),
-            secret_access_key: "secret".into(),
-        });
-        (Arc::new(store), seen)
+        (Arc::new(store_at(serving(app).await)), seen)
     }
 
     fn objects_with_two_attachments() -> MessageObjects {
@@ -1445,15 +1406,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn an_unreachable_store_is_an_error_not_a_hang() {
-        let store = Arc::new(crate::object_store::ObjectStore::new(
-            crate::object_store::ObjectStoreConfig {
-                endpoint: "http://127.0.0.1:1".into(),
-                region: "us-east-1".into(),
-                bucket: "mail".into(),
-                access_key_id: "id".into(),
-                secret_access_key: "secret".into(),
-            },
-        ));
+        let store = Arc::new(store_at("http://127.0.0.1:1".into()));
         let started = Instant::now();
         assert!(
             store_objects(&store, "m/id/", &objects_with_two_attachments())
