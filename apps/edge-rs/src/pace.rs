@@ -278,17 +278,101 @@ impl Paces {
 /// the debt carries over to the next chunk anyway.
 const NO_WAIT: Duration = Duration::from_millis(1);
 
+/// One way through the paces: a chunk is charged for once it is taken, and
+/// nothing more goes until it is paid for and the line has let it go.
+#[derive(Default)]
+struct Gate {
+    paces: Paces,
+    wait: Option<Pin<Box<tokio::time::Sleep>>>,
+    /// Bytes waiting at their pace, for the line after.
+    owed: usize,
+    turn: Option<oneshot::Receiver<()>>,
+    behind: Behind,
+}
+
+impl Gate {
+    fn new(paces: Paces) -> Self {
+        Self {
+            paces,
+            ..Self::default()
+        }
+    }
+
+    /// Ready once what was charged last may go; an error when it is cut off.
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        loop {
+            // Its place among those held up went to another account's
+            // answer. Watched each time round, since it may just have
+            // taken that place.
+            self.behind.watch(cx.waker());
+            if self.behind.is_cut() {
+                return Poll::Ready(Err(self.cut()));
+            }
+            if let Some(wait) = self.wait.as_mut() {
+                ready!(wait.as_mut().poll(cx));
+                self.wait = None;
+                // Paid at its pace: now its turn on the line.
+                let owed = std::mem::take(&mut self.owed);
+                self.line_up(owed, Instant::now())?;
+                continue;
+            }
+            if let Some(turn) = self.turn.as_mut() {
+                // An error is the line gone, as the edge stops: it goes.
+                let _ = ready!(Pin::new(turn).poll(cx));
+                self.turn = None;
+            }
+            return Poll::Ready(Ok(()));
+        }
+    }
+
+    /// Takes `bytes` at their pace, or from the line when they are paid for.
+    fn charge(&mut self, bytes: usize) -> std::io::Result<()> {
+        let now = Instant::now();
+        let wait = self.paces.take(bytes, now);
+        if wait >= NO_WAIT {
+            self.hold(now)?;
+            self.wait = Some(Box::pin(tokio::time::sleep(wait)));
+            self.owed = bytes;
+        } else if self.line_up(bytes, now)? {
+            self.behind.keeps_up(now);
+        }
+        Ok(())
+    }
+
+    /// Asks the line for a turn: whether they may go at once.
+    fn line_up(&mut self, bytes: usize, now: Instant) -> std::io::Result<bool> {
+        let Turn::Wait(turn) = self.paces.turn(bytes, now) else {
+            return Ok(true);
+        };
+        self.hold(now)?;
+        self.turn = Some(turn);
+        Ok(false)
+    }
+
+    /// Takes a place among those held up; an error when none is left.
+    fn hold(&mut self, now: Instant) -> std::io::Result<()> {
+        if self.paces.waits(&mut self.behind, now) {
+            Ok(())
+        } else {
+            Err(self.cut())
+        }
+    }
+
+    fn cut(&mut self) -> std::io::Error {
+        self.wait = None;
+        self.turn = None;
+        self.paces.cut()
+    }
+}
+
 /// An answer's body, each chunk sent once it is paid for and the line
 /// lets it go.
 pub struct Paced {
     inner: Body,
-    paces: Paces,
+    gate: Gate,
     /// A chunk on its way, with its size: waiting at its pace, or for the
     /// line.
     held: Option<(Frame<Bytes>, usize)>,
-    wait: Option<Pin<Box<tokio::time::Sleep>>>,
-    turn: Option<oneshot::Receiver<()>>,
-    behind: Behind,
 }
 
 impl Paced {
@@ -299,22 +383,21 @@ impl Paced {
         }
         Body::new(Self {
             inner,
-            paces,
+            gate: Gate::new(paces),
             held: None,
-            wait: None,
-            turn: None,
-            behind: Behind::default(),
         })
     }
 
     /// Cut off, its chunk unsent: what it took at its pace goes back.
-    fn cut(&mut self) -> Poll<Option<Result<Frame<Bytes>, BoxError>>> {
+    fn cut(&mut self, e: std::io::Error) -> Poll<Option<Result<Frame<Bytes>, BoxError>>> {
+        self.give_back();
+        Poll::Ready(Some(Err(e.into())))
+    }
+
+    fn give_back(&mut self) {
         if let Some((_, bytes)) = self.held.take() {
-            self.paces.give_back(bytes);
+            self.gate.paces.give_back(bytes);
         }
-        self.wait = None;
-        self.turn = None;
-        Poll::Ready(Some(Err(self.paces.cut().into())))
     }
 }
 
@@ -330,35 +413,8 @@ impl HttpBody for Paced {
     ) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
         let this = &mut *self;
         loop {
-            // Its place among those held up went to another account's
-            // answer. Watched each time round, since it may just have
-            // taken that place.
-            this.behind.watch(cx.waker());
-            if this.behind.is_cut() {
-                return this.cut();
-            }
-            if let Some(wait) = this.wait.as_mut() {
-                if wait.as_mut().poll(cx).is_pending() {
-                    return Poll::Pending;
-                }
-                this.wait = None;
-                // Paid at its pace: now its turn on the line.
-                let now = Instant::now();
-                let bytes = this.held.as_ref().map_or(0, |(_, bytes)| *bytes);
-                if let Turn::Wait(turn) = this.paces.turn(bytes, now) {
-                    if !this.paces.waits(&mut this.behind, now) {
-                        return this.cut();
-                    }
-                    this.turn = Some(turn);
-                }
-                continue;
-            }
-            if let Some(turn) = this.turn.as_mut() {
-                // An error is the line gone, as the edge stops: it goes.
-                if Pin::new(turn).poll(cx).is_pending() {
-                    return Poll::Pending;
-                }
-                this.turn = None;
+            if let Err(e) = ready!(this.gate.poll_ready(cx)) {
+                return this.cut(e);
             }
             if let Some((frame, _)) = this.held.take() {
                 return Poll::Ready(Some(Ok(frame)));
@@ -371,24 +427,9 @@ impl HttpBody for Paced {
             if bytes == 0 {
                 return Poll::Ready(Some(Ok(frame)));
             }
-            let now = Instant::now();
-            let wait = this.paces.take(bytes, now);
             this.held = Some((frame, bytes));
-            if wait >= NO_WAIT {
-                if !this.paces.waits(&mut this.behind, now) {
-                    return this.cut();
-                }
-                this.wait = Some(Box::pin(tokio::time::sleep(wait)));
-                continue;
-            }
-            match this.paces.turn(bytes, now) {
-                Turn::Go => this.behind.keeps_up(now),
-                Turn::Wait(turn) => {
-                    if !this.paces.waits(&mut this.behind, now) {
-                        return this.cut();
-                    }
-                    this.turn = Some(turn);
-                }
+            if let Err(e) = this.gate.charge(bytes) {
+                return this.cut(e);
             }
         }
     }
@@ -413,9 +454,7 @@ impl HttpBody for Paced {
 impl Drop for Paced {
     /// A chunk paid for but never sent is given back.
     fn drop(&mut self) {
-        if let Some((_, bytes)) = self.held.take() {
-            self.paces.give_back(bytes);
-        }
+        self.give_back();
     }
 }
 
@@ -429,61 +468,16 @@ impl Drop for Paced {
 /// goes: a socket gone quiet holds nothing.
 pub struct PacedSocket<T> {
     inner: T,
-    paces: Paces,
-    wait: Option<Pin<Box<tokio::time::Sleep>>>,
-    /// Bytes written and waiting at their pace, for the line after.
-    owed: usize,
-    turn: Option<oneshot::Receiver<()>>,
-    behind: Behind,
-    /// The same for what was read from the visitor.
-    uploads: Paces,
-    read_wait: Option<Pin<Box<tokio::time::Sleep>>>,
-    read_owed: usize,
-    read_turn: Option<oneshot::Receiver<()>>,
+    writes: Gate,
+    reads: Gate,
 }
 
 impl<T> PacedSocket<T> {
     pub fn new(inner: T, paces: Paces) -> Self {
         Self {
             inner,
-            uploads: paces.for_uploads(),
-            paces,
-            wait: None,
-            owed: 0,
-            turn: None,
-            behind: Behind::default(),
-            read_wait: None,
-            read_owed: 0,
-            read_turn: None,
-        }
-    }
-
-    /// Waits until what was written is paid for and let go by the line; an
-    /// error when the place it held meanwhile went to another account.
-    fn poll_paid(&mut self, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        self.behind.watch(cx.waker());
-        loop {
-            if self.behind.is_cut() {
-                return Poll::Ready(Err(self.paces.cut()));
-            }
-            if let Some(wait) = self.wait.as_mut() {
-                ready!(wait.as_mut().poll(cx));
-                self.wait = None;
-                let now = Instant::now();
-                let owed = std::mem::take(&mut self.owed);
-                if let Turn::Wait(turn) = self.paces.turn(owed, now) {
-                    if !self.paces.waits(&mut self.behind, now) {
-                        return Poll::Ready(Err(self.paces.cut()));
-                    }
-                    self.turn = Some(turn);
-                }
-                continue;
-            }
-            if let Some(turn) = self.turn.as_mut() {
-                let _ = ready!(Pin::new(turn).poll(cx));
-                self.turn = None;
-            }
-            return Poll::Ready(Ok(()));
+            reads: Gate::new(paces.for_uploads()),
+            writes: Gate::new(paces),
         }
     }
 }
@@ -495,38 +489,12 @@ impl<T: AsyncRead + Unpin> AsyncRead for PacedSocket<T> {
         buf: &mut ReadBuf<'_>,
     ) -> Poll<std::io::Result<()>> {
         let this = &mut *self;
-        loop {
-            if let Some(wait) = this.read_wait.as_mut() {
-                if wait.as_mut().poll(cx).is_pending() {
-                    return Poll::Pending;
-                }
-                this.read_wait = None;
-                let owed = std::mem::take(&mut this.read_owed);
-                if let Turn::Wait(turn) = this.uploads.turn(owed, Instant::now()) {
-                    this.read_turn = Some(turn);
-                }
-                continue;
-            }
-            if let Some(turn) = this.read_turn.as_mut() {
-                if Pin::new(turn).poll(cx).is_pending() {
-                    return Poll::Pending;
-                }
-                this.read_turn = None;
-            }
-            break;
-        }
+        ready!(this.reads.poll_ready(cx))?;
         let before = buf.filled().len();
         ready!(Pin::new(&mut this.inner).poll_read(cx, buf))?;
         let n = buf.filled().len() - before;
         if n > 0 {
-            let now = Instant::now();
-            let wait = this.uploads.take(n, now);
-            if wait >= NO_WAIT {
-                this.read_wait = Some(Box::pin(tokio::time::sleep(wait)));
-                this.read_owed = n;
-            } else if let Turn::Wait(turn) = this.uploads.turn(n, now) {
-                this.read_turn = Some(turn);
-            }
+            this.reads.charge(n)?;
         }
         Poll::Ready(Ok(()))
     }
@@ -539,36 +507,18 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for PacedSocket<T> {
         buf: &[u8],
     ) -> Poll<std::io::Result<usize>> {
         let this = &mut *self;
-        ready!(this.poll_paid(cx))?;
+        ready!(this.writes.poll_ready(cx))?;
         let n = ready!(Pin::new(&mut this.inner).poll_write(cx, buf))?;
         if n > 0 {
-            let now = Instant::now();
-            let wait = this.paces.take(n, now);
-            if wait >= NO_WAIT {
-                if !this.paces.waits(&mut this.behind, now) {
-                    return Poll::Ready(Err(this.paces.cut()));
-                }
-                this.wait = Some(Box::pin(tokio::time::sleep(wait)));
-                this.owed = n;
-            } else {
-                match this.paces.turn(n, now) {
-                    Turn::Go => this.behind.keeps_up(now),
-                    Turn::Wait(turn) => {
-                        if !this.paces.waits(&mut this.behind, now) {
-                            return Poll::Ready(Err(this.paces.cut()));
-                        }
-                        this.turn = Some(turn);
-                    }
-                }
-            }
+            this.writes.charge(n)?;
         }
         Poll::Ready(Ok(n))
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         ready!(Pin::new(&mut self.inner).poll_flush(cx))?;
-        ready!(self.poll_paid(cx))?;
-        self.behind = Behind::default();
+        ready!(self.writes.poll_ready(cx))?;
+        self.writes.behind = Behind::default();
         Poll::Ready(Ok(()))
     }
 

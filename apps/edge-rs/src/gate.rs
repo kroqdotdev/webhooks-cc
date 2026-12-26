@@ -27,10 +27,9 @@
 //! preview's own, past the app's SameSite cookies, and the edge would have
 //! to keep what the visitor sent.
 
-use hmac::Mac;
 use http::HeaderMap;
 
-use crate::notice::{cookie_attributes, cookies, safe_path, signature};
+use crate::notice::{cookie_attributes, cookie_value, cookies, safe_path, valid_value};
 
 pub const UNLOCK_PATH: &str = "/__whk/unlock";
 
@@ -55,47 +54,6 @@ pub fn nav_cookie_name(secure: bool) -> &'static str {
     }
 }
 
-/// Which of the two cookies a value was made for, so one never passes as
-/// the other.
-#[derive(Clone, Copy)]
-enum Kind {
-    Pass,
-    Nav,
-}
-
-/// What the cookie's signature covers.
-fn message(kind: Kind, name: &str, version: &str, until: u64) -> String {
-    let kind = match kind {
-        Kind::Pass => "pass",
-        Kind::Nav => "pass-nav",
-    };
-    format!("{kind}|{name}|{version}|{until}")
-}
-
-/// `until.signature`.
-fn value(key: &[u8], kind: Kind, name: &str, version: &str, now_secs: u64) -> String {
-    let until = now_secs + PASS_SECONDS;
-    let sig = hex::encode(
-        signature(key, &message(kind, name, version, until))
-            .finalize()
-            .into_bytes(),
-    );
-    format!("{until}.{sig}")
-}
-
-fn valid(value: &str, key: &[u8], kind: Kind, name: &str, version: &str, now_secs: u64) -> bool {
-    let Some((until, sig)) = value.split_once('.') else {
-        return false;
-    };
-    let (Ok(until_secs), Ok(sig)) = (until.parse::<u64>(), hex::decode(sig)) else {
-        return false;
-    };
-    until_secs > now_secs
-        && signature(key, &message(kind, name, version, until_secs))
-            .verify_slice(&sig)
-            .is_ok()
-}
-
 /// Whether this browser has typed the password for this name and version:
 /// the pass for anything, the second cookie for a top-level page load
 /// (`notice::top_level_page_load`).
@@ -110,9 +68,10 @@ pub fn has_pass(
 ) -> bool {
     let pass = cookie_name(secure);
     let nav = nav_cookie_name(secure);
+    let share = format!("{name}|{version}");
     cookies(headers).any(|(k, v)| {
-        (k == pass && valid(v, key, Kind::Pass, name, version, now_secs))
-            || (top_level && k == nav && valid(v, key, Kind::Nav, name, version, now_secs))
+        (k == pass && valid_value(v, key, "pass", &share, now_secs))
+            || (top_level && k == nav && valid_value(v, key, "pass-nav", &share, now_secs))
     })
 }
 
@@ -125,17 +84,19 @@ pub fn pass_cookies(
     secure: bool,
     now_secs: u64,
 ) -> [String; 2] {
+    let share = format!("{name}|{version}");
+    let until = now_secs + PASS_SECONDS;
     [
         format!(
             "{}={}; {}",
             cookie_name(secure),
-            value(key, Kind::Pass, name, version, now_secs),
+            cookie_value(key, "pass", &share, until),
             cookie_attributes(PASS_SECONDS, false, secure),
         ),
         format!(
             "{}={}; {}",
             nav_cookie_name(secure),
-            value(key, Kind::Nav, name, version, now_secs),
+            cookie_value(key, "pass-nav", &share, until),
             cookie_attributes(PASS_SECONDS, true, secure),
         ),
     ]
@@ -192,7 +153,7 @@ mod tests {
     fn the_cookie_opens_one_name_and_password() {
         let h = with_cookie(&format!(
             "a=1; whk-pass={}",
-            value(KEY, Kind::Pass, "studio", "v1", NOW)
+            cookie_value(KEY, "pass", "studio|v1", NOW + PASS_SECONDS)
         ));
         assert!(has_pass(&h, top(&h), KEY, "studio", "v1", false, NOW));
         assert!(
@@ -243,7 +204,7 @@ mod tests {
     fn the_second_cookie_opens_only_top_level_page_loads() {
         let nav = format!(
             "__Host-whk-pass-nav={}",
-            value(KEY, Kind::Nav, "studio", "v1", NOW)
+            cookie_value(KEY, "pass-nav", "studio|v1", NOW + PASS_SECONDS)
         );
         let opens = |h: &HeaderMap| has_pass(h, top(h), KEY, "studio", "v1", true, NOW);
         assert!(opens(&page_load(&nav, "document")), "a form from elsewhere");
@@ -269,8 +230,8 @@ mod tests {
 
     #[test]
     fn one_cookie_never_passes_as_the_other() {
-        let pass_value = value(KEY, Kind::Pass, "studio", "v1", NOW);
-        let nav_value = value(KEY, Kind::Nav, "studio", "v1", NOW);
+        let pass_value = cookie_value(KEY, "pass", "studio|v1", NOW + PASS_SECONDS);
+        let nav_value = cookie_value(KEY, "pass-nav", "studio|v1", NOW + PASS_SECONDS);
         let swapped = format!("__Host-whk-pass={nav_value}");
         assert!(!has_pass(
             &page_load(&swapped, "document"),
@@ -296,7 +257,13 @@ mod tests {
     #[test]
     fn unlocking_sets_a_lax_pass_and_a_none_cookie_for_page_loads() {
         let [pass, nav] = pass_cookies(KEY, "studio", "v1", true, NOW);
-        assert!(pass.starts_with("__Host-whk-pass="));
+        // What browsers already hold keeps working.
+        assert!(
+            pass.starts_with(
+                "__Host-whk-pass=1800604800.4bcb583eb9e690c51f9aee6c2b6649c2ceb26cb6a457040c825813c1503b1511; "
+            ),
+            "{pass}"
+        );
         assert!(pass.ends_with("; HttpOnly; SameSite=Lax; Secure"), "{pass}");
         assert!(nav.starts_with("__Host-whk-pass-nav="));
         assert!(nav.ends_with("; HttpOnly; SameSite=None; Secure"), "{nav}");

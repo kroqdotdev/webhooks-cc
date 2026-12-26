@@ -115,26 +115,21 @@ pub(crate) fn cookie_attributes(max_age: u64, same_site_none: bool, secure: bool
     )
 }
 
-pub(crate) fn signature(key: &[u8], message: &str) -> Hmac<Sha256> {
+fn signature(key: &[u8], message: &str) -> Hmac<Sha256> {
     let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(key).expect("any key length");
     mac.update(message.as_bytes());
     mac
 }
 
-/// What a seen cookie's signature covers; `kind` keeps the two cookies'
-/// values apart, so one never passes as the other.
-fn seen_message(kind: &str, share: &str, until: impl std::fmt::Display) -> String {
-    format!("{kind}|{share}|{until}")
-}
-
-/// A cookie's value: when it lapses, and a signature over that and the share.
-fn kind_value(key: &[u8], kind: &str, share: &str, now_secs: u64) -> String {
-    let until = now_secs + SEEN_SECONDS;
-    let sig = signature(key, &seen_message(kind, share, until)).finalize();
+/// A cookie's value: when it lapses, and a signature over that and what it
+/// is for. `kind` keeps the values of the edge's cookies apart (gate.rs has
+/// two more), so one never passes as another.
+pub(crate) fn cookie_value(key: &[u8], kind: &str, share: &str, until: u64) -> String {
+    let sig = signature(key, &format!("{kind}|{share}|{until}")).finalize();
     format!("{until}.{}", hex::encode(sig.into_bytes()))
 }
 
-fn valid_seen(value: &str, key: &[u8], kind: &str, share: &str, now_secs: u64) -> bool {
+pub(crate) fn valid_value(value: &str, key: &[u8], kind: &str, share: &str, now_secs: u64) -> bool {
     let Some((until, sig)) = value.split_once('.') else {
         return false;
     };
@@ -142,7 +137,7 @@ fn valid_seen(value: &str, key: &[u8], kind: &str, share: &str, now_secs: u64) -
         return false;
     };
     until_secs > now_secs
-        && signature(key, &seen_message(kind, share, until))
+        && signature(key, &format!("{kind}|{share}|{until}"))
             .verify_slice(&sig)
             .is_ok()
 }
@@ -175,8 +170,8 @@ pub fn has_seen(
     let lax = cookie_name(secure);
     let nav = nav_cookie_name(secure);
     cookies(headers).any(|(k, v)| {
-        (k == lax && valid_seen(v, key, "seen", share, now_secs))
-            || (top_level && k == nav && valid_seen(v, key, "seen-nav", share, now_secs))
+        (k == lax && valid_value(v, key, "seen", share, now_secs))
+            || (top_level && k == nav && valid_value(v, key, "seen-nav", share, now_secs))
     })
 }
 
@@ -279,13 +274,13 @@ pub fn seen_cookies(key: &[u8], share: &str, secure: bool, now_secs: u64) -> [St
         format!(
             "{}={}; {}",
             cookie_name(secure),
-            kind_value(key, "seen", share, now_secs),
+            cookie_value(key, "seen", share, now_secs + SEEN_SECONDS),
             cookie_attributes(SEEN_SECONDS, false, secure),
         ),
         format!(
             "{}={}; {}",
             nav_cookie_name(secure),
-            kind_value(key, "seen-nav", share, now_secs),
+            cookie_value(key, "seen-nav", share, now_secs + SEEN_SECONDS),
             cookie_attributes(SEEN_SECONDS, true, secure),
         ),
     ]
@@ -342,7 +337,7 @@ mod tests {
     fn a_signed_cookie_lets_the_same_share_through() {
         let cookie = format!(
             "a=1; whk-seen={}; b=2",
-            kind_value(KEY, "seen", "calm-otter", NOW)
+            cookie_value(KEY, "seen", "calm-otter", NOW + SEEN_SECONDS)
         );
         let h = headers(&[("cookie", &cookie)]);
         assert!(has_seen(&h, top(&h), KEY, "calm-otter", false, NOW));
