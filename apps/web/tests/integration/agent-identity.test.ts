@@ -12,6 +12,7 @@
  * An ES256 key generated here is trusted as an inline-JWKS ID-JAG provider,
  * so ID-JAG verification needs no network.
  */
+import { solveChallenge } from "@webhooks-cc/sdk";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createClient } from "@supabase/supabase-js";
 import * as jose from "jose";
@@ -281,7 +282,7 @@ describe("agent identity (auth.md v0.6)", () => {
         challenge_endpoint: `${APP}/api/agent/identity/challenge`,
       });
 
-      const nonces = routes.solve(required.challenge, required.difficulty, required.count);
+      const nonces = await solveChallenge(required);
       const second = await routes.identity(
         jsonPost("/api/agent/identity", {
           type: "anonymous",
@@ -391,7 +392,7 @@ describe("agent identity (auth.md v0.6)", () => {
       ).json();
       const proof = {
         challenge: challenge.challenge,
-        nonces: routes.solve(challenge.challenge, challenge.difficulty, challenge.count),
+        nonces: await solveChallenge(challenge),
       };
       const original = env.AGENT_MAX_LIVE_ANONYMOUS;
       env.AGENT_MAX_LIVE_ANONYMOUS = 0;

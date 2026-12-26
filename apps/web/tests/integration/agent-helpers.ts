@@ -10,6 +10,7 @@
  */
 import { createHash } from "node:crypto";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { solveChallenge, type PowChallenge } from "@webhooks-cc/sdk";
 
 export function configureAgentEnv(extra: Record<string, string> = {}): void {
   if (process.env.NODE_ENV === "production") {
@@ -101,7 +102,6 @@ export interface AgentRoutes {
   sandboxDelete: ParamHandler<{ slug: string }>;
   sandboxRequests: ParamHandler<{ slug: string }>;
   sandboxRequest: ParamHandler<{ id: string }>;
-  solve: (challenge: string, difficulty: number, count: number) => string[];
   serverEnv: () => Record<string, unknown>;
   invalidatePoolUsage: () => void;
 }
@@ -117,7 +117,6 @@ export async function loadAgentRoutes(): Promise<AgentRoutes> {
     sandboxSlug,
     requests,
     request,
-    pow,
     env,
     registrations,
   ] = await Promise.all([
@@ -130,7 +129,6 @@ export async function loadAgentRoutes(): Promise<AgentRoutes> {
     import("@/app/api/agent/sandbox/endpoints/[slug]/route"),
     import("@/app/api/agent/sandbox/endpoints/[slug]/requests/route"),
     import("@/app/api/agent/sandbox/requests/[id]/route"),
-    import("@/lib/agent/pow"),
     import("@/lib/env"),
     import("@/lib/agent/registrations"),
   ]);
@@ -146,7 +144,6 @@ export async function loadAgentRoutes(): Promise<AgentRoutes> {
     sandboxDelete: sandboxSlug.DELETE,
     sandboxRequests: requests.GET,
     sandboxRequest: request.GET,
-    solve: pow.solveChallenge,
     serverEnv: () => env.serverEnv() as unknown as Record<string, unknown>,
     invalidatePoolUsage: registrations.invalidatePoolUsage,
   };
@@ -171,10 +168,10 @@ export async function registerAnonymous(
   if (challengeRes.status !== 200) {
     throw new Error(`challenge ${challengeRes.status}: ${await challengeRes.text()}`);
   }
-  const c = (await challengeRes.json()) as { challenge: string; difficulty: number; count: number };
+  const c = (await challengeRes.json()) as PowChallenge;
   const proof = {
     challenge: c.challenge,
-    nonces: routes.solve(c.challenge, c.difficulty, c.count),
+    nonces: await solveChallenge(c),
   };
   const res = await routes.identity(
     jsonPost("/api/agent/identity", {

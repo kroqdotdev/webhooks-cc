@@ -5,7 +5,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
+import { CODE_PATTERN, EnterCode, formatCode, Notice } from "@/components/auth/code-entry";
+import { FormAlert, NetworkNoticeBox } from "@/components/form-alert";
 import { SiteHeader } from "@/components/nav/site-header";
 import { InlineLoading, PageLoading } from "@/components/page-loading";
 import { SupabaseAuthProvider, useAuth } from "@/components/providers/supabase-auth-provider";
@@ -13,7 +14,7 @@ import { MfaGate } from "@/components/auth/mfa-challenge";
 import { askedAgo, countryName } from "@/lib/asked-from";
 import { networkNotice } from "@/lib/device-login-notice";
 import { startDrivePick } from "@/lib/dashboard-api";
-import { DrivePickError, pickFromDrive } from "@/lib/integrations/drive-pick";
+import { pickFromDrive } from "@/lib/integrations/drive-pick";
 
 // The page an approval is answered on (lib/approvals): an agent or an API key
 // asked for something only the account's owner may allow, and sent them here
@@ -63,8 +64,6 @@ type Phase =
   | { kind: "gone"; message: string }
   | { kind: "failed"; message: string };
 
-const CODE_PATTERN = /^[A-Z0-9]{4}-[A-Z0-9]{4}$/;
-
 /** Back from Google with a connection that did not finish: what to say. */
 const GOOGLE_PROBLEMS: Record<string, string> = {
   scope:
@@ -85,11 +84,6 @@ const WORKING: Record<string, string> = {
   "billing.change": "Making the change...",
   "google.pick": "Choose a spreadsheet in Google's window...",
 };
-
-function formatCode(value: string): string {
-  const cleaned = value.toUpperCase().replace(/[^A-Z0-9]/g, "");
-  return cleaned.length <= 4 ? cleaned : `${cleaned.slice(0, 4)}-${cleaned.slice(4, 8)}`;
-}
 
 function ApproveContent() {
   const { isAuthenticated, isLoading, user, session } = useAuth();
@@ -221,11 +215,7 @@ function ApproveContent() {
       })
       .catch((err: unknown) => {
         setSubmitting(null);
-        setProblem(
-          err instanceof DrivePickError || err instanceof Error
-            ? err.message
-            : "The picker could not open."
-        );
+        setProblem(err instanceof Error ? err.message : "The picker could not open.");
       });
   };
 
@@ -260,8 +250,12 @@ function ApproveContent() {
 
           {phase.kind === "enter" && (
             <EnterCode
+              title="Answer a request"
+              inputId="approval-code"
               onSubmit={(entered) => router.replace(`/approve?code=${encodeURIComponent(entered)}`)}
-            />
+            >
+              Enter the code the agent or tool showed you.
+            </EnterCode>
           )}
 
           {phase.kind === "review" && (
@@ -371,48 +365,6 @@ function ApproveContent() {
   );
 }
 
-function Notice({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <div className="text-center">
-      <h1 className="text-2xl font-bold mb-3">{title}</h1>
-      <p className="text-muted-foreground">{children}</p>
-    </div>
-  );
-}
-
-function EnterCode({ onSubmit }: { onSubmit: (code: string) => void }) {
-  const [value, setValue] = useState("");
-  return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (CODE_PATTERN.test(value)) onSubmit(value);
-      }}
-    >
-      <h1 className="text-2xl font-bold mb-2 text-center">Answer a request</h1>
-      <p className="text-muted-foreground mb-6 text-center">
-        Enter the code the agent or tool showed you.
-      </p>
-      <label htmlFor="approval-code" className="sr-only">
-        Code
-      </label>
-      <Input
-        id="approval-code"
-        value={value}
-        onChange={(e) => setValue(formatCode(e.target.value))}
-        placeholder="XXXX-XXXX"
-        className="h-14 text-center text-2xl tracking-[0.3em] font-mono mb-4"
-        maxLength={9}
-        autoComplete="off"
-        autoFocus
-      />
-      <Button type="submit" className="w-full h-12 text-base" disabled={!CODE_PATTERN.test(value)}>
-        Continue
-      </Button>
-    </form>
-  );
-}
-
 /** What approving a billing change does to the card, on its button. */
 function billingApproveLabel(page: Record<string, unknown> | null): string {
   // Overage: nothing now, at most this much at the end of each period.
@@ -434,7 +386,6 @@ function ReviewPanel(props: {
   onDeny: () => void;
 }) {
   const { review } = props;
-  const notice = networkNotice(review.network, false, "request");
 
   return (
     <div>
@@ -493,27 +444,9 @@ function ReviewPanel(props: {
         </div>
       </Card>
 
-      {notice && (
-        <div
-          className={
-            notice.level === "warning"
-              ? "text-sm text-destructive-ink bg-destructive/10 border border-destructive/40 rounded-md p-3 mb-4"
-              : "text-sm border rounded-md p-3 mb-4"
-          }
-          role={notice.level === "warning" ? "alert" : "note"}
-        >
-          {notice.text}
-        </div>
-      )}
+      <NetworkNoticeBox notice={networkNotice(review.network, false, "request")} />
 
-      {props.problem && (
-        <div
-          className="text-sm text-destructive-ink bg-destructive/10 border border-destructive/40 rounded-md p-3 mb-4"
-          role="alert"
-        >
-          {props.problem}
-        </div>
-      )}
+      {props.problem && <FormAlert className="mb-4">{props.problem}</FormAlert>}
 
       <div className="grid gap-3">
         <Button

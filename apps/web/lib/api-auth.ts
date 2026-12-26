@@ -5,7 +5,11 @@
  */
 import { publicEnv } from "./env";
 import { createAdminClient } from "./supabase/admin";
-import { apiKeyOwner, validateApiKeyWithMetadata } from "./supabase/api-keys";
+import {
+  apiKeyOwner,
+  validateApiKeyWithMetadata,
+  type ApiKeyValidationResult as ApiKeyValidation,
+} from "./supabase/api-keys";
 import {
   authLookupFailed,
   authUnavailableResponse,
@@ -20,24 +24,7 @@ import { countDaily } from "@/lib/analytics-counts";
 import { requestClient } from "@/lib/analytics-server";
 import { TOOL_CATALOG } from "@webhooks-cc/mcp/catalog";
 
-export type { UserPlan } from "./entitlements";
 import type { UserPlan } from "./entitlements";
-
-export interface ApiKeyValidation {
-  /**
-   * Owning user, or `null` for unowned agent-issued keys (auth.md anonymous
-   * flow) that have not yet been claimed. Session-token validation always
-   * yields a real (non-null) userId.
-   */
-  userId: string | null;
-  plan?: UserPlan;
-  /** True when the bearer is an agent-issued key (auth.md flows). */
-  isAgentIssued?: boolean;
-  /** The api_keys row, for API-key bearers. */
-  keyId?: string;
-  /** The agent registration, when the bearer is an agent access token. */
-  agentRegistrationId?: string | null;
-}
 
 /**
  * Validation result for a Supabase session token. Unlike {@link ApiKeyValidation},
@@ -46,7 +33,7 @@ export interface ApiKeyValidation {
  */
 export interface SessionValidation {
   userId: string;
-  plan?: UserPlan;
+  plan: UserPlan;
 }
 
 /** Null for a session that is refused; throws when it could not be checked. */
@@ -101,12 +88,18 @@ async function lookUpSession(accessToken: string): Promise<SessionValidation | n
 
 /**
  * Build the RFC 9728 `WWW-Authenticate` challenge value pointing agents at the
- * OAuth protected-resource metadata document. This is the ONLY place this header
- * is constructed — surface routes must not duplicate it; they rely on
- * `authenticateRequest` / `authenticateSessionRequest` to emit it on 401s.
+ * OAuth protected-resource metadata document.
  */
 export function wwwAuthenticateHeader(): string {
   return `Bearer resource_metadata="${publicEnv().NEXT_PUBLIC_APP_URL}/.well-known/oauth-protected-resource"`;
+}
+
+/** The 401 of a bearer that is missing or was refused, with the challenge. */
+function unauthorized(error: string): Response {
+  return Response.json(
+    { error },
+    { status: 401, headers: { "WWW-Authenticate": wwwAuthenticateHeader() } }
+  );
 }
 
 /** Extract Bearer token from Authorization header */
@@ -138,12 +131,6 @@ export function countBearerRead(request: Request, token: string, result: ApiKeyV
   }
 }
 
-/** Validate an API key. Returns userId or null; throws as validateBearerTokenWithPlan() does. */
-export async function validateApiKey(apiKey: string): Promise<string | null> {
-  const result = await validateBearerTokenWithPlan(apiKey);
-  return result?.userId ?? null;
-}
-
 /**
  * Validate a bearer token (API key or Supabase session) and return userId plus
  * plan. Null means it was refused: unknown, expired, revoked, or of a
@@ -163,11 +150,6 @@ export async function validateBearerTokenWithPlan(token: string): Promise<ApiKey
   }
 }
 
-/** Backwards-compatible alias for API-key consumers. */
-export async function validateApiKeyWithPlan(apiKey: string): Promise<ApiKeyValidation | null> {
-  return validateBearerTokenWithPlan(apiKey);
-}
-
 /**
  * Authenticate a request using a Bearer API key or Supabase session token.
  * Returns { success: true, userId } on success, or { success: false, response } on failure.
@@ -177,7 +159,7 @@ export async function validateApiKeyWithPlan(apiKey: string): Promise<ApiKeyVali
  * bearer, but it is not bound to a user. Handlers that require a real user
  * (e.g. anything writing rows keyed on `user_id`, per-user rate limiting, or
  * account-scoped reads) MUST treat a null `userId` as forbidden and reject the
- * request themselves. Those routes are intentionally NOT modified here.
+ * request themselves, as {@link authenticateRequestRequireUser} does.
  */
 export type AuthResult =
   | {
@@ -199,16 +181,7 @@ export type SessionAuthResult =
 export async function authenticateRequest(request: Request): Promise<AuthResult> {
   const token = extractBearerToken(request);
   if (!token) {
-    return {
-      success: false,
-      response: new Response(JSON.stringify({ error: "Missing authorization header" }), {
-        status: 401,
-        headers: {
-          "Content-Type": "application/json",
-          "WWW-Authenticate": wwwAuthenticateHeader(),
-        },
-      }),
-    };
+    return { success: false, response: unauthorized("Missing authorization header") };
   }
 
   let result: ApiKeyValidation | null;
@@ -218,16 +191,7 @@ export async function authenticateRequest(request: Request): Promise<AuthResult>
     return { success: false, response: authUnavailableResponse() };
   }
   if (!result) {
-    return {
-      success: false,
-      response: new Response(JSON.stringify({ error: "Invalid token" }), {
-        status: 401,
-        headers: {
-          "Content-Type": "application/json",
-          "WWW-Authenticate": wwwAuthenticateHeader(),
-        },
-      }),
-    };
+    return { success: false, response: unauthorized("Invalid token") };
   }
 
   if (result.agentRegistrationId) markAgentTokenRequest(request);
@@ -291,16 +255,7 @@ export async function authenticateRequestRequireUser(
 export async function authenticateSessionRequest(request: Request): Promise<SessionAuthResult> {
   const token = extractBearerToken(request);
   if (!token) {
-    return {
-      success: false,
-      response: new Response(JSON.stringify({ error: "Missing authorization header" }), {
-        status: 401,
-        headers: {
-          "Content-Type": "application/json",
-          "WWW-Authenticate": wwwAuthenticateHeader(),
-        },
-      }),
-    };
+    return { success: false, response: unauthorized("Missing authorization header") };
   }
 
   if (token.startsWith("whcc_")) {
@@ -324,16 +279,7 @@ export async function authenticateSessionRequest(request: Request): Promise<Sess
     return { success: false, response: authUnavailableResponse() };
   }
   if (!result) {
-    return {
-      success: false,
-      response: new Response(JSON.stringify({ error: "Invalid session token" }), {
-        status: 401,
-        headers: {
-          "Content-Type": "application/json",
-          "WWW-Authenticate": wwwAuthenticateHeader(),
-        },
-      }),
-    };
+    return { success: false, response: unauthorized("Invalid session token") };
   }
 
   return { success: true, userId: result.userId };

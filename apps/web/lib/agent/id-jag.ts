@@ -52,13 +52,9 @@ export interface IdJagSuccess {
   ok: true;
   sub: string;
   iss: string;
-  clientId: string | null;
   email?: string;
   emailVerified?: boolean;
-  phoneVerified?: boolean;
   name?: string;
-  /** When the user last signed in at the provider (epoch seconds). */
-  authTime: number;
 }
 
 export interface IdJagFailure {
@@ -242,13 +238,6 @@ function mapVerifyError(err: unknown): IdJagError {
     }
     return "invalid_signature";
   }
-  if (
-    err instanceof jose.errors.JWSSignatureVerificationFailed ||
-    err instanceof jose.errors.JWSInvalid ||
-    err instanceof jose.errors.JWKSNoMatchingKey
-  ) {
-    return "invalid_signature";
-  }
   return "invalid_signature";
 }
 
@@ -295,12 +284,6 @@ export async function verifyIdJag(jwt: string): Promise<IdJagResult> {
   const emailVerified = payload.email_verified === true;
   const phoneVerified = payload.phone_number_verified === true;
   const name = typeof payload.name === "string" ? payload.name : undefined;
-  const clientId =
-    typeof payload.client_id === "string"
-      ? payload.client_id
-      : typeof payload.azp === "string"
-        ? payload.azp
-        : null;
 
   // 5. Require a verified email (with an email) or a verified phone.
   if (!((emailVerified && email) || phoneVerified)) {
@@ -311,7 +294,6 @@ export async function verifyIdJag(jwt: string): Promise<IdJagResult> {
     ok: true,
     sub,
     iss,
-    clientId,
     // SECURITY: only surface the email when it was actually verified. A
     // phone-verified assertion may still carry an unverified `email` claim;
     // passing it downstream would let an attacker bind/take over an account by
@@ -319,9 +301,7 @@ export async function verifyIdJag(jwt: string): Promise<IdJagResult> {
     // by email only ever see verified addresses.
     email: emailVerified ? email : undefined,
     emailVerified,
-    phoneVerified,
     name,
-    authTime,
   };
 }
 

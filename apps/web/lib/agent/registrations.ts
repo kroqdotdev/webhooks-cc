@@ -30,6 +30,16 @@ import { AgentError } from "./errors";
 
 export type RegistrationRow = Database["public"]["Tables"]["agent_registrations"]["Row"];
 
+export async function readRegistration(id: string): Promise<RegistrationRow> {
+  const { data, error } = await createAdminClient()
+    .from("agent_registrations")
+    .select("*")
+    .eq("id", id)
+    .single();
+  if (error) throw error;
+  return data;
+}
+
 /** `clm_` + 32 base62 characters; only its SHA-256 is stored. */
 export function generateClaimToken(): string {
   return `clm_${alphanumericToken(32)}`;
@@ -63,10 +73,9 @@ export function sandboxEndpointsUrl(): string {
   return `${appUrl()}/api/agent/sandbox/endpoints`;
 }
 
-function isUniqueViolation(error: unknown, constraint?: string): boolean {
+function isUniqueViolation(error: unknown, constraint: string): boolean {
   const pg = error as { code?: string; message?: string; details?: string };
   if (pg?.code !== "23505") return false;
-  if (!constraint) return true;
   return `${pg.message ?? ""} ${pg.details ?? ""}`.includes(constraint);
 }
 
@@ -203,22 +212,27 @@ export class InvalidGrantError extends Error {
   }
 }
 
+/** Reads the registration as it is now; a missing or revoked one ends the grant. */
+async function unrevokedRegistration(id: string): Promise<RegistrationRow> {
+  const { data, error } = await createAdminClient()
+    .from("agent_registrations")
+    .select("*")
+    .eq("id", id)
+    .maybeSingle();
+  if (error) throw error;
+  if (!data || data.revoked_at) {
+    throw new InvalidGrantError("The registration was revoked or no longer exists.");
+  }
+  return data;
+}
+
 export async function exchangeAssertion(assertion: string): Promise<AccessToken> {
   const verified = await verifyAssertion(assertion);
   if (!verified.ok) {
     throw new InvalidGrantError("The assertion is invalid or expired.");
   }
 
-  const admin = createAdminClient();
-  const { data: registration, error } = await admin
-    .from("agent_registrations")
-    .select("*")
-    .eq("id", verified.registrationId)
-    .maybeSingle();
-  if (error) throw error;
-  if (!registration || registration.revoked_at) {
-    throw new InvalidGrantError("The registration was revoked or no longer exists.");
-  }
+  const registration = await unrevokedRegistration(verified.registrationId);
   // A delegation made through a team's organisation issuer lives only as
   // long as each fresh ID-JAG from that issuer: our own long-lived assertion
   // would outlast the member's sign-in there, so it is never accepted.
@@ -266,15 +280,7 @@ export async function exchangeAssertion(assertion: string): Promise<AccessToken>
  * that linked, lib/agent/org-id-jag.ts). No assertion of ours is involved.
  */
 export async function issueClaimedAccessToken(registrationId: string): Promise<AccessToken> {
-  const { data: registration, error } = await createAdminClient()
-    .from("agent_registrations")
-    .select("*")
-    .eq("id", registrationId)
-    .maybeSingle();
-  if (error) throw error;
-  if (!registration || registration.revoked_at) {
-    throw new InvalidGrantError("The registration was revoked or no longer exists.");
-  }
+  const registration = await unrevokedRegistration(registrationId);
   if (!registration.claimed_at || !registration.user_id) {
     throw new InvalidGrantError("The registration is not connected to an account.");
   }

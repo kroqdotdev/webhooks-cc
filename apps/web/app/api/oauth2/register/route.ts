@@ -1,6 +1,6 @@
 import { checkRateLimitWithInfo } from "@/lib/rate-limit";
 import { auditAgentEvent } from "@/lib/audit";
-import { NO_STORE_HEADERS, oauthError, oauthJson } from "@/lib/agent/errors";
+import { NO_STORE_HEADERS, oauthError, oauthJson, rateLimitedResponse } from "@/lib/agent/errors";
 import { readAgentBody } from "@/lib/agent/http";
 import { registerClient } from "@/lib/oauth/clients";
 import { preflight, withCors } from "@/lib/oauth/cors";
@@ -28,13 +28,7 @@ export async function POST(request: Request) {
     );
   }
   const limit = await checkRateLimitWithInfo(request, "oauth-register", 20, 3_600_000);
-  if (limit.response) {
-    return withCors(
-      oauthError(429, "rate_limited", "Too many registrations. Wait and retry.", {
-        "Retry-After": limit.response.headers.get("Retry-After") ?? "3600",
-      })
-    );
-  }
+  if (limit.response) return withCors(rateLimitedResponse(limit.response));
 
   const body = await readAgentBody(request);
   if (!body) {

@@ -1,18 +1,15 @@
 import { authenticateRequest } from "@/lib/api-auth";
-import type { Database } from "@/lib/supabase/database";
 import type { SandboxEndpointRecord } from "@/lib/supabase/endpoints";
 import { checkRateLimitByKeyWithInfo } from "@/lib/rate-limit";
 import { SANDBOX_MAX_ENDPOINTS, SANDBOX_REQUESTS_PER_ENDPOINT } from "./constants";
 import { agentError, rateLimitedResponse } from "./errors";
-import { sandboxRegistration } from "./registrations";
+import { sandboxRegistration, type RegistrationRow } from "./registrations";
 
 /**
  * The agent sandbox (auth.md v0.6): what an anonymous registration's
  * pre-claim access token can do. Every read and write is scoped by the
  * registration id from the bearer's api_keys row, server-side.
  */
-
-type RegistrationRow = Database["public"]["Tables"]["agent_registrations"]["Row"];
 
 const READS_PER_MINUTE = 120;
 

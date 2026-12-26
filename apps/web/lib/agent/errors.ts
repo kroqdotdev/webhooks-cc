@@ -63,6 +63,7 @@ export function rateLimitedResponse(limited: Response): Response {
   const headers = new Headers(limited.headers);
   headers.set("Content-Type", "application/json");
   headers.set("Cache-Control", "no-store");
+  headers.set("Pragma", "no-cache");
   return new Response(
     JSON.stringify({
       error: "rate_limited",

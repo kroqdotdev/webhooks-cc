@@ -114,7 +114,7 @@ export async function signAssertion(input: {
 }
 
 export type AssertionVerification =
-  { ok: true; registrationId: string; stage: AssertionStage; expiresAt: Date } | { ok: false };
+  { ok: true; registrationId: string; stage: AssertionStage } | { ok: false };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -153,7 +153,6 @@ export async function verifyAssertion(jwt: string): Promise<AssertionVerificatio
       ok: true,
       registrationId: payload.sub,
       stage,
-      expiresAt: new Date(payload.exp * 1000),
     };
   } catch {
     return { ok: false };

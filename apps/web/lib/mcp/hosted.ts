@@ -48,9 +48,6 @@ import { APP_VERSION, MCP_VERSION } from "@/lib/changelog";
 export const INSTRUCTIONS =
   "webhooks.cc captures webhooks and inbound email for testing. Start with create_endpoint, send to its URL (or point a provider at it), then wait_for_request and get_request to inspect what arrived. send_webhook sends a signed test webhook to an endpoint; verify_signature checks a captured request. Hosted servers cannot reach the user's machine: to forward to localhost, the user runs `whk tunnel` or the local MCP server (npx -y @webhooks-cc/mcp). Clients that take long tool lists get every tool; others get the core. For the rest, add ?tools=all to the server's address, or name groups beside core: forwarding, layouts, extras (bulk changes, counts, schemas), teams, account (billing, keys, agents, share links), domains, sheets (Google Sheets) and names (preview names), as in ?tools=core,teams.";
 
-/** Where the API is reached from inside this process. */
-export { internalApiUrl };
-
 /** Statuses whose responses have no body (the Response constructor refuses one). */
 const NULL_BODY_STATUSES = new Set([101, 103, 204, 205, 304]);
 
@@ -193,11 +190,8 @@ function toolServer(server: McpServer, account: string, note: string | null): To
             );
           }
           running.set(account, busy + 1);
-          // One use of the tool, for the daily analytics counts; an agent's
-          // sandbox has no account and is not counted.
-          if (account !== "anonymous") {
-            countDaily({ userId: account, metric: "mcp_tool", client: "mcp_remote", key: name });
-          }
+          // One use of the tool, for the daily analytics counts.
+          countDaily({ userId: account, metric: "mcp_tool", client: "mcp_remote", key: name });
           try {
             const result = sdkToolResult(
               await handler(args as Parameters<typeof handler>[0], toolCallFrom(server, ctx))
@@ -356,7 +350,7 @@ export async function registrationClientName(id: string | null): Promise<string 
 }
 
 /** A fresh server for one request: the caller's tools, the skill and the request inspector. */
-export function buildServer(caller: CallerAuth | undefined): McpServer {
+export function buildServer(caller: CallerAuth): McpServer {
   const server = new McpServer(
     // The tools are @webhooks-cc/mcp's, so the server reports its version;
     // the web app's own version rides in the SDK's User-Agent below.
@@ -365,7 +359,7 @@ export function buildServer(caller: CallerAuth | undefined): McpServer {
       // The tool list never changes within a request: no listChanged, so a
       // subscriptions/listen stream completes at once instead of holding a slot.
       capabilities: { tools: { listChanged: false }, resources: { listChanged: false } },
-      instructions: [INSTRUCTIONS, unknownGroupsNote(caller?.unknownGroups)]
+      instructions: [INSTRUCTIONS, unknownGroupsNote(caller.unknownGroups)]
         .filter(Boolean)
         .join(" "),
       // The list depends on the caller (its client, ?tools=, ?readonly=):
@@ -373,12 +367,11 @@ export function buildServer(caller: CallerAuth | undefined): McpServer {
       cacheHints: { "tools/list": { ttlMs: 3_600_000, cacheScope: "private" } },
     }
   );
-  // A request that reached the handler was authenticated by the route.
   const client = new WebhooksCC({
-    apiKey: caller?.token ?? "whcc_unauthenticated",
+    apiKey: caller.token,
     baseUrl: internalApiUrl(),
     webhookUrl: publicEnv().NEXT_PUBLIC_WEBHOOK_URL,
-    fetch: callerFetch(caller?.clientIp ?? null, caller?.country ?? null),
+    fetch: callerFetch(caller.clientIp, caller.country),
     // Tells the remote server's calls apart from the stdio server's in analytics.
     userAgent: `webhooks-cc-mcp-remote/${APP_VERSION}`,
   });
@@ -386,11 +379,11 @@ export function buildServer(caller: CallerAuth | undefined): McpServer {
   attachSkill(server);
   // The request inspector (an MCP App) that get_request and get_email name.
   attachInspector(server);
-  const note = unknownGroupsNote(caller?.unknownGroups);
-  registerTools(toolServer(server, caller?.userId ?? "anonymous", note), client, {
+  const note = unknownGroupsNote(caller.unknownGroups);
+  registerTools(toolServer(server, caller.userId, note), client, {
     remote: true,
-    groups: caller?.groups ?? new Set<ToolGroup>(["core"]),
-    readOnly: caller?.readOnly ?? false,
+    groups: caller.groups,
+    readOnly: caller.readOnly,
     // The inspector's links into the dashboard, on the site that lists the endpoint.
     dashboard: { webhooks: webhooksOrigin(), mailhooks: mailhooksOrigin() },
   });
@@ -398,20 +391,12 @@ export function buildServer(caller: CallerAuth | undefined): McpServer {
 }
 
 export const mcpHandler = createMcpHandler(
-  ({ authInfo }) =>
-    buildServer(
-      authInfo
-        ? {
-            token: authInfo.token,
-            clientIp: (authInfo.extra?.clientIp as string | undefined) ?? null,
-            country: (authInfo.extra?.country as string | undefined) ?? null,
-            userId: (authInfo.extra?.userId as string | undefined) ?? authInfo.token,
-            groups: (authInfo.extra?.groups as Set<ToolGroup> | undefined) ?? new Set(["core"]),
-            readOnly: authInfo.extra?.readOnly === true,
-            unknownGroups: (authInfo.extra?.unknownGroups as string[] | undefined) ?? [],
-          }
-        : undefined
-    ),
+  ({ authInfo }) => {
+    // The route (app/mcp/route.ts) authenticates every request and says who asks.
+    if (!authInfo?.extra) throw new Error("the MCP route passed no caller");
+    const extra = authInfo.extra as unknown as Omit<CallerAuth, "token">;
+    return buildServer({ ...extra, token: authInfo.token });
+  },
   {
     // Tool results only, no streaming: one JSON body per request.
     responseMode: "json",

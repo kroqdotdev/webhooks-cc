@@ -15,7 +15,12 @@ import {
 } from "./constants";
 import { AgentError } from "./errors";
 import type { IdJagSuccess } from "./id-jag";
-import { generateClaimToken, hashClaimToken, type RegistrationRow } from "./registrations";
+import {
+  generateClaimToken,
+  hashClaimToken,
+  readRegistration,
+  type RegistrationRow,
+} from "./registrations";
 
 /**
  * ID-JAG delegations (auth.md v0.5). An identity_assertion registration is
@@ -117,13 +122,6 @@ function teamBoundError(): AgentError {
     "invalid_request",
     "This identity connects through its organisation's issuer, which a team trusts. Present the ID-JAG at the token endpoint (the jwt-bearer grant) instead."
   );
-}
-
-async function readRegistration(id: string): Promise<RegistrationRow> {
-  const admin = createAdminClient();
-  const { data, error } = await admin.from("agent_registrations").select("*").eq("id", id).single();
-  if (error) throw error;
-  return data;
 }
 
 export async function linkIdJagIdentity(

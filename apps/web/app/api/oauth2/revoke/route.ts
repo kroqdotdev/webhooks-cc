@@ -1,6 +1,6 @@
 import { checkRateLimitWithInfo } from "@/lib/rate-limit";
 import { auditAgentEvent } from "@/lib/audit";
-import { NO_STORE_HEADERS, oauthError } from "@/lib/agent/errors";
+import { NO_STORE_HEADERS, oauthError, rateLimitedResponse } from "@/lib/agent/errors";
 import { readAgentBody } from "@/lib/agent/http";
 import { revokeAgentToken } from "@/lib/agent/registrations";
 import { preflight, withCors } from "@/lib/oauth/cors";
@@ -24,11 +24,7 @@ export function OPTIONS() {
 
 async function revokeToken(request: Request): Promise<Response> {
   const limit = await checkRateLimitWithInfo(request, "agent-revoke-token", 60, 60_000);
-  if (limit.response) {
-    return oauthError(429, "rate_limited", "Too many requests. Wait and retry.", {
-      "Retry-After": limit.response.headers.get("Retry-After") ?? "60",
-    });
-  }
+  if (limit.response) return rateLimitedResponse(limit.response);
 
   const body = await readAgentBody(request, { form: true });
   if (!body || typeof body.token !== "string" || body.token.length === 0) {

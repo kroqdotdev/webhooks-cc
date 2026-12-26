@@ -9,6 +9,7 @@ import { AuthPageShell } from "@/components/auth/auth-page-shell";
 import { PASSWORD_MIN_LENGTH } from "@/components/auth/email-password-form";
 import { SupabaseAuthProvider, useAuth } from "@/components/providers/supabase-auth-provider";
 import { MfaGate } from "@/components/auth/mfa-challenge";
+import { FormAlert } from "@/components/form-alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -34,16 +35,11 @@ export default function ResetPasswordPage() {
 function ResetPasswordContent() {
   const { isAuthenticated, isLoading } = useAuth();
   const router = useRouter();
-  const [hasMounted, setHasMounted] = useState(false);
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
-
-  useEffect(() => {
-    setHasMounted(true);
-  }, []);
 
   useEffect(() => {
     if (!done) return;
@@ -81,7 +77,7 @@ function ResetPasswordContent() {
     }
   };
 
-  if (!hasMounted || isLoading) {
+  if (isLoading) {
     return <PageLoading />;
   }
 
@@ -118,14 +114,7 @@ function ResetPasswordContent() {
         </div>
       ) : (
         <form onSubmit={handleSubmit} className="space-y-4" noValidate>
-          {error ? (
-            <div
-              className="text-sm text-destructive-ink bg-destructive/10 border border-destructive/40 rounded-md p-3"
-              role="alert"
-            >
-              {error}
-            </div>
-          ) : null}
+          {error ? <FormAlert>{error}</FormAlert> : null}
 
           <div className="space-y-2">
             <Label htmlFor="new-password">New password</Label>

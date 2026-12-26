@@ -1,17 +1,7 @@
+import "@/tests/env/server";
 import { generateKeyPairSync } from "node:crypto";
 import * as jose from "jose";
 import { afterEach, describe, expect, test } from "vitest";
-
-// serverEnv() and publicEnv() parse lazily on first call, so these must be
-// set before any test runs; the values are dummies apart from the key.
-process.env.NEXT_PUBLIC_APP_URL = "https://webhooks.cc";
-process.env.NEXT_PUBLIC_WEBHOOK_URL ??= "https://go.webhooks.cc";
-process.env.NEXT_PUBLIC_SUPABASE_URL ??= "https://example.supabase.co";
-process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ??= "test-anon-key";
-process.env.CAPTURE_SHARED_SECRET ??= "test-capture-secret";
-process.env.SUPABASE_URL ??= "https://example.supabase.co";
-process.env.SUPABASE_SERVICE_ROLE_KEY ??= "test-service-role";
-process.env.RECEIVER_INTERNAL_URL ??= "http://localhost:3001";
 
 function newKeyPem(): string {
   const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });

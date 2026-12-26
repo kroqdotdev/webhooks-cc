@@ -64,7 +64,6 @@ export async function GET(request: Request) {
         client: {
           name: check.client.name,
           verifiedHost: check.client.verifiedHost,
-          clientUri: check.client.clientUri,
           kind: check.client.kind,
         },
         redirectHost: new URL(check.request.redirectUri).host || check.request.redirectUri,

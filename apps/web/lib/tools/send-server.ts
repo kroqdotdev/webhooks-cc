@@ -5,6 +5,7 @@ import type { Outgoing } from "@/lib/forwarding/relay";
 import { checkForwardUrl } from "@/lib/forwarding/target";
 import type { NetworkBlockSurface } from "@/lib/supabase/database";
 import { rateLimitIpBucket, rateLimitWideIpBucket, type RateLimitInfo } from "@/lib/rate-limit";
+import { readBodyUpTo } from "@/lib/request-body";
 import {
   SENDER_LIMITS as LIMITS,
   SENDER_ANSWER_BYTES,
@@ -273,37 +274,6 @@ function isReceiverUrl(url: URL, receiverUrl: string | undefined): boolean {
   return receiver !== null && sameOrigin(url, receiver);
 }
 
-type Read = { ok: true; text: string } | { ok: false; reason: "too_large" | "aborted" };
-
-/**
- * The request body, read up to `max` bytes. A client that goes away
- * mid-upload is the client's own doing, answered 400 and never reported.
- */
-async function readCapped(request: Request, max: number): Promise<Read> {
-  const declared = Number(request.headers.get("content-length") ?? "0");
-  if (declared > max) return { ok: false, reason: "too_large" };
-  if (!request.body) return { ok: true, text: "" };
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > max) {
-        // Stop reading; the rest is never needed.
-        void reader.cancel().catch(() => {});
-        return { ok: false, reason: "too_large" };
-      }
-      chunks.push(value);
-    }
-  } catch {
-    return { ok: false, reason: "aborted" };
-  }
-  return { ok: true, text: Buffer.concat(chunks).toString("utf8") };
-}
-
 function retryAfterSeconds(info: RateLimitInfo, now: number): number {
   return Math.max(1, Math.ceil(info.reset - now / 1000));
 }
@@ -421,15 +391,17 @@ export async function handleToolSend(request: Request, deps: ToolSendDeps): Prom
     if (!info.allowed) return rateLimited(limit, info, now());
   }
 
-  const read = await readCapped(request, MAX_REQUEST_BYTES);
-  if (!read.ok) {
-    return read.reason === "too_large"
-      ? refuse("too_large", "The request is larger than the sender accepts.")
-      : refuse("invalid", "The request did not arrive in full. Try again.");
+  const received = await readBodyUpTo(request, MAX_REQUEST_BYTES);
+  if (received === "too_large") {
+    return refuse("too_large", "The request is larger than the sender accepts.");
+  }
+  // A client that goes away mid-upload is the client's own doing: never reported.
+  if (received === "unreadable") {
+    return refuse("invalid", "The request did not arrive in full. Try again.");
   }
   let raw: unknown;
   try {
-    raw = JSON.parse(read.text);
+    raw = JSON.parse(Buffer.from(received).toString("utf8"));
   } catch {
     return refuse("invalid", "The request is not valid JSON.");
   }

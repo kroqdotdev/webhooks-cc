@@ -1,5 +1,5 @@
 /**
- * How the pages a person answers an agent's request on (/approve, a
+ * How the pages a person answers a request on (/approve, /cli/verify, a
  * checkout link's /checkout/{id}) say where and when it was asked.
  */
 

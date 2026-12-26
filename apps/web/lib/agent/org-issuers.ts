@@ -80,16 +80,12 @@ export function checkOrgIssuer(
   }
   // `iss` is compared byte for byte, so the URL must already be in the one
   // form a parser writes it: no percent escapes, backslashes, upper-case
-  // host, default port or anything else a parser would rewrite.
+  // host, default port, dot segments or anything else a parser would rewrite.
   if (value.includes("%") || value.includes("\\") || url.href !== value) {
     return {
       ok: false,
       reason: "The issuer must be written exactly as a URL parser writes it, without % or \\.",
     };
-  }
-  const segments = value.slice("https://".length).split("/");
-  if (segments.some((segment) => segment === "." || segment === "..")) {
-    return { ok: false, reason: "The issuer must not contain dot segments." };
   }
   const prefixes = orgIssuerPrefixes();
   if (!prefixes.some((prefix) => value.startsWith(prefix) && value.length > prefix.length)) {

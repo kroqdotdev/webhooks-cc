@@ -48,7 +48,6 @@ export async function notifyConnectBound(input: {
   teamId: string | null;
   clientName: string | null;
   issuer: string;
-  connectedAt?: Date;
 }): Promise<void> {
   try {
     const admin = createAdminClient();
@@ -71,7 +70,7 @@ export async function notifyConnectBound(input: {
         teamName: team.data?.name ?? "your team",
         clientName: input.clientName,
         issuer: input.issuer,
-        connectedAt: input.connectedAt ?? new Date(),
+        connectedAt: new Date(),
         teamUrl,
       })
     );

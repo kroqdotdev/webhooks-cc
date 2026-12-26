@@ -82,18 +82,6 @@ export function redirectWith(redirectUri: string, params: Record<string, string 
   return url.toString();
 }
 
-export function errorRedirect(
-  request: { redirectUri: string; state: string | null },
-  error: string,
-  description: string
-): string {
-  return redirectWith(request.redirectUri, {
-    error,
-    error_description: description,
-    state: request.state,
-  });
-}
-
 function param(params: URLSearchParams, name: string): string | null {
   const values = params.getAll(name);
   // A repeated parameter is an error (RFC 6749 3.1); treat it as missing.
@@ -135,7 +123,6 @@ export async function checkAuthorizationRequest(
   }
 
   const state = param(params, "state");
-  const back = { redirectUri, state: state && state.length <= MAX_STATE_LENGTH ? state : null };
   if (state && state.length > MAX_STATE_LENGTH) {
     return { ok: false, error: "invalid_request", description: "state is too long." };
   }
@@ -177,7 +164,7 @@ export async function checkAuthorizationRequest(
     request: {
       clientId,
       redirectUri,
-      state: back.state,
+      state: state || null,
       codeChallenge,
       // Unknown scopes (openid, offline_access, ...) are ignored; what a
       // token reaches is the account API either way.
@@ -217,5 +204,9 @@ export async function approveAuthorization(
 
 /** Where to send the human after they declined. */
 export function denyAuthorization(request: AuthorizationRequest): string {
-  return errorRedirect(request, "access_denied", "The human declined.");
+  return redirectWith(request.redirectUri, {
+    error: "access_denied",
+    error_description: "The human declined.",
+    state: request.state,
+  });
 }

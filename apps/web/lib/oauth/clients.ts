@@ -25,7 +25,6 @@ export interface OAuthClient {
   name: string | null;
   /** The host that vouches for the client (its metadata document's), or null. */
   verifiedHost: string | null;
-  clientUri: string | null;
   redirectUris: string[];
   kind: "metadata_document" | "registered";
 }
@@ -204,11 +203,6 @@ function remember(clientId: string, client: OAuthClient | null, reason?: string)
   });
 }
 
-/** Drops cached metadata (tests). */
-export function clearClientCache(): void {
-  cache.clear();
-}
-
 /** Checks a fetched metadata document; throws ClientMetadataError with the reason. */
 export function parseMetadataDocument(clientId: string, text: string): OAuthClient {
   let document: unknown;
@@ -250,7 +244,6 @@ export function parseMetadataDocument(clientId: string, text: string): OAuthClie
     clientId,
     name: cleanName(doc.client_name),
     verifiedHost: new URL(clientId).host,
-    clientUri: cleanUri(doc.client_uri),
     redirectUris,
     kind: "metadata_document",
   };
@@ -314,7 +307,7 @@ async function loadRegisteredClient(clientId: string): Promise<OAuthClient | nul
   const admin = createAdminClient();
   const { data, error } = await admin
     .from("oauth_clients")
-    .select("client_id, client_name, client_uri, redirect_uris")
+    .select("client_id, client_name, redirect_uris")
     .eq("client_id", clientId)
     .maybeSingle();
   if (error) throw error;
@@ -323,7 +316,6 @@ async function loadRegisteredClient(clientId: string): Promise<OAuthClient | nul
     clientId: data.client_id,
     name: data.client_name,
     verifiedHost: null,
-    clientUri: data.client_uri,
     redirectUris: data.redirect_uris,
     kind: "registered",
   };

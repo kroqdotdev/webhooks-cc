@@ -2,7 +2,7 @@ import { publicEnv } from "@/lib/env";
 import { sendEmail } from "@/lib/email/mailer";
 
 /**
- * Tells the account owner an agent was connected (D6), so a connection made
+ * Tells the account owner an agent was connected, so a connection made
  * by a phished claim does not go unnoticed. Never throws: the claim has
  * already happened.
  */

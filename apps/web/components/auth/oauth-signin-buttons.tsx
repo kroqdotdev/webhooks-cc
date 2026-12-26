@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useIsAuthenticated } from "@/components/providers/supabase-auth-provider";
+import { FormAlert } from "@/components/form-alert";
 import { Button } from "@/components/ui/button";
 import { trackSignInStarted } from "@/lib/analytics";
 import { GitHubIcon, GoogleIcon } from "@/components/ui/icons";
@@ -78,11 +79,7 @@ export function OAuthSignInButtons({
 
   return (
     <div>
-      {error ? (
-        <div className="text-sm text-destructive-ink bg-destructive/10 border border-destructive/40 rounded-md p-3 mb-4">
-          {error}
-        </div>
-      ) : null}
+      {error ? <FormAlert className="mb-4">{error}</FormAlert> : null}
 
       <div className={layout === "horizontal" ? "flex flex-wrap items-center gap-2" : "space-y-3"}>
         <Button

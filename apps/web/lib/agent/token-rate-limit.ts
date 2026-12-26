@@ -7,7 +7,8 @@ import { orgIssuerCandidate } from "./org-id-jag";
  * Which budget a token request is counted against before anything is
  * verified (POST /api/oauth2/token):
  * - authorization_code and refresh_token: 600 a minute per address, since
- *   hosted MCP clients refresh for many users from few addresses;
+ *   hosted MCP clients refresh for many users from few addresses, and their
+ *   codes and refresh tokens cannot be guessed;
  * - an assertion naming an issuer under a configured organisation prefix:
  *   1,200 a minute per address and 600 a minute per (issuer, address),
  *   since an organisation's members share its platform's few addresses;

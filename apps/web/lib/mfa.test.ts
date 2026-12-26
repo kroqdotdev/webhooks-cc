@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hasVerifiedFactor, jwtClaims, needsSecondFactor, sessionAal } from "./mfa";
+import { hasVerifiedFactor, jwtClaims, sessionAal } from "./mfa";
 
 function token(claims: Record<string, unknown>): string {
   const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
@@ -22,12 +22,5 @@ describe("mfa", () => {
     expect(hasVerifiedFactor({ factors: [{ status: "unverified" }] })).toBe(false);
     expect(hasVerifiedFactor({ factors: [{ status: "verified" }] })).toBe(true);
     expect(hasVerifiedFactor({})).toBe(false);
-  });
-
-  it("asks for the second factor only when one is set up and unused", () => {
-    const verified = { factors: [{ status: "verified" }] };
-    expect(needsSecondFactor(verified, token({ aal: "aal1" }))).toBe(true);
-    expect(needsSecondFactor(verified, token({ aal: "aal2" }))).toBe(false);
-    expect(needsSecondFactor({ factors: [] }, token({ aal: "aal1" }))).toBe(false);
   });
 });

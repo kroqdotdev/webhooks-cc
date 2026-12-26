@@ -56,9 +56,7 @@ function RequireAuthInner({ children }: { children: React.ReactNode }) {
 
   // Whether this page was signed in: once the session ends in this tab
   // (a sign-out in another tab, a refused refresh), the login page does not
-  // offer the way back. A session counts only once GoTrue has confirmed it
-  // on this load: one from the cookie that ended elsewhere is found out a
-  // moment after the page opens, and that visitor still gets the way back.
+  // offer the way back.
   const wasSignedIn = useRef(false);
 
   useEffect(() => {
