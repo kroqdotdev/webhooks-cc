@@ -36,8 +36,7 @@ async function findNewest(z, bundle) {
       params,
       timeout: Math.max(1, stopAt - Date.now()),
     });
-    const data = response.data;
-    const list = Array.isArray(data) ? data : (data && (data.requests || data.results)) || [];
+    const list = response.data;
     if (list.length > 0) return list[0];
     cursor = response.getHeader("x-search-cursor");
     const complete = response.getHeader("x-search-complete") !== "false";
@@ -61,7 +60,7 @@ module.exports = {
     perform: async (z, bundle) => {
       const found = await findNewest(z, bundle);
       if (!found) return [];
-      return [await renderEmail(z, found.id || found._id)];
+      return [await renderEmail(z, found.id)];
     },
     sample: {
       id: "3f2a9c1e-0000-4000-8000-000000000000",

@@ -36,16 +36,9 @@ function explainErrors(response, z) {
     );
   }
   if (response.status >= 400 && !response.skipThrowForStatus) {
-    let message = `webhooks.cc answered ${response.status}`;
-    try {
-      const body =
-        typeof response.json === "object" && response.json
-          ? response.json
-          : JSON.parse(response.content);
-      if (body && typeof body.error === "string") message = body.error;
-    } catch {
-      // Not JSON: the status says enough.
-    }
+    // No data when the body is not JSON: the status says enough then.
+    const error = response.data && response.data.error;
+    const message = typeof error === "string" ? error : `webhooks.cc answered ${response.status}`;
     throw new z.errors.Error(message, "ApiError", response.status);
   }
   return response;

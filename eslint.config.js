@@ -45,7 +45,6 @@ export default tseslint.config(
       ...react.configs.recommended.rules,
       ...react.configs["jsx-runtime"].rules,
       ...reactHooks.configs.recommended.rules,
-      ...nextPlugin.configs.recommended.rules,
       ...nextPlugin.configs["core-web-vitals"].rules,
       "react/prop-types": "off",
       // Allow setState in effects - common pattern for syncing state from props/data
@@ -64,7 +63,6 @@ export default tseslint.config(
         require: "readonly",
         module: "writable",
         process: "readonly",
-        __dirname: "readonly",
       },
     },
     rules: {
@@ -108,7 +106,6 @@ export default tseslint.config(
   {
     files: ["packages/sdk/**/*.ts"],
     rules: {
-      "@typescript-eslint/explicit-function-return-type": "off",
       "@typescript-eslint/no-explicit-any": "warn",
     },
   },
