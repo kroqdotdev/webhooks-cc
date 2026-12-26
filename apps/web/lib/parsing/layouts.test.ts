@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Layout } from "@webhooks-cc/sdk/email";
 import type { RequestRecord } from "@/lib/supabase/requests";
+import { forAccount, SHORT_MS } from "@/lib/thread";
 import {
   attachmentMatcher,
   chooseLayout,
@@ -52,28 +53,33 @@ const orders: Layout = {
 const fallback: Layout = { id: "all", name: "Everything else" };
 
 describe("chooseLayout", () => {
-  it("takes the first enabled layout whose conditions hold, within the plan's cap", () => {
+  it("takes the first enabled layout whose conditions hold, within the plan's cap", async () => {
     const order = email("Order 1", "");
-    expect(chooseLayout([orders, fallback], 2, order)?.id).toBe("orders");
-    expect(chooseLayout([orders, fallback], 2, email("Hello", ""))?.id).toBe("all");
-    expect(chooseLayout([{ ...orders, enabled: false }, fallback], 2, order)?.id).toBe("all");
+    expect((await chooseLayout([orders, fallback], 2, order))?.id).toBe("orders");
+    expect((await chooseLayout([orders, fallback], 2, email("Hello", "")))?.id).toBe("all");
+    expect((await chooseLayout([{ ...orders, enabled: false }, fallback], 2, order))?.id).toBe(
+      "all"
+    );
     // Past the cap a layout is kept but never matched.
-    expect(chooseLayout([orders, fallback], 1, email("Hello", ""))).toBeNull();
+    expect(await chooseLayout([orders, fallback], 1, email("Hello", ""))).toBeNull();
   });
 
-  it("gives up once its time is spent", () => {
-    expect(chooseLayout([orders], 2, email("Order 1", ""), null, Date.now() - 1)).toBeNull();
+  it("gives up once its time is spent", async () => {
+    expect(await chooseLayout([orders], 2, email("Order 1", ""), null, () => true)).toBeNull();
   });
 });
 
 describe("lineItemsFromText", () => {
-  it("reads rows between the markers, with the groups as columns in order", () => {
-    const items = lineItemsFromText(email("Order", "Items:\nA-1 x2\nB-22 x10\nThanks\nZ-9 x1\n"), {
-      from: "text",
-      pattern: "(?P<sku>[A-Z]-\\d+) x(?P<qty>\\d+)",
-      start: "Items:",
-      end: "Thanks",
-    });
+  it("reads rows between the markers, with the groups as columns in order", async () => {
+    const items = await lineItemsFromText(
+      email("Order", "Items:\nA-1 x2\nB-22 x10\nThanks\nZ-9 x1\n"),
+      {
+        from: "text",
+        pattern: "(?P<sku>[A-Z]-\\d+) x(?P<qty>\\d+)",
+        start: "Items:",
+        end: "Thanks",
+      }
+    );
     expect(items.columns).toEqual(["sku", "qty"]);
     expect(items.rows).toEqual([
       { sku: "A-1", qty: "2" },
@@ -81,8 +87,8 @@ describe("lineItemsFromText", () => {
     ]);
   });
 
-  it("skips empty matches instead of stopping", () => {
-    const items = lineItemsFromText(email("Order", "x\nA-1 2\n\nB-2 3\n"), {
+  it("skips empty matches instead of stopping", async () => {
+    const items = await lineItemsFromText(email("Order", "x\nA-1 2\n\nB-2 3\n"), {
       from: "text",
       pattern: "(?P<sku>[A-Z]-\\d+)? ?(?P<qty>\\d*)",
     });
@@ -92,18 +98,57 @@ describe("lineItemsFromText", () => {
     ]);
   });
 
-  it("stops at its time limit and says so", () => {
-    const items = lineItemsFromText(
+  it("stops at its time limit and says so", async () => {
+    const items = await lineItemsFromText(
       email("Order", "x".repeat(10_000)),
       { from: "text", pattern: "(?P<a>(?:b*c)?)" },
-      Date.now() - 1
+      -1
     );
     expect(items.rows).toEqual([]);
     expect(items.truncated).toBe(true);
   });
 
-  it("keeps a group named __proto__ as a column", () => {
-    const items = lineItemsFromText(email("Order", "k=v"), {
+  it("counts its markers' searches in what it takes", async () => {
+    const heard: number[] = [];
+    const request = email("Order", "x".repeat(40_000));
+    const marker = "[a-z]{30}[0-9]";
+    for (const markers of [{}, { start: marker }, { start: marker, end: marker }]) {
+      const spec = { from: "text" as const, pattern: "[a-z]{50}[A-Z]", ...markers };
+      await forAccount("acme", () => lineItemsFromText(request, spec), {
+        onJob: (ms) => heard.push(Math.round(ms)),
+      });
+    }
+    const [plain, one, both] = heard as [number, number, number];
+    expect(one - plain).toBeGreaterThanOrEqual(30);
+    expect(both - one).toBe(one - plain);
+  });
+
+  it("goes on as a long job when its finds take longer than a short one may", async () => {
+    const heard: number[] = [];
+    const scan = (text: string) =>
+      forAccount(
+        "acme",
+        () =>
+          lineItemsFromText(
+            email("Order", text),
+            { from: "text", pattern: "a(?:[^b]*b)?" },
+            60_000
+          ),
+        { onJob: (ms) => heard.push(ms) }
+      );
+    // Every find reads all of the text for its one letter.
+    const long = await scan("a".repeat(30_000));
+    expect(long).toEqual({ rows: Array(1000).fill({ value: "a" }), columns: ["value"] });
+    expect(heard).toHaveLength(2);
+    expect(heard[0]).toBeLessThanOrEqual(SHORT_MS);
+    expect(heard[1]! - heard[0]!).toBeGreaterThan(SHORT_MS);
+    await scan("ab".repeat(30));
+    expect(heard).toHaveLength(3);
+    expect(heard[2]).toBeLessThanOrEqual(SHORT_MS);
+  });
+
+  it("keeps a group named __proto__ as a column", async () => {
+    const items = await lineItemsFromText(email("Order", "k=v"), {
       from: "text",
       pattern: "(?P<__proto__>\\w)=(?P<b>\\w)",
     });

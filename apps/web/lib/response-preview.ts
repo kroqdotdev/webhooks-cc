@@ -107,7 +107,7 @@ function placeholdersIn(mock: MockResponse | null | undefined): string[] {
   );
 }
 
-export function previewResponse(
+export async function previewResponse(
   settings: { mockResponse: MockResponse | null; responseRules: ResponseRule[] | null },
   request: RequestRecord,
   endpoint: { slug: string; name: string | null },
@@ -115,7 +115,7 @@ export function previewResponse(
     uuid: crypto.randomUUID(),
     now: new Date().toISOString(),
   }
-): ResponsePreview {
+): Promise<ResponsePreview> {
   const rules = settings.responseRules ?? [];
   const unknown = [
     ...new Set([
@@ -130,7 +130,7 @@ export function previewResponse(
   const context = templateContextFor(request, endpoint);
   for (const [index, rule] of rules.entries()) {
     if (rule.enabled === false || rule.conditions.length === 0) continue;
-    if (conditionsHold({ logic: rule.logic, conditions: rule.conditions }, subject)) {
+    if (await conditionsHold({ logic: rule.logic, conditions: rule.conditions }, subject)) {
       return {
         rule: { index, name: rule.name ?? null },
         response: fill(rule.response, context, generated),

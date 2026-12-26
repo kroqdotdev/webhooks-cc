@@ -54,8 +54,8 @@ function settings(overrides: Partial<OutgoingSettings> = {}): OutgoingSettings {
 }
 
 describe("outgoingFor", () => {
-  it("relays as received and records the target without the query", () => {
-    const prepared = outgoingFor(captured(), settings());
+  it("relays as received and records the target without the query", async () => {
+    const prepared = await outgoingFor(captured(), settings());
     expect("outgoing" in prepared && prepared.outgoing.mode).toBe("relay");
     expect(prepared.facts).toMatchObject({
       format: "as_received",
@@ -64,8 +64,8 @@ describe("outgoingFor", () => {
     });
   });
 
-  it("sends HTTP requests as signed JSON when picked, through relay mode with owner headers", () => {
-    const prepared = outgoingFor(
+  it("sends HTTP requests as signed JSON when picked, through relay mode with owner headers", async () => {
+    const prepared = await outgoingFor(
       captured(),
       settings({ format: "json", ownerHeaders: [["authorization", "Bearer t"]] })
     );
@@ -83,14 +83,14 @@ describe("outgoingFor", () => {
     expect(prepared.facts.target).toBe("dest.example/hooks");
   });
 
-  it("keeps forward mode for signed JSON without owner headers", () => {
-    const prepared = outgoingFor(captured(), settings({ format: "json" }));
+  it("keeps forward mode for signed JSON without owner headers", async () => {
+    const prepared = await outgoingFor(captured(), settings({ format: "json" }));
     expect("outgoing" in prepared && prepared.outgoing.mode).toBe("forward");
   });
 
-  it("posts a chat message with the lag to Slack, naming only the host", () => {
+  it("posts a chat message with the lag to Slack, naming only the host", async () => {
     const url = "https://hooks.slack.com/services/T0/B0/secret";
-    const prepared = outgoingFor(captured(), settings({ url }));
+    const prepared = await outgoingFor(captured(), settings({ url }));
     if (!("outgoing" in prepared)) throw new Error(prepared.reason);
     expect(prepared.facts).toMatchObject({ format: "chat", target: "hooks.slack.com" });
     const payload = JSON.parse(prepared.outgoing.body!.toString("utf8"));
@@ -136,8 +136,8 @@ describe("email shapes and fields", () => {
     });
   const fields = [{ name: "invoice", from: "subject" as const, pattern: "(INV-\\d+)" }];
 
-  it("sends an email as a provider would, signed with the destination's secret too", () => {
-    const prepared = outgoingFor(capturedEmail(), settings({ format: "postmark" }));
+  it("sends an email as a provider would, signed with the destination's secret too", async () => {
+    const prepared = await outgoingFor(capturedEmail(), settings({ format: "postmark" }));
     if (!("outgoing" in prepared)) throw new Error(prepared.reason);
     const headers = Object.fromEntries(prepared.outgoing.headers);
     expect(headers["content-type"]).toBe("application/json");
@@ -146,13 +146,13 @@ describe("email shapes and fields", () => {
     expect(prepared.facts.format).toBe("postmark");
   });
 
-  it("relays HTTP requests to a provider-shaped destination as received", () => {
-    const prepared = outgoingFor(captured(), settings({ format: "sendgrid" }));
+  it("relays HTTP requests to a provider-shaped destination as received", async () => {
+    const prepared = await outgoingFor(captured(), settings({ format: "sendgrid" }));
     expect(prepared.facts.format).toBe("as_received");
   });
 
-  it("signs a Mailgun form with the owner's key", () => {
-    const prepared = outgoingFor(
+  it("signs a Mailgun form with the owner's key", async () => {
+    const prepared = await outgoingFor(
       capturedEmail(),
       settings({ format: "mailgun", mailgunSigningKey: "key-acme" })
     );
@@ -194,8 +194,8 @@ describe("email shapes and fields", () => {
 
     it.each(["sendgrid", "mailgun"] as const)(
       "%s carries a PDF as its exact bytes, signed over those bytes",
-      (format) => {
-        const prepared = outgoingFor(withFiles(), settings({ format }));
+      async (format) => {
+        const prepared = await outgoingFor(withFiles(), settings({ format }));
         if (!("outgoing" in prepared)) throw new Error(prepared.reason);
         const { outgoing } = prepared;
         expect(outgoing.mode).toBe("forward");
@@ -218,7 +218,7 @@ describe("email shapes and fields", () => {
     );
 
     it("verifies with the SDK over the raw bytes, never over the text", async () => {
-      const prepared = outgoingFor(withFiles(), settings({ format: "sendgrid" }));
+      const prepared = await outgoingFor(withFiles(), settings({ format: "sendgrid" }));
       if (!("outgoing" in prepared)) throw new Error(prepared.reason);
       const body = prepared.outgoing.body!;
       const headers = Object.fromEntries(prepared.outgoing.headers);
@@ -228,8 +228,8 @@ describe("email shapes and fields", () => {
       );
     });
 
-    it("keeps the JSON shapes' bytes and signature as they were", () => {
-      const prepared = outgoingFor(withFiles(), settings({ format: "postmark" }));
+    it("keeps the JSON shapes' bytes and signature as they were", async () => {
+      const prepared = await outgoingFor(withFiles(), settings({ format: "postmark" }));
       if (!("outgoing" in prepared)) throw new Error(prepared.reason);
       const text = prepared.outgoing.body!.toString("utf8");
       const json = JSON.parse(text);
@@ -246,8 +246,8 @@ describe("email shapes and fields", () => {
     });
   });
 
-  it("fills in the endpoint's fields in templates and the JSON", () => {
-    const template = outgoingFor(
+  it("fills in the endpoint's fields in templates and the JSON", async () => {
+    const template = await outgoingFor(
       capturedEmail(),
       settings({
         format: "template",
@@ -257,21 +257,24 @@ describe("email shapes and fields", () => {
     );
     if (!("outgoing" in template)) throw new Error(template.reason);
     expect(JSON.parse(template.outgoing.body!.toString())).toEqual({ invoice: "INV-2041" });
-    const json = outgoingFor(capturedEmail(), settings({ format: "json", emailFields: fields }));
+    const json = await outgoingFor(
+      capturedEmail(),
+      settings({ format: "json", emailFields: fields })
+    );
     if (!("outgoing" in json)) throw new Error(json.reason);
     const data = JSON.parse(json.outgoing.body!.toString()).data;
     expect(data.fields).toEqual({ invoice: "INV-2041" });
     expect(data.replyText).toBeNull();
   });
 
-  it("filters on a field", () => {
+  it("filters on a field", async () => {
     const filter = {
       conditions: [{ field: "email_field", name: "invoice", op: "starts_with", value: "INV-" }],
     };
-    expect(filterVerdict(filter, capturedEmail(), null, Date.now(), { invoice: "INV-2041" })).toBe(
-      "send"
-    );
-    expect(filterVerdict(filter, capturedEmail(), null, Date.now(), { invoice: null })).toBe(
+    expect(
+      await filterVerdict(filter, capturedEmail(), null, Date.now(), { invoice: "INV-2041" })
+    ).toBe("send");
+    expect(await filterVerdict(filter, capturedEmail(), null, Date.now(), { invoice: null })).toBe(
       "skip"
     );
   });
@@ -279,22 +282,22 @@ describe("email shapes and fields", () => {
 
 describe("templates at their size limit", () => {
   const large = (body: string) => captured({ body, headers: { "content-type": "text/plain" } });
-  const reason = (request: RequestRecord, overrides: Partial<OutgoingSettings>) => {
-    const prepared = outgoingFor(request, settings(overrides));
+  const reason = async (request: RequestRecord, overrides: Partial<OutgoingSettings>) => {
+    const prepared = await outgoingFor(request, settings(overrides));
     return "reason" in prepared ? prepared.reason : null;
   };
 
-  it("says so and logs one line without the request's contents", () => {
+  it("says so and logs one line without the request's contents", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       const messageTemplate = `{{ body${" | lower | upper".repeat(20)} }}`;
-      expect(reason(large("Z".repeat(100_000)), { format: "chat", messageTemplate })).toBe(
+      expect(await reason(large("Z".repeat(100_000)), { format: "chat", messageTemplate })).toBe(
         "The message template reached its size limit before it made any text, so no message was sent."
       );
       expect(warn.mock.calls).toEqual([
         ["[forwarding] a template stopped at its work limit format=chat"],
       ]);
-      expect(reason(large(" "), { format: "chat", messageTemplate })).toBe(
+      expect(await reason(large(" "), { format: "chat", messageTemplate })).toBe(
         "The message template came out empty."
       );
       expect(warn).toHaveBeenCalledTimes(1);
@@ -303,15 +306,17 @@ describe("templates at their size limit", () => {
     }
   });
 
-  it("counts a JSON template's values as they are sent", () => {
+  it("counts a JSON template's values as they are sent", async () => {
     const bodyTemplate = Array.from({ length: 9 }, () => "{{ body }}");
     const refused =
       "The filled-in JSON template is over 10 MB or its filters reached their size limit, so nothing was sent.";
     // Nine times a megabyte of plain text fits, and of escaped characters does not.
-    expect(reason(large("a".repeat(1_000_000)), { format: "template", bodyTemplate })).toBeNull();
-    expect(reason(large("\u0001".repeat(1_000_000)), { format: "template", bodyTemplate })).toBe(
-      refused
-    );
+    expect(
+      await reason(large("a".repeat(1_000_000)), { format: "template", bodyTemplate })
+    ).toBeNull();
+    expect(
+      await reason(large("\u0001".repeat(1_000_000)), { format: "template", bodyTemplate })
+    ).toBe(refused);
   });
 });
 
@@ -394,7 +399,7 @@ describe("chat pacing", () => {
 describe("the SDK verifies what the worker sends", () => {
   it("as received: webhooks-cc-signature over the exact bytes", async () => {
     const body = Buffer.from([0x7b, 0x00, 0xff, 0x7d]);
-    const prepared = outgoingFor(
+    const prepared = await outgoingFor(
       captured({ body: undefined, bodyRaw: body.toString("base64") }),
       settings()
     );
@@ -409,7 +414,7 @@ describe("the SDK verifies what the worker sends", () => {
   });
 
   it("signed JSON: a request.received event with Standard Webhooks headers", async () => {
-    const prepared = outgoingFor(captured(), settings({ format: "json" }));
+    const prepared = await outgoingFor(captured(), settings({ format: "json" }));
     if (!("outgoing" in prepared)) throw new Error(prepared.reason);
     const event = await verifyForwardedRequest(
       prepared.outgoing.body!.toString("utf8"),

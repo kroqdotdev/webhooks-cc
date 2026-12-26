@@ -8,6 +8,7 @@ import { getEndpointBySlugForUser } from "@/lib/supabase/endpoints";
 import { getNewestRetainedRequestId, getRetainedRequestsByIds } from "@/lib/supabase/requests";
 import { resolveEndpointAccess } from "@/lib/supabase/teams-endpoints";
 import { reportError } from "@/lib/observability";
+import { forAccount } from "@/lib/thread";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -72,19 +73,21 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
     const sample = !source;
     const target = source ?? sampleHttpRequest(endpoint.id);
 
-    const preview = previewResponse(
-      {
-        mockResponse:
-          "mockResponse" in body
-            ? ((body.mockResponse as MockResponse | null) ?? null)
-            : (endpoint.mockResponse ?? null),
-        responseRules:
-          "responseRules" in body
-            ? ((body.responseRules as ResponseRule[] | null) ?? null)
-            : ((endpoint.responseRules as ResponseRule[] | undefined) ?? null),
-      },
-      target,
-      { slug: endpoint.slug, name: endpoint.name ?? null }
+    const preview = await forAccount(auth.userId, () =>
+      previewResponse(
+        {
+          mockResponse:
+            "mockResponse" in body
+              ? ((body.mockResponse as MockResponse | null) ?? null)
+              : (endpoint.mockResponse ?? null),
+          responseRules:
+            "responseRules" in body
+              ? ((body.responseRules as ResponseRule[] | null) ?? null)
+              : ((endpoint.responseRules as ResponseRule[] | undefined) ?? null),
+        },
+        target,
+        { slug: endpoint.slug, name: endpoint.name ?? null }
+      )
     );
     return reply({
       ...preview,

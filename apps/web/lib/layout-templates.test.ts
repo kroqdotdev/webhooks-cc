@@ -70,10 +70,10 @@ describe("layout templates", () => {
       [template.id, "LF", template] as const,
       [template.id, "CRLF", template] as const,
     ])
-  )("%s reads its sample (%s line endings) as its page shows", (_id, ending, template) => {
+  )("%s reads its sample (%s line endings) as its page shows", async (_id, ending, template) => {
     const request = sampleRequest(template, ending === "CRLF" ? "\r\n" : "\n");
-    expect(chooseLayout([template.layout], 50, request)?.id).toBe(template.id);
-    expect(layoutFieldValues(request, template.layout)).toEqual(template.result.fields);
+    expect((await chooseLayout([template.layout], 50, request))?.id).toBe(template.id);
+    expect(await layoutFieldValues(request, template.layout)).toEqual(template.result.fields);
 
     const spec = template.layout.lineItems;
     if (!spec) {
@@ -98,16 +98,16 @@ describe("layout templates", () => {
       ]);
       expect(parsed.rows).toEqual(template.result.lineItems);
     } else {
-      expect(lineItemsFromText(request, spec).rows).toEqual(template.result.lineItems);
+      expect((await lineItemsFromText(request, spec)).rows).toEqual(template.result.lineItems);
     }
   });
 
-  it("do not match each other's samples", () => {
+  it("do not match each other's samples", async () => {
     for (const template of LAYOUT_TEMPLATES) {
       const others = LAYOUT_TEMPLATES.filter(
         (other) => other.id !== template.id && other.id !== "form-responses"
       ).map((other) => other.layout);
-      expect(chooseLayout(others, 50, sampleRequest(template))?.id ?? null).toBeNull();
+      expect((await chooseLayout(others, 50, sampleRequest(template)))?.id ?? null).toBeNull();
     }
   });
 });
@@ -116,15 +116,15 @@ describe("the Shopify layout", () => {
   it.each([
     ["euro", "€"],
     ["pound", "£"],
-  ])("reads prices with a %s sign in front", (_name, sign) => {
+  ])("reads prices with a %s sign in front", async (_name, sign) => {
     const template = layoutTemplate("shopify-orders")!;
     const priced = {
       ...template,
       sample: { ...template.sample, text: template.sample.text.replaceAll("$", sign) },
     };
     const request = sampleRequest(priced);
-    expect(layoutFieldValues(request, template.layout)).toEqual(template.result.fields);
-    expect(lineItemsFromText(request, template.layout.lineItems!).rows).toEqual(
+    expect(await layoutFieldValues(request, template.layout)).toEqual(template.result.fields);
+    expect((await lineItemsFromText(request, template.layout.lineItems!)).rows).toEqual(
       template.result.lineItems
     );
   });

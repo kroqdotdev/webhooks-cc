@@ -313,17 +313,17 @@ describe("parseDestinationInput", () => {
 });
 
 describe("filterVerdict", () => {
-  it("sends without a filter, and by the conditions with one", () => {
-    expect(filterVerdict(null, request, null)).toBe("send");
+  it("sends without a filter, and by the conditions with one", async () => {
+    expect(await filterVerdict(null, request, null)).toBe("send");
     expect(
-      filterVerdict(
+      await filterVerdict(
         filter([{ field: "body_path", op: "eq", path: "type", value: "invoice.paid" }]),
         request,
         null
       )
     ).toBe("send");
     expect(
-      filterVerdict(
+      await filterVerdict(
         filter([{ field: "body_path", op: "gt", path: "data.amount", value: "5000" }]),
         request,
         null
@@ -331,17 +331,19 @@ describe("filterVerdict", () => {
     ).toBe("skip");
   });
 
-  it("waits for a signature check that has not reported yet", () => {
+  it("waits for a signature check that has not reported yet", async () => {
     const onSignature = filter([{ field: "signature", op: "eq", value: "verified" }]);
     const now = request.receivedAt + 1000;
-    expect(filterVerdict(onSignature, request, "stripe", now)).toEqual({ waitMs: 2000 });
+    expect(await filterVerdict(onSignature, request, "stripe", now)).toEqual({ waitMs: 2000 });
     // No signature check set up: it never reports, so the filter reads "missing".
-    expect(filterVerdict(onSignature, request, null, now)).toBe("skip");
-    expect(filterVerdict(onSignature, { ...request, signatureVerified: true }, "stripe", now)).toBe(
-      "send"
-    );
+    expect(await filterVerdict(onSignature, request, null, now)).toBe("skip");
+    expect(
+      await filterVerdict(onSignature, { ...request, signatureVerified: true }, "stripe", now)
+    ).toBe("send");
     // Not waited for forever.
-    expect(filterVerdict(onSignature, request, "stripe", request.receivedAt + 60_000)).toBe("skip");
+    expect(await filterVerdict(onSignature, request, "stripe", request.receivedAt + 60_000)).toBe(
+      "skip"
+    );
   });
 });
 
@@ -358,7 +360,7 @@ describe("outgoingFor with templates", () => {
   };
 
   it("sends a filled-in JSON template, signed", async () => {
-    const prepared = outgoingFor(request, {
+    const prepared = await outgoingFor(request, {
       ...settings,
       format: "template",
       bodyTemplate: { kind: "{{ json.type }}", amount: "{{ json.data.amount }}", id: "{{ id }}" },
@@ -374,16 +376,16 @@ describe("outgoingFor with templates", () => {
     expect(prepared.facts.format).toBe("template");
   });
 
-  it("explains a template destination without a template", () => {
+  it("explains a template destination without a template", async () => {
     expect(
-      outgoingFor(request, { ...settings, format: "template", bodyTemplate: null })
+      await outgoingFor(request, { ...settings, format: "template", bodyTemplate: null })
     ).toMatchObject({
       reason: "The destination has no template.",
     });
   });
 
-  it("posts the message template as a chat message", () => {
-    const prepared = outgoingFor(request, {
+  it("posts the message template as a chat message", async () => {
+    const prepared = await outgoingFor(request, {
       ...settings,
       url: "https://hooks.slack.com/services/T/B/X",
       format: "chat",

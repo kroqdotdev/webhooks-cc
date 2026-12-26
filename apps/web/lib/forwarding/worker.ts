@@ -21,6 +21,7 @@ import {
 } from "@webhooks-cc/sdk";
 import { templateContextFor, ruleSubjectFor } from "@/lib/request-context";
 import { conditionsHold } from "@/lib/rules";
+import { forAccount, ThreadEndedError } from "@/lib/thread";
 import type { Json } from "@/lib/supabase/database";
 import {
   chatPayload,
@@ -34,6 +35,7 @@ import {
 import { retryDelaySeconds } from "./schedule";
 import { sendOptions } from "./config";
 import { resolveFormat, type ForwardFormat } from "./format";
+import { Places } from "./places";
 import { inQueueOrder } from "./queue-order";
 import { decryptOwnerHeaders } from "./owner-headers";
 import { buildRelay, isoMillis, requestBodyBytes, type Outgoing } from "./relay";
@@ -101,6 +103,26 @@ export const CONCURRENCY = 32;
  */
 const LARGE_CONCURRENCY = 8;
 /**
+ * What keeps a thread or a place among the large ones for long has places of
+ * its own, which accounts share (places.ts): deliveries whose searches (their
+ * filter and email fields) go to a thread, by how many ms those may take in
+ * all, so quick ones never wait for slow ones; and Sheets and file drop
+ * batches, which leave two large places to the others. One that finds no
+ * place waits with its lease and nothing else: no slot, and its request is
+ * read again. The claim counts its lease, so an account that waits is given
+ * little more.
+ */
+const searches = [
+  { upTo: 300, places: new Places(8) },
+  { upTo: 1000, places: new Places(4) },
+  { upTo: Infinity, places: new Places(4) },
+];
+const sheetsBatches = new Places(4);
+const drops = new Places(2);
+/** How many wait like that; what is over goes back to the queue for a while. */
+const MAX_WAITING = 100;
+const OVER_WAIT_MS = 30_000;
+/**
  * After a claim that found nothing while sends are under way, how long the
  * tick only looks for what came due since. An account at its share of the
  * slots, or a destination with two sends under way, can have thousands
@@ -131,6 +153,14 @@ const PER_ENDPOINT = 2;
 /** Longer than a send can take (FORWARD_TIMEOUT_MS plus the proxy's margin). */
 const LEASE_SECONDS = 60;
 /**
+ * A delivery that takes this long to make has its lease renewed as often, for
+ * up to the time given, which starts when its searches are done: those wait for
+ * their account's turn on the thread (lib/thread.ts), where every job ends. One
+ * that hangs is left to another claim in the end.
+ */
+const RENEW_LEASE_MS = 20_000;
+const KEEP_LEASE_MS = 5 * 60_000;
+/**
  * From when its claim was asked for, how late a delivery may still start to
  * be sent, and how late it may still be handed back. Past the first, a send
  * could outlive the lease; past the second, handing back could reach the
@@ -148,6 +178,10 @@ const HAND_BACK_WITHIN_MS = 50_000;
 const STOP_WITHIN_MS = 3_000;
 /** A Sheets batch is up to 50 rows in one append; its lease covers the token refresh and retries of the call. */
 const SHEETS_LEASE_SECONDS = 180;
+/** Rows are made for this long at most; deliveries still waiting then go in the next append. */
+const SHEETS_BUILD_MS = 75_000;
+/** The append starts with this much of the lease left at least: the calls to Google take up to 45 s. */
+const SHEETS_SEND_MS = 60_000;
 /** A file drop's lease, for the whole batch: connecting, logging in and writing up to 50 files or one batch file. */
 const DROP_LEASE_SECONDS = 300;
 /** The largest file a batch drop writes; what does not fit goes in the next one. */
@@ -178,11 +212,26 @@ const MAX_CHAT_WAIT_MS = 10_000;
 const MAX_RETRY_AFTER_SECONDS = 3600;
 
 type Claim = Database["public"]["Functions"]["claim_email_deliveries"]["Returns"][number] & {
-  /** When its claim was asked for: its lease runs from then at the earliest. */
+  /** When its claim, or its last renewal, was asked for: its lease runs from then at the earliest. */
   claimedAt: number;
+  /** When its claim was asked for: its destination is as it was then at the latest. */
+  takenAt: number;
+  /** The account it belongs to: its endpoint's owner. */
+  account: string;
+  /** While it is searched, or waits for a place. */
+  waiting?: boolean;
+  /** What its searches found, once they are done, and how long the thread needed for them at most. */
+  found?: Found;
+  searchMs?: number;
   /** While its request is out: since when. */
   sendingSince?: number;
 };
+
+/** A delivery's email fields, and what its filter says. */
+interface Found {
+  fields: Record<string, string | null> | null;
+  verdict: FilterVerdict;
+}
 
 /** The forwarded body and its signed headers for one email (the signed JSON format). */
 export function forwardRequest(
@@ -377,6 +426,8 @@ export interface OutgoingSettings {
   messageTemplate?: string | null;
   /** The endpoint's named email fields, for templates, filters and the JSON. */
   emailFields?: readonly EmailField[];
+  /** Their values, when they were worked out already. */
+  fieldValues?: Awaited<ReturnType<typeof emailFieldValues>>;
   /** The owner's Mailgun signing key, for format "mailgun". */
   mailgunSigningKey?: string | null;
 }
@@ -414,10 +465,10 @@ export function requestSenderTime(
  * log records. Used by the worker and by the test delivery, so a test sends
  * what a real delivery would.
  */
-export function outgoingFor(
+export async function outgoingFor(
   request: RequestRecord,
   settings: OutgoingSettings
-): ({ outgoing: Outgoing } | { reason: string }) & { facts: DeliveryFacts } {
+): Promise<({ outgoing: Outgoing } | { reason: string }) & { facts: DeliveryFacts }> {
   const format = resolveFormat(request.kind, settings.format, settings.url);
   const facts: DeliveryFacts = {
     format,
@@ -425,7 +476,10 @@ export function outgoingFor(
     sent: requestSenderTime(request, settings.sentField),
   };
   const endpoint = { slug: settings.slug, name: settings.name };
-  const fields = emailFieldValues(request, settings.emailFields ?? []);
+  const fields =
+    settings.fieldValues === undefined
+      ? await emailFieldValues(request, settings.emailFields ?? [])
+      : settings.fieldValues;
   if (isInboundEmailFormat(format)) {
     if (request.kind !== "email" || !request.email) {
       return { reason: "The email could not be read.", facts };
@@ -560,7 +614,12 @@ export function outgoingFor(
   }
 }
 
-function prepare(claim: Claim, request: RequestRecord, secret: string) {
+function prepare(
+  claim: Claim,
+  request: RequestRecord,
+  secret: string,
+  fieldValues: OutgoingSettings["fieldValues"]
+) {
   return outgoingFor(request, {
     url: claim.forward_url!,
     format: claim.forward_format,
@@ -576,7 +635,7 @@ function prepare(claim: Claim, request: RequestRecord, secret: string) {
     sentField: claim.forward_sent_field,
     bodyTemplate: claim.body_template,
     messageTemplate: claim.message_template,
-    emailFields: storedEmailFields(claim.email_fields),
+    fieldValues,
     mailgunSigningKey: claim.mailgun_key_encrypted
       ? decryptSigningSecret(Buffer.from(claim.mailgun_key_encrypted, "base64"))
       : null,
@@ -671,6 +730,49 @@ async function release(
 }
 
 /**
+ * Holds a claimed delivery for this long from now; false when its lease ran
+ * out and another claim took it meanwhile (each claim counts a try).
+ */
+async function holdLease(claim: Claim, seconds: number): Promise<boolean> {
+  const askedAt = Date.now();
+  const { data, error } = await createAdminClient()
+    .from("email_deliveries")
+    .update({ locked_until: new Date(askedAt + seconds * 1000).toISOString() })
+    .eq("id", claim.delivery_id)
+    .eq("attempts", claim.attempt)
+    // Not one that was settled or handed back meanwhile.
+    .eq("status", "pending")
+    .not("locked_until", "is", null)
+    .select("id");
+  if (error) throw error;
+  if (data.length === 0) return false;
+  claim.claimedAt = askedAt;
+  return true;
+}
+
+/** Whether a delivery is still ours, with enough of its lease left for a send. */
+async function stillHeld(claim: Claim): Promise<boolean> {
+  if (Date.now() < claim.claimedAt + RENEW_LEASE_MS) return true;
+  return holdLease(claim, LEASE_SECONDS);
+}
+
+/** Runs `work` for a delivery, whose lease is renewed while that takes long. */
+async function keepingLease<T>(claim: Claim, work: () => Promise<T>): Promise<T> {
+  let until = Date.now() + KEEP_LEASE_MS;
+  const timer = setInterval(() => {
+    if (claim.waiting) until = Date.now() + KEEP_LEASE_MS;
+    if (Date.now() > until) return clearInterval(timer);
+    // One that fails is asked for again, by the timer or before the send.
+    void stillHeld(claim).catch(() => undefined);
+  }, RENEW_LEASE_MS);
+  try {
+    return await work();
+  } finally {
+    clearInterval(timer);
+  }
+}
+
+/**
  * The throttle of a destination with a filter, taken once the filter let a
  * delivery through (one without a filter is throttled when queued).
  */
@@ -741,13 +843,13 @@ export type FilterVerdict = "send" | "skip" | { waitMs: number };
  * the signature waits (up to 30 s after the capture) while the receiver's
  * check of a configured signature has not reported yet.
  */
-export function filterVerdict(
+export async function filterVerdict(
   filter: Json | null,
   request: RequestRecord,
   signingProvider: string | null,
   now: number = Date.now(),
   fields: Record<string, string | null> | null = null
-): FilterVerdict {
+): Promise<FilterVerdict> {
   if (!filter || typeof filter !== "object" || Array.isArray(filter)) return "send";
   const group = filter as { logic?: unknown; conditions?: unknown };
   if (!Array.isArray(group.conditions) || group.conditions.length === 0) return "send";
@@ -762,13 +864,70 @@ export function filterVerdict(
   ) {
     return { waitMs: 2000 };
   }
-  return conditionsHold(
+  const held = await conditionsHold(
     { logic: group.logic === "or" ? "or" : "and", conditions },
     ruleSubjectFor(request, fields)
-  )
-    ? "send"
-    : "skip";
+  );
+  return held ? "send" : "skip";
 }
+
+/** Searches a delivery: its email fields, and its filter. */
+async function find(claim: Claim, request: RequestRecord): Promise<Found> {
+  const fields = await emailFieldValues(request, storedEmailFields(claim.email_fields));
+  const { destination_filter: filter, signing_provider: provider } = claim;
+  const verdict = claim.bypass_filter
+    ? "send"
+    : await filterVerdict(filter, request, provider, Date.now(), fields);
+  return { fields, verdict };
+}
+
+/** How often a delivery is claimed whose searches got no answer before that counts as a failure. */
+const SEARCH_TRIES = 4;
+
+/** Whether a delivery is left to its lease, to be claimed again: its filter gave no verdict yet. */
+function claimedAgain(claim: Claim, error: unknown): boolean {
+  return error instanceof ThreadEndedError && claim.attempt < SEARCH_TRIES;
+}
+
+/** Searches a claimed delivery, and settles it when it does not go out; null then. */
+async function admitted(claim: Claim, request: RequestRecord, place: Place): Promise<Found | null> {
+  if (!claim.found) {
+    claim.waiting = true;
+    try {
+      claim.found = await place.search(() => find(claim, request));
+    } catch (error) {
+      if (error instanceof PutOff) {
+        if (error.places) throw error;
+        await handBack(claim);
+        return null;
+      }
+      reportError("[forwarding] a delivery's searches failed", error, {
+        delivery: claim.delivery_id,
+      });
+      if (claimedAgain(claim, error)) return null;
+      const result = { status: null, durationMs: 0, excerpt: null, error: "The delivery failed." };
+      await record(claim, result, true);
+      return null;
+    } finally {
+      claim.waiting = false;
+    }
+  }
+  const { verdict } = claim.found;
+  // Another claim has it by now: that one sends it, and takes the throttle's slot.
+  if (!(await stillHeld(claim))) return null;
+  if (verdict === "send") return claim.found;
+  if (verdict === "skip") await skip(claim, "Not sent: the destination's filter did not match.");
+  else await release(claim, verdict.waitMs);
+  return null;
+}
+
+/**
+ * How long the searches of what a batch takes along may take on the thread. A
+ * batch asks for as many as fit in that when each takes as long as its first.
+ */
+const BATCH_SEARCH_MS = 10_000;
+const alongWith = (claim: Claim, most: number): number =>
+  Math.min(most, Math.ceil(BATCH_SEARCH_MS / (claim.searchMs || 1)));
 
 /** A claimed delivery of a batch, with its request and named email fields. */
 type BatchItem = {
@@ -788,40 +947,42 @@ const BATCH_LOAD_CHUNK = 50;
  * claimed with it, each through its own filter and throttle (skipped,
  * released or failed here as a single delivery would be). Each admitted
  * delivery is handed to `onItem` as its chunk loads, so a large batch never
- * holds every request at once.
+ * holds every request at once. Once `isFull` says so (the batch is full, or
+ * out of time) or the others' searches take long, the rest goes back to the
+ * queue unread.
  */
 async function admitBatch(
   claim: Claim,
   request: RequestRecord,
   more: Database["public"]["Functions"]["claim_destination_deliveries"]["Returns"],
   fail: (target: Claim, error: string, retry: boolean) => Promise<void>,
+  isFull: () => boolean,
   onItem: (item: BatchItem) => Promise<void>
 ): Promise<void> {
   const extra = inQueueOrder(more.filter((row) => row.delivery_id !== claim.delivery_id));
-  const fields = storedEmailFields(claim.email_fields);
-  const admit = async (itemClaim: Claim, itemRequest: RequestRecord | undefined) => {
+  let searchedLong = false;
+  const isOver = () => searchedLong || isFull();
+  const settle = async (itemClaim: Claim, settling: (target: Claim) => Promise<void>) => {
     try {
-      await admitOne(itemClaim, itemRequest);
+      await settling(itemClaim);
     } catch (error) {
+      if (error instanceof PutOff) return release(itemClaim, 0);
       // Settled here, so it is not left claimed (and the rest still go) until its lease runs out.
       reportError("[forwarding] a delivery of a batch failed", error);
+      if (claimedAgain(itemClaim, error)) return;
       await fail(itemClaim, "The delivery failed.", true);
     }
   };
+  const admit = (itemClaim: Claim, itemRequest: RequestRecord | undefined) =>
+    settle(itemClaim, (target) => admitOne(target, itemRequest));
   const admitOne = async (itemClaim: Claim, itemRequest: RequestRecord | undefined) => {
     if (!itemRequest) {
       await fail(itemClaim, "The request is no longer stored.", false);
       return;
     }
-    const values = emailFieldValues(itemRequest, fields);
+    if (isOver()) return release(itemClaim, 0);
+    const { fields, verdict } = itemClaim.found ?? (await find(itemClaim, itemRequest));
     if (!itemClaim.bypass_filter) {
-      const verdict = filterVerdict(
-        itemClaim.destination_filter,
-        itemRequest,
-        itemClaim.signing_provider,
-        Date.now(),
-        values
-      );
       if (verdict === "skip") {
         await skip(itemClaim, "Not sent: the destination's filter did not match.");
         return;
@@ -829,6 +990,11 @@ async function admitBatch(
       if (verdict !== "send") {
         await release(itemClaim, verdict.waitMs);
         return;
+      }
+      // The filter may have taken long; the claimed one still goes, so that
+      // every batch gets something done.
+      if (itemClaim.delivery_id !== claim.delivery_id && isOver()) {
+        return release(itemClaim, 0);
       }
       // A destination without a filter took its slot when queueing.
       if (
@@ -843,32 +1009,41 @@ async function admitBatch(
         return;
       }
     }
-    await onItem({ claim: itemClaim, request: itemRequest, fields: values });
+    await onItem({ claim: itemClaim, request: itemRequest, fields });
   };
 
   await admit(claim, request);
-  for (let start = 0; start < extra.length; start += BATCH_LOAD_CHUNK) {
-    const chunk = extra.slice(start, start + BATCH_LOAD_CHUNK);
-    const loaded = new Map(
-      (await getRequestsByIds([...new Set(chunk.map((row) => row.request_id))])).map((r) => [
-        r.id,
-        r,
-      ])
-    );
-    for (const row of chunk) {
-      await admit(
-        {
-          ...claim,
-          delivery_id: row.delivery_id,
-          request_id: row.request_id,
-          attempt: row.attempt,
-          kind: row.kind,
-          queued_at: row.queued_at,
-          bypass_filter: row.bypass_filter,
-        },
-        loaded.get(row.request_id)
-      );
+  const asClaim = (row: (typeof extra)[number]): Claim => ({
+    ...claim,
+    delivery_id: row.delivery_id,
+    request_id: row.request_id,
+    attempt: row.attempt,
+    kind: row.kind,
+    queued_at: row.queued_at,
+    bypass_filter: row.bypass_filter,
+    found: undefined,
+    searchMs: undefined,
+  });
+  let done = 0;
+  const admitOthers = async () => {
+    for (; done < extra.length && !isOver(); done += BATCH_LOAD_CHUNK) {
+      const chunk = extra.slice(done, done + BATCH_LOAD_CHUNK);
+      const requests = await getRequestsByIds([...new Set(chunk.map((row) => row.request_id))]);
+      const loaded = new Map(requests.map((r) => [r.id, r]));
+      for (const row of chunk) await admit(asClaim(row), loaded.get(row.request_id));
     }
+  };
+  if (!isOver()) {
+    await forAccount(claim.account, admitOthers, {
+      onJob: (ms) => {
+        if (ms <= BATCH_SEARCH_MS) return;
+        searchedLong = true;
+        throw new PutOff();
+      },
+    });
+  }
+  for (const row of extra.slice(done)) {
+    await settle(asClaim(row), (target) => release(target, 0));
   }
 }
 
@@ -890,20 +1065,23 @@ async function deliverSheets(claim: Claim, request: RequestRecord): Promise<void
     return fail(claim, "The destination has no spreadsheet. Open it and choose one.", false);
   if (!google) return fail(claim, "Google Sheets is not set up on this server.", true);
 
+  // One lease for the whole batch, the delivery that started it included.
+  const started = performance.now();
+  if (!(await holdLease(claim, SHEETS_LEASE_SECONDS))) return;
   const { data: more, error } = await createAdminClient().rpc("claim_destination_deliveries", {
     p_destination_id: claim.destination_id!,
-    p_limit: 49,
+    p_limit: alongWith(claim, 49),
     p_lease_seconds: SHEETS_LEASE_SECONDS,
   });
   if (error) throw error;
   const endpoint = { slug: claim.endpoint_slug, name: claim.endpoint_name };
-  const batch: SheetsBatchItem[] = [];
+  let batch: SheetsBatchItem[] = [];
   let chars = 0;
   let bytes = 0;
   let full = false;
-  await admitBatch(claim, request, more ?? [], fail, async (item) => {
-    // What does not fit in this append goes in the next one.
-    if (full) return release(item.claim, 0);
+  // What does not fit in this append, or in its time, goes in the next one.
+  const isOver = () => full || performance.now() - started > SHEETS_BUILD_MS;
+  await admitBatch(claim, request, more ?? [], fail, isOver, async (item) => {
     let rows: string[][];
     try {
       rows = rowsFor(item.request, config, endpoint, {
@@ -935,8 +1113,16 @@ async function deliverSheets(claim: Claim, request: RequestRecord): Promise<void
     batch.push({ claim: item.claim, rows });
   });
   if (batch.length === 0) return;
+  if (performance.now() - started > SHEETS_LEASE_SECONDS * 1000 - SHEETS_SEND_MS) {
+    // The searches waited long for their turn. Rows another claim has by now are left to it.
+    const held = await Promise.all(
+      batch.map((item) => holdLease(item.claim, SHEETS_LEASE_SECONDS))
+    );
+    batch = batch.filter((_, i) => held[i]);
+    if (batch.length === 0) return;
+  }
 
-  const started = performance.now();
+  const sendStarted = performance.now();
   const facts: DeliveryFacts = { ...NO_FACTS, format: "sheets", target: "Google Sheets" };
   try {
     const { data: owner, error: ownerError } = await createAdminClient()
@@ -958,7 +1144,7 @@ async function deliverSheets(claim: Claim, request: RequestRecord): Promise<void
     const token = await googleAccessToken(google, refreshToken);
     const rows = batch.flatMap((item) => item.rows);
     if (rows.length > 0) await appendRows(token, config.spreadsheetId, config.sheet, rows);
-    const durationMs = Math.round(performance.now() - started);
+    const durationMs = Math.round(performance.now() - sendStarted);
     for (const item of batch) {
       await record(
         item.claim,
@@ -980,7 +1166,7 @@ async function deliverSheets(claim: Claim, request: RequestRecord): Promise<void
           : `Google Sheets: ${sendError.message}`
         : "Google Sheets could not be reached.";
     const status = sendError instanceof GoogleError ? sendError.status : null;
-    const durationMs = Math.round(performance.now() - started);
+    const durationMs = Math.round(performance.now() - sendStarted);
     for (const item of batch) {
       await record(item.claim, { status, durationMs, excerpt: null, error: message }, true, facts);
     }
@@ -1015,11 +1201,10 @@ async function dropContent(
   return { rows: [], document };
 }
 
-/** Drops running at once in this process: a slow customer server must not hold every worker. */
-const MAX_DROPS_IN_FLIGHT = 2;
-let dropsInFlight = 0;
 /** Every connection of one drop ends by then, well inside its lease. */
 const DROP_DEADLINE_MS = 240_000;
+/** A batch's file is made for this long at most, which leaves time to write it. */
+const DROP_BUILD_MS = 120_000;
 
 /**
  * A file drop: this delivery and the others of the destination go out over
@@ -1035,20 +1220,6 @@ async function deliverFileDrop(claim: Claim, request: RequestRecord): Promise<vo
       format: "file_drop",
     });
   if (!dropsOffered()) return fail(claim, "File drops are not set up on this server.", true);
-  if (dropsInFlight >= MAX_DROPS_IN_FLIGHT) return release(claim, 2000);
-  dropsInFlight++;
-  try {
-    await runFileDrop(claim, request, fail);
-  } finally {
-    dropsInFlight--;
-  }
-}
-
-async function runFileDrop(
-  claim: Claim,
-  request: RequestRecord,
-  fail: (target: Claim, error: string, retry: boolean, facts?: DeliveryFacts) => Promise<void>
-): Promise<void> {
   // The config and the secret from one read of the row: a secret is only
   // ever sent with the config it was saved for, whatever the claim carried.
   const row = await dropForDestination(claim.destination_id!);
@@ -1073,17 +1244,12 @@ async function runFileDrop(
   // next try rather than outliving the lease (and being written twice).
   const deadlineAt = Date.now() + DROP_DEADLINE_MS;
   const pastDeadline = () => Date.now() >= deadlineAt;
-  const { error: leaseError } = await admin
-    .from("email_deliveries")
-    .update({ locked_until: new Date(Date.now() + DROP_LEASE_SECONDS * 1000).toISOString() })
-    .eq("id", claim.delivery_id)
-    .eq("attempts", claim.attempt);
-  if (leaseError) throw leaseError;
+  if (!(await holdLease(claim, DROP_LEASE_SECONDS))) return;
   const { data: more, error } = await admin.rpc(
     config.batch ? "claim_drop_batch" : "claim_destination_deliveries",
     {
       p_destination_id: claim.destination_id!,
-      p_limit: config.batch ? 499 : 49,
+      p_limit: alongWith(claim, config.batch ? 499 : 49),
       p_lease_seconds: DROP_LEASE_SECONDS,
     }
   );
@@ -1182,10 +1348,9 @@ async function runFileDrop(
         .data.byteLength;
       let size = empty;
       let full = false;
-      await admitBatch(claim, request, more ?? [], fail, async (item) => {
-        // The next batch takes what does not fit in this one, or comes after
-        // the deadline, without building it.
-        if (full || pastDeadline()) return release(item.claim, 0);
+      // The next batch takes what does not fit in this one, or in its time.
+      const isOver = () => full || Date.now() >= deadlineAt - DROP_DEADLINE_MS + DROP_BUILD_MS;
+      await admitBatch(claim, request, more ?? [], fail, isOver, async (item) => {
         let content: { rows: string[][]; document: unknown };
         try {
           content = await dropContent(item, config, endpoint, MAX_DROP_FILE_BYTES);
@@ -1233,10 +1398,10 @@ async function runFileDrop(
       }
       await write(file, held);
     } else {
-      await admitBatch(claim, request, more ?? [], fail, async (item) => {
-        // Past the deadline, or the connection is gone: the rest waits for
-        // the next try (a failure to connect fails them all, as it should).
-        if (pastDeadline() && !openError) return release(item.claim, 0);
+      // Past the deadline the rest waits for the next try (a failure to
+      // connect fails them all, as it should).
+      const isOver = () => pastDeadline() && !openError;
+      await admitBatch(claim, request, more ?? [], fail, isOver, async (item) => {
         let content: { rows: string[][]; document: unknown };
         try {
           content = await dropContent(item, config, endpoint, MAX_DROP_FILE_BYTES);
@@ -1269,40 +1434,78 @@ async function runFileDrop(
   }
 }
 
-/**
- * Sends one claimed delivery and records the outcome. `onBuilt` hears how
- * large the body came out, before it is sent; Infinity when it did not.
- */
+/** A delivery cannot go on now: it waits for one of these places, or goes back to the queue. */
+class PutOff extends Error {
+  constructor(readonly places?: Places) {
+    super("The delivery cannot go on now.");
+  }
+}
+
+/** A delivery's place among the large ones, as the loop keeps it. */
+interface Place {
+  /**
+   * Runs its searches. While the thread does them the delivery holds no large
+   * place, but one of those for searches.
+   */
+  search<T>(work: () => Promise<T>): Promise<T>;
+  /** Takes one of these places until the delivery is done; throws PutOff without one. */
+  enter(places: Places): void;
+  /** Waits for a large place again, before the body is built, if it was given up. */
+  takeBack(): Promise<void>;
+  /** Hears how large the body came out, before it is sent; Infinity when it did not. */
+  built(bytes: number): void;
+}
+
+const NO_PLACE: Place = {
+  search: (work) => work(),
+  enter: () => undefined,
+  takeBack: async () => undefined,
+  built: () => undefined,
+};
+
+/** Sends one claimed delivery and records the outcome. */
 async function deliver(
   claim: Claim,
   request: RequestRecord | undefined,
-  onBuilt: (bytes: number) => void = () => undefined
+  place: Place
 ): Promise<void> {
   // Deliveries that cannot be sent at all fail at once: retrying will not help.
   const giveUp = (reason: string) =>
     record(claim, { status: null, durationMs: 0, excerpt: null, error: reason }, false);
   if (!request) return giveUp("The request is no longer stored.");
   if (!claim.forward_url) return giveUp("The destination has no URL.");
-  if (claim.forward_format === "sheets") return deliverSheets(claim, request);
-  if (claim.forward_format === "file_drop") return deliverFileDrop(claim, request);
+  const { forward_format: format } = claim;
+  if (format !== "sheets" && format !== "file_drop") {
+    return keepingLease(claim, () => deliverOne(claim, request, giveUp, place));
+  }
+  const goes = await keepingLease(claim, async () => {
+    if (!(await admitted(claim, request, place))) return false;
+    place.enter(format === "sheets" ? sheetsBatches : drops);
+    await place.takeBack();
+    return true;
+  });
+  if (!goes) return;
+  if (stop.signal.aborted) return handBack(claim);
+  return format === "sheets" ? deliverSheets(claim, request) : deliverFileDrop(claim, request);
+}
 
-  const verdict = claim.bypass_filter
-    ? "send"
-    : filterVerdict(
-        claim.destination_filter,
-        request,
-        claim.signing_provider,
-        Date.now(),
-        emailFieldValues(request, storedEmailFields(claim.email_fields))
-      );
-  if (verdict === "skip") return skip(claim, "Not sent: the destination's filter did not match.");
-  if (verdict !== "send") return release(claim, verdict.waitMs);
+async function deliverOne(
+  claim: Claim,
+  request: RequestRecord,
+  giveUp: (reason: string) => Promise<void>,
+  place: Place
+): Promise<void> {
+  const found = await admitted(claim, request, place);
+  if (!found) return;
   if (isStaleHeadsUp(claim)) {
     return skip(claim, "Not sent: a heads-up that could not go out within a minute is dropped.");
   }
   const throttled =
     claim.throttle_seconds > 0 && !claim.bypass_filter && hasConditions(claim.destination_filter);
   const slotTakenAt = Date.now();
+  const putBackSlot = async () => {
+    if (throttled) await returnSlot(claim, slotTakenAt);
+  };
   if (throttled && !(await takeSlot(claim))) {
     return skip(
       claim,
@@ -1310,12 +1513,17 @@ async function deliver(
     );
   }
 
-  const format = resolveFormat(request.kind, claim.forward_format, claim.forward_url);
+  const format = resolveFormat(request.kind, claim.forward_format, claim.forward_url!);
   // Chat messages are not signed; every other format needs the secret.
   if (format !== "chat" && !claim.forward_secret_encrypted) {
     return giveUp("The destination has no signing secret. Open it and save it again.");
   }
-  let prepared: ReturnType<typeof outgoingFor>;
+  await place.takeBack();
+  if (stop.signal.aborted) {
+    await putBackSlot();
+    return handBack(claim);
+  }
+  let prepared: Awaited<ReturnType<typeof outgoingFor>>;
   try {
     const secret = claim.forward_secret_encrypted
       ? decryptSigningSecret(Buffer.from(claim.forward_secret_encrypted, "base64"))
@@ -1328,11 +1536,11 @@ async function deliver(
     const withAttachments = usesAttachments
       ? await withAttachmentPayloads(request, claim.attachments)
       : request;
-    prepared = prepare(claim, withAttachments, secret);
+    prepared = await prepare(claim, withAttachments, secret, found.fields);
   } catch (error) {
     // A server problem (SIGNING_SECRET_KEY missing or changed): retried on the
     // usual schedule, so deliveries resume once it is fixed.
-    onBuilt(Infinity);
+    place.built(Infinity);
     reportError("[forwarding] could not prepare delivery", error, { delivery: claim.delivery_id });
     const result = {
       status: null,
@@ -1343,7 +1551,7 @@ async function deliver(
     return record(claim, result, true);
   }
   const { facts } = prepared;
-  onBuilt("reason" in prepared ? Infinity : (prepared.outgoing.body?.byteLength ?? 0));
+  place.built("reason" in prepared ? Infinity : (prepared.outgoing.body?.byteLength ?? 0));
   const noResult = (reason: string) => ({
     status: null,
     durationMs: 0,
@@ -1362,8 +1570,16 @@ async function deliver(
   const url = prepared.outgoing.url;
   const slot = facts.format === "chat" ? reserveChatSlot(url) : { wait: 0 };
   if ("wait" in slot) await waitForChatSlot(url, slot.wait);
+  // Making it can take long, too: the send gets a lease of its own then. Without
+  // one, the claim that has the delivery by now takes the throttle's slot itself,
+  // and so does the next one when nobody could say.
+  const held = await stillHeld(claim).catch(async (error: unknown) => {
+    await putBackSlot();
+    throw error;
+  });
+  if (!held) return putBackSlot();
   if ("retryInMs" in slot || stop.signal.aborted) {
-    if (throttled) await returnSlot(claim, slotTakenAt);
+    await putBackSlot();
     return handBack(claim, "retryInMs" in slot ? slot.retryInMs : 0);
   }
   claim.sendingSince = Date.now();
@@ -1438,15 +1654,22 @@ async function claimDeliveries(limit: number): Promise<Claimed> {
   });
   if (error) throw withStatus(error, status);
   if (!data || data.length === 0) return { taken: 0, claims: [], requests: new Map() };
-  const claims: Claim[] = data.map((row) => ({ ...row, claimedAt }));
+  const claims: Claim[] = data.map((row) => ({
+    ...row,
+    claimedAt,
+    takenAt: claimedAt,
+    account: row.endpoint_id,
+  }));
   try {
-    const [off, requests] = await Promise.all([
-      turnedOffEndpoints([...new Set(claims.map((claim) => claim.endpoint_id))]),
+    const [endpoints, requests] = await Promise.all([
+      endpointStates([...new Set(claims.map((claim) => claim.endpoint_id))]),
       getRequestsByIds([...new Set(claims.map((claim) => claim.request_id))]),
     ]);
     const live: Claim[] = [];
     for (const claim of claims) {
-      if (off.has(claim.endpoint_id)) await skip(claim, TURNED_OFF_REASON);
+      const endpoint = endpoints.get(claim.endpoint_id);
+      claim.account = endpoint?.user_id ?? claim.endpoint_id;
+      if (endpoint?.disabled_at) await skip(claim, TURNED_OFF_REASON);
       else live.push(claim);
     }
     return {
@@ -1524,18 +1747,29 @@ async function returnLostTries(except: () => Set<string>): Promise<void> {
 export const TURNED_OFF_REASON = "The endpoint was turned off.";
 
 /**
- * Which of these endpoints staff turned off. Turning one off settles what it
- * had queued, but a redelivery, a replay or a parse finishing later can queue
- * more, and every one of them is claimed here, so nothing leaves it.
+ * Whose these endpoints are, and which of them staff turned off. Turning one
+ * off settles what it had queued, but a redelivery, a replay or a parse
+ * finishing later can queue more, and every one of them is claimed here, so
+ * nothing leaves it.
  */
-async function turnedOffEndpoints(endpointIds: string[]): Promise<Set<string>> {
+async function endpointStates(endpointIds: string[]) {
   const { data, error, status } = await createAdminClient()
     .from("endpoints")
-    .select("id")
-    .in("id", endpointIds)
-    .not("disabled_at", "is", null);
+    .select("id, user_id, disabled_at")
+    .in("id", endpointIds);
   if (error) throw withStatus(error, status);
-  return new Set((data ?? []).map((row) => row.id));
+  return new Map((data ?? []).map((row) => [row.id, row]));
+}
+
+/** Whether the owner changed a delivery's destination after it was claimed. */
+async function changedSince(claim: Claim): Promise<boolean> {
+  const { data, error, status } = await createAdminClient()
+    .from("endpoint_destinations")
+    .select("updated_at")
+    .eq("id", claim.destination_id!)
+    .maybeSingle();
+  if (error) throw withStatus(error, status);
+  return !data || Date.parse(data.updated_at) > claim.takenAt;
 }
 
 /**
@@ -1559,9 +1793,10 @@ async function newlyDue(since: number, known: Set<string>): Promise<string[]> {
 function deliverLogged(
   claim: Claim,
   request: RequestRecord | undefined,
-  onBuilt?: (bytes: number) => void
+  place: Place = NO_PLACE
 ): Promise<void> {
-  return deliver(claim, request, onBuilt).catch((err) => {
+  return forAccount(claim.account, () => deliver(claim, request, place)).catch((err) => {
+    if (err instanceof PutOff) throw err;
     // The lease runs out and the delivery is claimed again.
     reportError("[forwarding] delivery failed to record", err, { delivery: claim.delivery_id });
   });
@@ -1589,8 +1824,18 @@ export function startForwardingWorker(): void {
   /** The deliveries being sent, and those of them that are not known to be small. */
   const sending = new Set<Claim>();
   const large = new Set<Claim>();
+  /** Those of the last claim that may still turn out small: the next claim waits for them. */
+  const unbuilt = new Set<Claim>();
+  /** Those that wait for a place with nothing but their lease. */
+  const waiting = new Set<Claim>();
+  /** What ends the waits under way when the process stops. */
+  const waits = new Set<() => void>();
   /** How many more large ones may start before the next tick. */
   let largeRoom = LARGE_CONCURRENCY;
+  /** How many a claim that is out may bring. */
+  let asked = 0;
+  /** Deliveries whose searches are done and that wait for a place again. */
+  const returning: (() => void)[] = [];
   /** Calls that settle a delivery without sending it, and claims still out. */
   const settling = new Set<Promise<unknown>>();
   let claiming = false;
@@ -1626,35 +1871,135 @@ export function startForwardingWorker(): void {
         settle(handBack(claim).catch(() => undefined));
         continue;
       }
-      sending.add(claim);
       large.add(claim);
       largeRoom--;
-      let small = isSmallSend(claim, request);
-      const makeRoom = () => {
-        if (!small || !large.delete(claim)) return;
-        largeRoom++;
-        // Once the others of its claim are built too, so one claim takes all the room.
-        setImmediate(() => void (claimAgain && claimDue()));
-      };
-      void deliverLogged(claim, request, (bytes) => {
+      begin(claim, request);
+    }
+  };
+
+  /** Waits for `work`, but not past a stop signal, which throws PutOff. */
+  const untilStopped = <T>(work: Promise<T>): Promise<T> =>
+    new Promise((resolve, reject) => {
+      const end = () => reject(new PutOff());
+      waits.add(end);
+      work.then(resolve, reject).finally(() => waits.delete(end));
+    });
+
+  /** Sends a delivery, which holds `entered` when it waited for one of those places. */
+  const begin = (claim: Claim, request: RequestRecord | undefined, entered?: Places): void => {
+    sending.add(claim);
+    let small = isSmallSend(claim, request);
+    if (small && large.has(claim)) unbuilt.add(claim);
+    const places = new Set(entered && [entered]);
+    const leave = (some: Places) => places.delete(some) && some.leave(claim.account);
+    const enter = (some: Places) => {
+      if (places.has(some)) return;
+      if (!some.take(claim.account)) throw new PutOff(some);
+      places.add(some);
+    };
+    const makeRoom = () => {
+      unbuilt.delete(claim);
+      if (large.delete(claim)) largeRoom++;
+      letReturn();
+      if (claimAgain && unbuilt.size === 0) void claimDue();
+    };
+    const place: Place = {
+      search: (work) =>
+        untilStopped(
+          forAccount(claim.account, work, {
+            onJob: (ms) => {
+              claim.searchMs = ms;
+              // The places it has, or those for longer searches.
+              const own = searches.findIndex((some) => places.has(some.places));
+              const needed = Math.max(
+                own,
+                searches.findIndex(({ upTo }) => ms <= upTo)
+              );
+              if (needed > own && own >= 0) leave(searches[own]!.places);
+              enter(searches[needed]!.places);
+              makeRoom();
+            },
+          })
+        ).finally(() => searches.forEach((some) => leave(some.places))),
+      enter,
+      takeBack: async () => {
+        if (large.has(claim) || stop.signal.aborted) return;
+        await new Promise<void>((resolve) => {
+          returning.push(resolve);
+          letReturn();
+        });
+        large.add(claim);
+      },
+      built: (bytes) => {
         small &&= bytes <= SMALL_BODY_BYTES;
-        makeRoom();
-      }).finally(() => {
-        makeRoom();
+        if (small) makeRoom();
+        else unbuilt.delete(claim);
+      },
+    };
+    let waitsFor: Places | undefined;
+    void deliverLogged(claim, request, place)
+      .catch((putOff: PutOff) => (waitsFor = putOff.places))
+      .finally(() => {
         sending.delete(claim);
+        if (small || waitsFor) makeRoom();
+        unbuilt.delete(claim);
         large.delete(claim);
+        places.forEach(leave);
         lastDeliveryDoneAt = Date.now();
+        if (waitsFor) settle(waitFor(claim, waitsFor));
         // Refill the slot now rather than on the next tick.
         void claimDue();
       });
+  };
+
+  /** Keeps a delivery's lease until there is a place for it, and sends it then. */
+  const waitFor = async (claim: Claim, places: Places): Promise<void> => {
+    if (waiting.size >= MAX_WAITING) return handBack(claim, OVER_WAIT_MS).catch(() => undefined);
+    waiting.add(claim);
+    claim.waiting = true;
+    let entered = false;
+    try {
+      await keepingLease(claim, () => untilStopped(places.wait(claim)));
+      claim.waiting = false;
+      entered = true;
+      // The lease covers the send that follows, unless another claim has it.
+      if (await holdLease(claim, LEASE_SECONDS)) {
+        const [changed, [request]] = await Promise.all([
+          changedSince(claim),
+          getRequestsByIds([claim.request_id]),
+        ]);
+        // One whose destination was changed meanwhile is claimed again, as it is now.
+        if (changed || stop.signal.aborted) return await handBack(claim);
+        entered = false;
+        begin(claim, request, places);
+      }
+    } catch (error) {
+      if (!(error instanceof PutOff)) {
+        reportLoopFailure("[forwarding] could not go on with a delivery", error, claimFailures);
+      }
+      places.giveUp(claim);
+      await handBack(claim, stop.signal.aborted ? 0 : LOAD_RETRY_MS).catch(() => undefined);
+    } finally {
+      waiting.delete(claim);
+      if (entered) places.leave(claim.account);
+    }
+  };
+
+  /** Gives room to the deliveries that wait for a place again, before a claim asks for more. */
+  const letReturn = (): void => {
+    while (returning.length > 0 && largeRoom > asked) {
+      largeRoom--;
+      returning.shift()!();
     }
   };
 
   /** Claims for the free slots; one claim runs at a time. A tick may only look first (`full`). */
   const claimDue = async (tick = false): Promise<void> => {
     if (stop.signal.aborted) return;
-    const limit = Math.min(CONCURRENCY - sending.size, largeRoom);
-    if (claiming || limit <= 0) {
+    letReturn();
+    const limit = Math.min(CONCURRENCY - sending.size, largeRoom - asked);
+    // While some of the last claim still hold their places, this one could only take part of them.
+    if (claiming || limit <= 0 || (!tick && unbuilt.size > 0)) {
       claimAgain = true;
       return;
     }
@@ -1669,16 +2014,18 @@ export function startForwardingWorker(): void {
         if (fresh.length === 0 || stop.signal.aborted) return;
       }
       if (Date.now() < lostClaimUntil) {
-        const known = () => new Set([...sending].map((claim) => claim.delivery_id));
+        const known = () => new Set([...sending, ...waiting].map((claim) => claim.delivery_id));
         await withSupabaseCallTimeout(CLAIM_TIMEOUT_MS, () => returnLostTries(known));
         if (stop.signal.aborted) return;
       }
       askedAt = Date.now();
+      asked = limit;
       const claimed = await claimInTime(limit, send);
+      asked = 0;
       claimFailures.succeeded();
       lastClaimDoneAt = Date.now();
       if (claimed.taken === limit) claimAgain = true;
-      if (claimed.taken > 0 || sending.size === 0) {
+      if (claimed.taken > 0 || sending.size + waiting.size === 0) {
         full = null;
       } else {
         const known = new Set([...(full?.known ?? []), ...fresh]);
@@ -1697,6 +2044,7 @@ export function startForwardingWorker(): void {
       }
       reportLoopFailure("[forwarding] claim failed", error, claimFailures);
     } finally {
+      asked = 0;
       claiming = false;
       if (claimAgain) void claimDue();
     }
@@ -1711,6 +2059,9 @@ export function startForwardingWorker(): void {
   const onStopSignal = (): void => {
     const deadline = Date.now() + STOP_WITHIN_MS;
     stop.abort();
+    // They are handed back, too, and so is what is searched or waits for a place.
+    for (const resolve of returning.splice(0)) resolve();
+    for (const end of waits) end();
     const exit = process.exit.bind(process);
     process.exit = ((code?: number) => {
       const exitWhenDone = () => {

@@ -15,6 +15,7 @@ import { emailFieldValues, storedEmailFields } from "@/lib/email-fields";
 import type { RequestKind } from "@/lib/supabase/search";
 import { retentionDays } from "@/lib/entitlements";
 import { redactSignatureError } from "@/lib/signature-error";
+import { forAccount } from "@/lib/thread";
 import {
   heldIdKey,
   MAX_CHANGES_LIMIT,
@@ -350,9 +351,10 @@ export async function withEmailExtracts(records: RequestRecord[]): Promise<Reque
   const admin = createAdminClient();
   const { data, error } = await admin
     .from("endpoints")
-    .select("id, show_email_extracts, email_fields")
+    .select("id, user_id, show_email_extracts, email_fields")
     .in("id", endpointIds);
   if (error) throw error;
+  const ownerOf = new Map((data ?? []).map((row) => [row.id, row.user_id]));
   const enabled = new Set(
     (data ?? []).filter((row) => row.show_email_extracts !== false).map((row) => row.id)
   );
@@ -367,7 +369,9 @@ export async function withEmailExtracts(records: RequestRecord[]): Promise<Reque
       continue;
     }
     const derived = {
-      emailFields: emailFieldValues(record, fieldsOf.get(record.endpointId) ?? []),
+      emailFields: await forAccount(ownerOf.get(record.endpointId) ?? null, () =>
+        emailFieldValues(record, fieldsOf.get(record.endpointId) ?? [])
+      ),
       replyText: replyText(record.email?.text),
     };
     if (!record.email || !enabled.has(record.endpointId)) {

@@ -12,6 +12,7 @@ import { ownedEndpoint } from "@/lib/forwarding/destination-routes";
 import { freshSwitchState, switchedOff } from "@/lib/ops/switches";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getRequestByIdForUser, type RequestRecord } from "@/lib/supabase/requests";
+import { forAccount } from "@/lib/thread";
 import { isUuid } from "@/lib/uuid";
 
 /**
@@ -228,12 +229,14 @@ export async function runEndpointAssist(
       // Staff may have switched AI assists off while the first answer was
       // coming: the second request is not sent then, nor when the switch
       // cannot be read.
-      result = await runAssist(input.ask, requests, prepared, {
-        mayAskAgain: async () => {
-          switchState = await freshSwitchState("ai_assists");
-          return switchState === "on";
-        },
-      });
+      result = await forAccount(userId, () =>
+        runAssist(input.ask, requests, prepared, {
+          mayAskAgain: async () => {
+            switchState = await freshSwitchState("ai_assists");
+            return switchState === "on";
+          },
+        })
+      );
     } catch (error) {
       // Given back when it cost nothing; kept when the model may have run.
       const billed = error instanceof AssistModelError && error.billed;

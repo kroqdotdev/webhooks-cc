@@ -21,6 +21,8 @@ type Row = {
   /** Fields of the claimed row that differ from the usual small message. */
   claim?: Record<string, unknown>;
   body?: string;
+  /** The text of an email, for a row that is one; rows with the same are the same email. */
+  email?: string;
 };
 
 const queue = {
@@ -49,6 +51,26 @@ const queue = {
   /** Destinations whose throttle's slot is taken. */
   slotsTaken: new Set<string>(),
   skipped: 0,
+  /** How long taking that slot takes. */
+  slotMs: 0,
+  /** Recorded outcomes. */
+  recorded: [] as Record<string, unknown>[],
+  /** How long a search on the thread takes. */
+  searchMs: 0,
+  /** Searches end the thread. */
+  failSearches: false,
+  /** Leases whose renewal fails. */
+  failRenewals: 0,
+  /** Deliveries put back in the queue. */
+  released: 0,
+  /** When a destination was changed. */
+  changedAt: new Map<string, number>(),
+  /** How many more Sheets batches asked for. */
+  takenAlong: [] as number[],
+  /** Whether those batches get the rest of their destination, and end. */
+  batchesEnd: false,
+  /** Rows appended to a sheet. */
+  appended: [] as string[][],
 };
 
 /** A claimed row, as claim_email_deliveries() returns it. */
@@ -103,6 +125,28 @@ function newlyDue(since: string) {
   return query;
 }
 
+/** The query that renews a delivery's lease, while the claim that asks still has it. */
+function renewed(id: string, until: number) {
+  const row = queue.rows.find((row) => row.id === id);
+  let ours = row !== undefined && row.lockedUntil !== 0;
+  const query = {
+    eq: (column: string, value: unknown) => {
+      if (column === "attempts") ours &&= row!.attempts === value;
+      return query;
+    },
+    not: () => query,
+    select: async () => {
+      if (queue.failRenewals > 0) {
+        queue.failRenewals--;
+        return { data: null, error: new Error("connection reset") };
+      }
+      if (ours) row!.lockedUntil = until;
+      return { data: ours ? [{ id }] : [], error: null };
+    },
+  };
+  return query;
+}
+
 vi.mock("@/lib/supabase/admin", () => ({
   createAdminClient: () => ({
     rpc: async (name: string, args: Record<string, unknown>) => {
@@ -113,6 +157,7 @@ vi.mock("@/lib/supabase/admin", () => ({
         const destination = args.p_destination_id as string;
         const free = !queue.slotsTaken.has(destination);
         queue.slotsTaken.add(destination);
+        await wait(queue.slotMs);
         return { data: free, error: null };
       }
       if (name === "skip_email_delivery") {
@@ -126,6 +171,7 @@ vi.mock("@/lib/supabase/admin", () => ({
           return { data: null, error: { message: "upstream connect error" }, status: 503 };
         }
         queue.records++;
+        queue.recorded.push(args);
         if (own >= 0) queue.rows.splice(own, 1);
         if (queue.loseRecordAnswers > 0) {
           queue.loseRecordAnswers--;
@@ -135,12 +181,26 @@ vi.mock("@/lib/supabase/admin", () => ({
       }
       if (name === "release_email_delivery") {
         const row = queue.rows[own];
+        queue.released++;
         if (row) {
           row.attempts--;
           row.lockedUntil = 0;
           row.dueAt = Date.now() + (args.p_delay_ms as number);
         }
         return { data: null, error: null };
+      }
+      // The rest of a Sheets batch, which may not come to an end.
+      if (name === "claim_destination_deliveries") {
+        queue.takenAlong.push(args.p_limit as number);
+        if (!queue.batchesEnd) return new Promise(() => undefined);
+        const rest = queue.rows.filter(
+          (row) => row.destination === args.p_destination_id && !leased(row)
+        );
+        for (const row of rest) {
+          row.attempts++;
+          row.lockedUntil = Date.now() + (args.p_lease_seconds as number) * 1000;
+        }
+        return { data: rest.map(answered), error: null };
       }
       if (name !== "claim_email_deliveries") throw new Error(`unexpected rpc ${name}`);
       queue.claims++;
@@ -167,6 +227,9 @@ vi.mock("@/lib/supabase/admin", () => ({
       while (claimed.length < (args.p_limit as number)) {
         let row: Row | undefined;
         for (const other of due) {
+          // Sheets appends keep the order: one at a time, the oldest first.
+          const first = queue.rows.find((row) => row.destination === other.destination);
+          if (other.claim?.forward_format === "sheets" && other !== first) continue;
           if (leased(other) || busy(other) >= (args.p_per_endpoint as number)) continue;
           if (holds(other) + 1 > Math.max(32 - under.all - 1, 1)) continue;
           const less = row && (holds(other) - holds(row) || busy(other) - busy(row));
@@ -190,17 +253,40 @@ vi.mock("@/lib/supabase/admin", () => ({
     },
     from: (table: string) => ({
       update: (values: Record<string, unknown>) => ({
-        eq: async (_column: string, id: string) => {
-          if (values.last_queued_at === null) queue.slotsTaken.delete(id);
-          return { error: null };
-        },
+        eq: (_column: string, id: string) =>
+          table === "email_deliveries"
+            ? renewed(id, Date.parse(values.locked_until as string))
+            : (async () => {
+                if (values.last_queued_at === null) queue.slotsTaken.delete(id);
+                return { error: null };
+              })(),
       }),
-      select: () =>
+      select: (columns: string) =>
         table === "endpoints"
-          ? { in: () => ({ not: async () => ({ data: [], error: null, status: 200 }) }) }
+          ? {
+              eq: () => ({
+                maybeSingle: async () => ({ data: { user_id: "owner" }, error: null }),
+              }),
+              in: async (_column: string, ids: string[]) => ({
+                data: ids.map((id) => ({
+                  id,
+                  user_id:
+                    queue.rows.find((row) => row.destination === id)?.account ?? `owner-of-${id}`,
+                  disabled_at: null,
+                })),
+                error: null,
+                status: 200,
+              }),
+            }
           : {
               eq: (_column: string, value: string) => ({
                 maybeSingle: async () => {
+                  // A file drop reads where it goes: that does not come to an end.
+                  if (columns.includes("drop_secret")) return new Promise(() => undefined);
+                  if (table === "endpoint_destinations") {
+                    const changed = new Date(queue.changedAt.get(value) ?? 0);
+                    return { data: { updated_at: changed.toISOString() }, error: null };
+                  }
                   const row = queue.rows.find(({ id }) => id === value);
                   return {
                     data: row && {
@@ -239,19 +325,56 @@ vi.mock("@/lib/supabase/requests", () => ({
       queue.failLoads--;
       throw new Error("connection reset");
     }
-    return ids.map((id) => ({
-      id,
-      method: "POST",
-      path: "/",
-      headers: {},
-      body: queue.rows.find((row) => row.id === id)?.body ?? "{}",
-      queryParams: {},
-      ip: "203.0.113.9",
-      size: 2,
-      receivedAt: Date.now(),
-      kind: "http",
-    }));
+    return ids.map((id) => {
+      const text = queue.rows.find((row) => (row.claim?.request_id ?? row.id) === id)?.email;
+      if (text === undefined) return captured(id);
+      const email = { subject: "", from: [], to: [], cc: [], text, html: null, attachments: [] };
+      return { ...captured(id), kind: "email", email };
+    });
   },
+}));
+
+const captured = (id: string) => ({
+  id,
+  method: "POST",
+  path: "/",
+  headers: {},
+  body: queue.rows.find((row) => row.id === id)?.body ?? "{}",
+  queryParams: {},
+  ip: "203.0.113.9",
+  size: 2,
+  receivedAt: Date.now(),
+  kind: "http",
+});
+
+// lib/thread.ts as it is, with a thread that takes its time.
+vi.mock("node:worker_threads", async () => {
+  const { EventEmitter } = await import("node:events");
+  class Worker extends EventEmitter {
+    ref() {}
+    unref() {}
+    terminate() {}
+    postMessage({ kind }: { kind: string }) {
+      const fails = queue.failSearches;
+      setTimeout(() => {
+        if (fails) this.emit("exit", 1);
+        else this.emit("message", { result: kind === "find" ? "found" : true });
+      }, queue.searchMs);
+    }
+  }
+  return { Worker, parentPort: null, workerData: null };
+});
+
+vi.mock("@/lib/integrations/google", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/integrations/google")>()),
+  googleConfig: () => ({}),
+  accessToken: async () => "token",
+  appendRows: async (_token: string, _id: string, _sheet: string, rows: string[][]) =>
+    void queue.appended.push(...rows),
+}));
+
+vi.mock("@/lib/supabase/google-connections", () => ({
+  googleRefreshTokenById: async () => "refresh",
 }));
 
 vi.mock("@/lib/env", () => ({
@@ -327,6 +450,16 @@ describe("the forwarding loop", () => {
       records: 0,
       slotsTaken: new Set(),
       skipped: 0,
+      slotMs: 0,
+      recorded: [],
+      searchMs: 0,
+      failSearches: false,
+      failRenewals: 0,
+      released: 0,
+      changedAt: new Map(),
+      takenAlong: [],
+      batchesEnd: false,
+      appended: [],
     });
   });
 
@@ -513,6 +646,386 @@ describe("the forwarding loop", () => {
     await start();
     await vi.advanceTimersByTimeAsync(1000);
     expect(queue.skipped).toBe(200);
+  });
+
+  /** A pattern that may take half a second in the body below, and one that takes 20 ms. */
+  const slow = "[a-z ]{190}";
+  const quick = "paid";
+
+  /** A delivery whose filter makes this many searches on the thread, all of which match. */
+  const searched = (searches: number, throttle = 0, value = slow) => ({
+    body: "paid ".repeat(20_000),
+    claim: {
+      throttle_seconds: throttle,
+      destination_filter: {
+        logic: "and",
+        conditions: Array.from({ length: searches }, () => ({
+          field: "body",
+          op: "regex",
+          value,
+        })),
+      },
+    },
+  });
+
+  describe("a filter that takes longer than a lease", () => {
+    it("keeps the delivery, which is sent once and on its first try", async () => {
+      queue.searchMs = 25_000;
+      // One after the other: over eight minutes.
+      enqueue("shop", 1, searched(10));
+      enqueue("other", 1, searched(10));
+      const rows = [...queue.rows];
+      await start();
+      await vi.advanceTimersByTimeAsync(240_000);
+      for (const row of rows) expect(row.lockedUntil).toBeGreaterThan(Date.now() + 30_000);
+      expect(queue.sent).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(240_000);
+      expect(queue.rows[0]!.lockedUntil).toBeGreaterThan(Date.now() + 30_000);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(sentTo("shop")).toHaveLength(1);
+      expect(sentTo("other")).toHaveLength(1);
+      expect(rows.map((row) => row.attempts)).toEqual([1, 1]);
+      expect(queue.rows).toHaveLength(0);
+    });
+
+    it("leaves a delivery alone that another claim has by then", async () => {
+      queue.searchMs = 25_000;
+      enqueue("shop", 1, searched(1));
+      const [row] = queue.rows;
+      await start();
+      await vi.advanceTimersByTimeAsync(10_000);
+      Object.assign(row!, { attempts: 2, lockedUntil: Date.now() + 60_000 });
+      const taken = row!.lockedUntil;
+      await vi.advanceTimersByTimeAsync(25_000);
+      expect(sentTo("shop")).toHaveLength(0);
+      expect(row!.lockedUntil).toBe(taken);
+      expect(queue.rows).toHaveLength(1);
+    });
+
+    it("is not waited for without end when something hangs after it", async () => {
+      queue.slotMs = 60 * 60_000;
+      enqueue("shop", 1, searched(1, 60));
+      const [row] = queue.rows;
+      await start();
+      await vi.advanceTimersByTimeAsync(7 * 60_000);
+      expect(row!.attempts).toBe(2);
+    });
+
+    it("gives the throttle's slot back when another claim has the delivery by the send", async () => {
+      queue.slotMs = 25_000;
+      enqueue("shop", 1, searched(1, 60));
+      const [row] = queue.rows;
+      await start();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(queue.slotsTaken).toEqual(new Set(["shop"]));
+      Object.assign(row!, { attempts: 2, lockedUntil: Date.now() + 60_000 });
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(sentTo("shop")).toHaveLength(0);
+      expect(queue.slotsTaken).toEqual(new Set());
+    });
+  });
+
+  it("claims a delivery again whose search cannot be done, and only then lets it fail", async () => {
+    queue.failSearches = true;
+    const once = searched(1);
+    enqueue("shop", 1, { ...once, claim: { ...once.claim, forward_retry_seconds: 0 } });
+    const [row] = queue.rows;
+    await start();
+    // Its lease ends each time.
+    await vi.advanceTimersByTimeAsync(170_000);
+    expect(row!.attempts).toBe(3);
+    expect(queue.recorded).toEqual([]);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(queue.recorded).toEqual([
+      expect.objectContaining({ p_error: "The delivery failed.", p_retry_in_seconds: null }),
+    ]);
+  });
+
+  it("sends a delivery that never retries once its search can be done again", async () => {
+    queue.failSearches = true;
+    const once = searched(1);
+    enqueue("shop", 1, { ...once, claim: { ...once.claim, forward_retry_seconds: 0 } });
+    await start();
+    await vi.advanceTimersByTimeAsync(1000);
+    queue.failSearches = false;
+    await vi.advanceTimersByTimeAsync(70_000);
+    expect(sentTo("shop")).toHaveLength(1);
+    expect(queue.recorded).toEqual([expect.objectContaining({ p_error: null })]);
+  });
+
+  it("keeps slots for the others while many accounts' filters take long", async () => {
+    queue.searchMs = 1500;
+    for (let i = 0; i < 40; i++) enqueue(`busy${i}`, 1, searched(10));
+    const busy = [...queue.rows];
+    await start();
+    for (let minute = 0; minute < 15; minute++) {
+      await vi.advanceTimersByTimeAsync(60_000);
+      const queued = Date.now();
+      enqueue("shop", 1);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(sentTo("shop")).toHaveLength(minute + 1);
+      expect(sentTo("shop").at(-1)!.at - queued).toBeLessThan(500);
+    }
+    expect(queue.sent).toHaveLength(40 + 15);
+    expect(busy.map((row) => row.attempts)).toEqual(busy.map(() => 1));
+  });
+
+  it("keeps slots for the others while many accounts' short filters wait for the thread", async () => {
+    queue.searchMs = 250;
+    for (let i = 0; i < 40; i++) enqueue(`busy${i}`, 20, searched(1, 0, "[a-z ]{100}"));
+    await start();
+    for (let i = 0; i < 20; i++) {
+      await vi.advanceTimersByTimeAsync(4000);
+      const queued = Date.now();
+      enqueue(`shop${i}`, 1);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(sentTo(`shop${i}`)[0]!.at - queued).toBeLessThan(500);
+    }
+    expect(queue.rows.filter((row) => row.attempts > 1)).toEqual([]);
+  });
+
+  it("leaves room for other accounts' long filters beside one with many", async () => {
+    queue.searchMs = 1500;
+    for (let i = 0; i < 20; i++) enqueue(`busy${i}`, 5, { ...searched(10), account: "busy" });
+    await start();
+    // Between two of its deliveries, which take 15 s each.
+    await vi.advanceTimersByTimeAsync(32_000);
+    const queued = Date.now();
+    enqueue("shop", 1, searched(2));
+    await vi.advanceTimersByTimeAsync(30_000);
+    // It waits for the delivery under way, not for the hundred, and its own two take 3 s.
+    expect(sentTo("shop")[0]!.at - queued).toBeLessThan(18_000);
+  });
+
+  it.each([
+    ["a short", quick],
+    ["an ordinary", "[a-z ]{100}"],
+    ["a longer", slow],
+  ])("waits seconds for %s filter, however many accounts' take long", async (_what, pattern) => {
+    queue.searchMs = 1500;
+    const long = { ...searched(10), body: "paid ".repeat(50_000) };
+    for (let i = 0; i < 40; i++) enqueue(`busy${i}`, 5, long);
+    await start();
+    await vi.advanceTimersByTimeAsync(20_000);
+    const claims = queue.claims;
+    for (let i = 0; i < 20; i++) {
+      const queued = Date.now();
+      queue.searchMs = 1500;
+      enqueue(`shop${i}`, 1, searched(1, 0, pattern));
+      await vi.advanceTimersByTimeAsync(5000);
+      // The search under way, and its own, which takes as long here.
+      expect(sentTo(`shop${i}`)[0]!.at - queued).toBeLessThan(3500);
+    }
+    // Those that wait keep their claim: nothing is claimed and put back again and again.
+    expect(queue.claims - claims).toBeLessThan(200);
+    expect(queue.released).toBe(0);
+    expect(queue.rows.filter((row) => row.attempts > 1)).toEqual([]);
+  });
+
+  it("sends to the others while many deliveries wait for one email's fields", async () => {
+    queue.searchMs = 1500;
+    const email = "lorem ipsum ".repeat(5000);
+    const fields = [1, 2, 3].map((i) => ({ name: `f${i}`, from: "text", pattern: slow }));
+    for (let i = 0; i < 7; i++) enqueue(`busy${i}`, 5, { ...searched(10), account: "busy" });
+    for (let i = 0; i < 10; i++) {
+      enqueue(`copy${i}`, 1, { account: "busy", email, claim: { email_fields: fields } });
+      queue.rows.at(-1)!.claim!.request_id = "the-email";
+    }
+    await start();
+    for (let i = 0; i < 40; i++) {
+      const queued = Date.now();
+      enqueue(`shop${i}`, 1);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(sentTo(`shop${i}`)[0]!.at - queued).toBeLessThan(400);
+    }
+    await vi.advanceTimersByTimeAsync(20 * 60_000);
+    expect(queue.sent.filter(({ id }) => id.startsWith("copy"))).toHaveLength(10);
+  });
+
+  it("claims a delivery again whose destination was changed while it waited", async () => {
+    queue.searchMs = 1500;
+    for (let i = 0; i < 10; i++) enqueue(`busy${i}`, 1, searched(10));
+    await start();
+    await vi.advanceTimersByTimeAsync(10_000);
+    const [first, last] = [queue.rows[0]!, queue.rows.at(-1)!];
+    for (const row of [first, last]) {
+      row.claim = { ...row.claim, forward_url: "https://moved.example/in" };
+      queue.changedAt.set(row.destination, Date.now());
+    }
+    await vi.advanceTimersByTimeAsync(3 * 60_000);
+    expect(queue.rows).toEqual([]);
+    // One that is searched already goes where it was to go; one that waits does not.
+    expect(sentTo("moved")).toHaveLength(1);
+    expect(sentTo("busy9")).toHaveLength(0);
+    expect(queue.released).toBe(1);
+  });
+
+  it("asks for the next claim when all of the last one is built", async () => {
+    queue.answersIn.set("*", 20);
+    const condition = { field: "method", op: "eq", value: "POST" };
+    const claim = { destination_filter: { conditions: [condition, condition, condition] } };
+    for (let i = 0; i < 40; i++) enqueue(`shop${i}`, 20, { claim });
+    // The clock moves by itself while something is searched.
+    let at = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => (at += 4));
+    await start();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(queue.rows).toHaveLength(0);
+    expect(queue.claims).toBeLessThan(150);
+  });
+
+  it("gives the throttle's slot back when nobody can say who has the delivery", async () => {
+    queue.slotMs = 25_000;
+    // The one the timer makes, and the one before the send.
+    queue.failRenewals = 2;
+    enqueue("shop", 1, searched(1, 60, quick));
+    await start();
+    await vi.advanceTimersByTimeAsync(27_000);
+    expect(sentTo("shop")).toHaveLength(0);
+    expect(queue.slotsTaken).toEqual(new Set());
+  });
+
+  const sheets = {
+    forward_format: "sheets",
+    destination_config: {
+      connectionId: "00000000-0000-4000-8000-000000000001",
+      spreadsheetId: "sheet_id_1234567890abcdef",
+      spreadsheetName: "Orders",
+      sheet: "Orders",
+      rows: "email",
+      columns: [{ header: "Id", value: "{{id}}" }],
+    },
+  };
+
+  it("takes along in a batch what is searched in ten seconds, by its first", async () => {
+    enqueue("plain", 1, { claim: sheets });
+    const long = searched(4);
+    enqueue("long", 1, { ...long, claim: { ...long.claim, ...sheets } });
+    await start();
+    await vi.advanceTimersByTimeAsync(1000);
+    // Four searches of just under half a second each.
+    expect(queue.takenAlong).toEqual([49, 6]);
+  });
+
+  describe("a Sheets batch whose searches wait long for their turn", () => {
+    const begin = async () => {
+      queue.searchMs = 25_000;
+      queue.batchesEnd = true;
+      const waits = searched(5);
+      enqueue("sheet", 2, { ...waits, claim: { ...waits.claim, ...sheets } });
+      const rows = [...queue.rows];
+      await start();
+      // Its first is searched, and the other one nearly.
+      await vi.advanceTimersByTimeAsync(245_000);
+      expect(queue.appended).toEqual([]);
+      return rows;
+    };
+
+    it("is appended with new leases, on its first try", async () => {
+      const [first] = await begin();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(queue.appended).toEqual([[first!.id]]);
+      expect(queue.recorded).toEqual([
+        expect.objectContaining({ p_delivery_id: first!.id, p_attempt: 1, p_error: null }),
+      ]);
+    });
+
+    it("leaves out what another claim has by then", async () => {
+      const [first] = await begin();
+      Object.assign(first!, { attempts: 2, lockedUntil: Date.now() + 60_000 });
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(queue.appended).toEqual([]);
+      expect(queue.recorded).toEqual([]);
+    });
+  });
+
+  it.each([
+    ["an account has many Sheets destinations", () => "busy"],
+    ["many accounts have one each", (i: number) => `busy${i}`],
+  ])("sends to the others while %s", async (_what, accountOf) => {
+    for (let i = 0; i < 20; i++) enqueue(`sheet${i}`, 5, { account: accountOf(i), claim: sheets });
+    await start();
+    await vi.advanceTimersByTimeAsync(10_000);
+    queue.answersIn.set("shop", 20);
+    enqueue("shop", 200);
+    await vi.advanceTimersByTimeAsync(2000);
+    // The appends under way leave it at least four of the eight a tick may start.
+    expect(sentTo("shop").length).toBeGreaterThan(80);
+  });
+
+  it("sends to the others while many accounts have Sheets and file drops", async () => {
+    for (let i = 0; i < 20; i++) enqueue(`sheet${i}`, 1, { claim: sheets });
+    for (let i = 0; i < 20; i++) enqueue(`drop${i}`, 1, { claim: { forward_format: "file_drop" } });
+    await start();
+    await vi.advanceTimersByTimeAsync(20_000);
+    queue.answersIn.set("shop", 20);
+    enqueue("shop", 10);
+    await vi.advanceTimersByTimeAsync(2000);
+    // They leave two of the eight places.
+    expect(sentTo("shop")).toHaveLength(10);
+  });
+
+  describe("large sends whose filters take long", () => {
+    it("leave their places to others meanwhile", async () => {
+      queue.searchMs = 25_000;
+      for (let i = 0; i < 10; i++) enqueue(`busy${i}`, 4, { ...searched(2), account: "busy" });
+      await start();
+      await vi.advanceTimersByTimeAsync(2000);
+      for (let i = 0; i < 20; i++) {
+        const queued = Date.now();
+        enqueue(`shop${i}`, 1);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(sentTo(`shop${i}`)).toHaveLength(1);
+        expect(sentTo(`shop${i}`)[0]!.at - queued).toBeLessThan(300);
+      }
+      expect(sentTo("busy0")).toHaveLength(0);
+    });
+
+    it("are still eight at most once their filters are done, each on its first try", async () => {
+      queue.searchMs = 300;
+      queue.answersIn.set("*", 5000);
+      for (let i = 0; i < 24; i++) enqueue(`large${i}`, 1, searched(1));
+      const rows = [...queue.rows];
+      await start();
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(queue.sending).toBe(8);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(queue.mostSending).toBe(8);
+      expect(queue.sent).toHaveLength(24);
+      expect(rows.map((row) => row.attempts)).toEqual(rows.map(() => 1));
+    });
+
+    it("go back to the queue when the process stops before they have a place", async () => {
+      const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+      queue.searchMs = 300;
+      queue.answersIn.set("*", 5000);
+      for (let i = 0; i < 12; i++) enqueue(`large${i}`, 1, searched(1));
+      await start();
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(queue.sending).toBe(8);
+      process.emit("SIGTERM");
+      process.exit(0);
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(queue.sent).toHaveLength(8);
+      const waiting = queue.rows.filter((row) => row.lockedUntil === 0);
+      expect(waiting.map((row) => row.attempts)).toEqual([0, 0, 0, 0]);
+      expect(exit).toHaveBeenCalled();
+    });
+
+    it("go back at once when the process stops while they are searched", async () => {
+      const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+      queue.searchMs = 20_000;
+      for (let i = 0; i < 4; i++) enqueue(`large${i}`, 1, searched(2));
+      await start();
+      await vi.advanceTimersByTimeAsync(5000);
+      process.emit("SIGTERM");
+      process.exit(0);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(exit).toHaveBeenCalled();
+      expect(queue.rows.map((row) => [row.attempts, row.lockedUntil])).toEqual(
+        Array(4).fill([0, 0])
+      );
+    });
   });
 
   it("does not record an outcome again when only the answer was lost", async () => {

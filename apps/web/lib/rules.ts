@@ -1,11 +1,13 @@
 import { RE2JS } from "re2js";
+import { compileRegex, regexTest } from "@/lib/regex";
+import { rest } from "@/lib/turns";
 import {
   conditionsIssues,
-  evaluateConditions,
+  evaluateCondition,
   globToRegexSource,
   MAX_PATTERN_CHARS,
+  type Condition,
   type ConditionGroup,
-  type RegexTester,
   type RuleSubject,
 } from "@webhooks-cc/sdk";
 
@@ -26,10 +28,6 @@ import {
 export const MAX_REGEX_PROGRAM = 200;
 const MAX_REGEX_TEXT_CHARS = 262_144;
 
-/** Compiled patterns; emptied when full. */
-const compiledPatterns = new Map<string, RE2JS | null>();
-const MAX_COMPILED = 256;
-
 /**
  * The longest source compiled. Patterns are held to MAX_PATTERN_CHARS when
  * saved and evaluated, but a glob reaches the tester as the regex it
@@ -37,27 +35,16 @@ const MAX_COMPILED = 256;
  */
 const MAX_SOURCE_CHARS = MAX_PATTERN_CHARS * 5 + 8;
 
-function compile(pattern: string): RE2JS | null {
-  if (pattern.length > MAX_SOURCE_CHARS) return null;
-  const cached = compiledPatterns.get(pattern);
-  if (cached !== undefined) return cached;
-  let compiled: RE2JS | null = null;
-  try {
-    compiled = RE2JS.compile(pattern);
-    if (compiled.programSize() > MAX_REGEX_PROGRAM) compiled = null;
-  } catch {
-    compiled = null;
-  }
-  if (compiledPatterns.size >= MAX_COMPILED) compiledPatterns.clear();
-  compiledPatterns.set(pattern, compiled);
-  return compiled;
+/**
+ * Searches `text` with an RE2 pattern; a pattern that does not compile never
+ * matches. A long search does not hold the event loop (lib/regex.ts).
+ */
+export async function regexMatches(pattern: string, text: string): Promise<boolean> {
+  if (pattern.length > MAX_SOURCE_CHARS) return false;
+  const regex = compileRegex(pattern);
+  if (!regex || regex.programSize() > MAX_REGEX_PROGRAM) return false;
+  return regexTest(regex, text.slice(0, MAX_REGEX_TEXT_CHARS));
 }
-
-/** Searches `text` with an RE2 pattern; a pattern that does not compile never matches. */
-export const re2Tester: RegexTester = (pattern, text) => {
-  const compiled = compile(pattern);
-  return compiled !== null && compiled.matcher(text.slice(0, MAX_REGEX_TEXT_CHARS)).find();
-};
 
 /** Why a pattern is not valid RE2, or null when it is. */
 export function regexProblem(pattern: string): string | null {
@@ -83,9 +70,45 @@ function sourceProblem(source: string, hint: string): string | null {
   }
 }
 
-/** Evaluates conditions with RE2. */
-export function conditionsHold(group: ConditionGroup, subject: RuleSubject): boolean {
-  return evaluateConditions(group, subject, { regex: re2Tester });
+/**
+ * Evaluates conditions with RE2, resting between them: each may read a body
+ * of a megabyte.
+ */
+export async function conditionsHold(
+  group: ConditionGroup,
+  subject: RuleSubject
+): Promise<boolean> {
+  if (group.conditions.length === 0) return true;
+  const any = group.logic === "or";
+  for (const condition of group.conditions) {
+    if ((await conditionHolds(condition, subject)) === any) return any;
+    await rest();
+  }
+  return !any;
+}
+
+/**
+ * One condition, as the SDK evaluates it. The SDK asks for its searches while
+ * it evaluates, so those are noted first and run in their order. No condition
+ * with a search is negated: it holds as soon as one text matches, and what
+ * comes after that is not searched.
+ */
+async function conditionHolds(condition: Condition, subject: RuleSubject): Promise<boolean> {
+  // One condition has one pattern.
+  let pattern = "";
+  const texts = new Set<string>();
+  const unmatched = evaluateCondition(condition, subject, {
+    regex: (source, text) => {
+      pattern = source;
+      texts.add(text);
+      return false;
+    },
+  });
+  for (const text of texts) {
+    await rest();
+    if (await regexMatches(pattern, text)) return true;
+  }
+  return unmatched;
 }
 
 /** Problems with conditions for `use`, with RE2 checking regular expressions. */

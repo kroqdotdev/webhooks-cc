@@ -15,6 +15,7 @@ import {
 } from "@/lib/supabase/destinations";
 import { reportError } from "@/lib/observability";
 import { isUuid } from "@/lib/uuid";
+import { forAccount } from "@/lib/thread";
 
 /**
  * A dry run: what a destination would send for a captured request, without
@@ -112,13 +113,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
         : saved
           ? await getDestinationMailgunKey(endpoint.id, saved.id)
           : null;
-    const prepared = prepareDelivery(
-      endpoint,
-      destination,
-      picked.request,
-      secret,
-      headers,
-      mailgunKey
+    const prepared = await forAccount(auth.userId, () =>
+      prepareDelivery(endpoint, destination, picked.request, secret, headers, mailgunKey)
     );
     const takesKind = picked.request.kind === "email" ? destination.email : destination.http;
     return reply({

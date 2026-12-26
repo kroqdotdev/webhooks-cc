@@ -1,7 +1,6 @@
 import { RE2JS } from "re2js";
 import { globToRegexSource, layoutIssues } from "@webhooks-cc/sdk";
 import {
-  extractEmailFields,
   htmlToText,
   MAX_LINE_ITEM_COLUMNS,
   MAX_LINE_ITEMS,
@@ -10,9 +9,12 @@ import {
   type ParsedAttachment,
 } from "@webhooks-cc/sdk/email";
 import { conditionsHold, globProblem, regexProblem } from "@/lib/rules";
-import { fieldPatternProblem, re2Find, MAX_FIELD_PROGRAM } from "@/lib/email-fields";
+import { fieldPatternProblem, findEmailFields, MAX_FIELD_PROGRAM } from "@/lib/email-fields";
+import { compileRegex, findMs, testMs } from "@/lib/regex";
 import { ruleSubjectFor } from "@/lib/request-context";
 import type { RequestRecord } from "@/lib/supabase/requests";
+import { runOnThread, SHORT_MS } from "@/lib/thread";
+import type { RowsJob } from "@/lib/thread-jobs";
 import type { ParserSheet } from "./parser";
 import { clipText, uniqueNames } from "./fit";
 
@@ -74,24 +76,28 @@ export { storedLayouts } from "./stored";
 
 /**
  * The first enabled layout among the first `cap` (layouts past the plan's
- * cap are kept but not used) whose match holds, or null.
+ * cap are kept but not used) whose match holds, or null; null too once
+ * `outOfTime` says so.
  */
-export function chooseLayout(
+export async function chooseLayout(
   layouts: readonly Layout[],
   cap: number,
   request: RequestRecord,
   emailFields: Record<string, string | null> | null = null,
-  deadline = Number.POSITIVE_INFINITY
-): Layout | null {
+  outOfTime: () => boolean = () => false
+): Promise<Layout | null> {
   const subject = ruleSubjectFor(request, emailFields);
   for (const layout of layouts.slice(0, Math.max(cap, 0))) {
     // Out of time: no layout rather than a stalled worker.
-    if (Date.now() > deadline) return null;
+    if (outOfTime()) return null;
     if (layout.enabled === false) continue;
     const conditions = layout.match?.conditions ?? [];
     if (
       conditions.length === 0 ||
-      conditionsHold({ logic: layout.match?.logic === "or" ? "or" : "and", conditions }, subject)
+      (await conditionsHold(
+        { logic: layout.match?.logic === "or" ? "or" : "and", conditions },
+        subject
+      ))
     ) {
       return layout;
     }
@@ -99,48 +105,22 @@ export function chooseLayout(
   return null;
 }
 
-export function layoutFieldValues(
+export async function layoutFieldValues(
   request: RequestRecord,
   layout: Layout
-): Record<string, string | null> {
+): Promise<Record<string, string | null>> {
   if (!request.email || !layout.fields?.length) return {};
-  return extractEmailFields(
-    { email: request.email, headers: request.headers ?? {} },
-    layout.fields,
-    re2Find
-  );
+  return findEmailFields({ email: request.email, headers: request.headers ?? {} }, layout.fields);
 }
 
+/** A line-item pattern, when it compiles within its size limit. */
 function compile(pattern: string | undefined): RE2JS | null {
-  if (!pattern) return null;
-  try {
-    const regex = RE2JS.compile(pattern);
-    return regex.programSize() <= MAX_FIELD_PROGRAM * 5 ? regex : null;
-  } catch {
-    return null;
-  }
+  const regex = pattern ? compileRegex(pattern) : null;
+  return regex && regex.programSize() <= MAX_FIELD_PROGRAM * 5 ? regex : null;
 }
 
 function clip(value: string | null): string | null {
   return value === null ? null : clipText(value, MAX_CELL);
-}
-
-/** The text between the start and end markers, when the spec has them. */
-function region(text: string, spec: LineItemsSpec): string {
-  // Cut on a code point: a capture running to the cut must not end in half an emoji.
-  let out = clipText(text, MAX_LINE_ITEM_TEXT);
-  const start = compile(spec.start);
-  if (start) {
-    const matcher = start.matcher(out);
-    if (!matcher.find()) return "";
-    out = out.slice(matcher.end());
-  }
-  const end = compile(spec.end);
-  if (end) {
-    const matcher = end.matcher(out);
-    if (matcher.find()) out = out.slice(0, matcher.start());
-  }
-  return out;
 }
 
 /** Line items and their columns in order (stored JSON objects do not keep key order). */
@@ -155,53 +135,64 @@ export interface LineItems {
 const MAX_SHEET_COLUMNS = MAX_LINE_ITEM_COLUMNS;
 const MAX_COLUMN_NAME = 100;
 
-/** Line items read from text stop after this long; the regex runs on the server's main thread. */
+/** Line items read from text stop after this long. */
 export const LINE_ITEMS_BUDGET_MS = 2_000;
 /** Finds of a line-item pattern per email, empty ones included. */
 const MAX_FINDS = MAX_LINE_ITEMS * 4;
 
 /**
  * Rows from a pattern with named groups found again and again in the email's
- * text or HTML. Bounded in time (`deadline`) and in finds, so no pattern can
- * hold the server; a scan cut short says so (`truncated`).
+ * text or HTML, on a thread (lib/thread.ts). Bounded in time (`budgetMs`,
+ * from when the scan starts) and in finds; a scan cut short says so
+ * (`truncated`).
+ *
+ * How long a scan takes depends on its matches, not only on the text's length.
+ * It first gets half of what a short job may take, the other half being for its
+ * last find, which cannot be stopped; one that needs more is run as a long job.
  */
-export function lineItemsFromText(
+export async function lineItemsFromText(
   request: RequestRecord,
   spec: LineItemsSpec,
-  deadline = Date.now() + LINE_ITEMS_BUDGET_MS
-): LineItems {
+  budgetMs = LINE_ITEMS_BUDGET_MS
+): Promise<LineItems> {
   const email = request.email;
   const regex = compile(spec.pattern);
   if (!email || !regex) return { rows: [], columns: [] };
   const source = spec.from === "html" ? htmlToText(email.html ?? "") : (email.text ?? "");
-  const text = region(source, spec);
-  const groups = regex.namedGroups() as Record<string, number>;
-  const names = Object.keys(groups).sort((a, b) => groups[a] - groups[b]);
-  const rows: Record<string, string | null>[] = [];
-  const matcher = regex.matcher(text);
-  let finds = 0;
-  let truncated = false;
-  while (rows.length < MAX_LINE_ITEMS) {
-    if (finds++ >= MAX_FINDS || Date.now() > deadline) {
-      truncated = true;
-      break;
-    }
-    if (!matcher.find()) break;
-    // An empty match is skipped; the matcher moves on past it.
-    if (matcher.end() === matcher.start()) continue;
-    // Entries, not assignment: a group named __proto__ stays a column.
-    rows.push(
-      Object.fromEntries(
-        names.length === 0
-          ? [["value", clip(matcher.group(0))]]
-          : names.map((name) => [name, clip(matcher.group(name) ?? null)])
-      )
-    );
+  // Cut on a code point: a capture running to the cut must not end in half an emoji.
+  const text = clipText(source, MAX_LINE_ITEM_TEXT);
+  const start = compile(spec.start);
+  const end = compile(spec.end);
+  const oneFindMs = [start, end].reduce(
+    (sum, marker) => sum + (marker ? testMs(marker, text) : 0),
+    findMs(regex, text)
+  );
+  const job: RowsJob = {
+    kind: "rows",
+    pattern: regex.pattern(),
+    text,
+    start: start?.pattern() ?? null,
+    end: end?.pattern() ?? null,
+    maxRows: MAX_LINE_ITEMS,
+    maxFinds: MAX_FINDS,
+    budgetMs,
+  };
+  const half = SHORT_MS / 2;
+  let found =
+    oneFindMs <= half
+      ? await runOnThread({ ...job, budgetMs: Math.min(half, budgetMs) }, oneFindMs + half)
+      : null;
+  if (!found || (found.truncated && budgetMs > half)) {
+    found = await runOnThread(job, Math.max(oneFindMs + budgetMs, SHORT_MS + 1));
   }
+  const columns = found.names.length === 0 ? ["value"] : found.names;
   return {
-    rows,
-    columns: names.length === 0 ? ["value"] : names,
-    ...(truncated ? { truncated: true } : {}),
+    // Entries, not assignment: a group named __proto__ stays a column.
+    rows: found.rows.map((row) =>
+      Object.fromEntries(columns.map((name, i) => [name, clip(row[i] ?? null)]))
+    ),
+    columns,
+    ...(found.truncated ? { truncated: true } : {}),
   };
 }
 

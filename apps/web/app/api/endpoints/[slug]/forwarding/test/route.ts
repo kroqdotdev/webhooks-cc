@@ -11,6 +11,7 @@ import {
 } from "@/lib/supabase/destinations";
 import { reportError } from "@/lib/observability";
 import { isTurnedOff, TURNED_OFF_ERROR } from "@/lib/supabase/teams-endpoints";
+import { forAccount } from "@/lib/thread";
 
 /**
  * Sends one delivery to the primary destination (what the endpoint's old
@@ -52,13 +53,15 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
       destination,
     });
     if ("error" in picked) return reply({ error: picked.error }, picked.status);
-    const prepared = prepareDelivery(
-      endpoint,
-      destination,
-      picked.request,
-      (await getDestinationSecret(endpoint.id, destination.id)) ?? "",
-      await getDestinationHeaders(endpoint.id, destination.id),
-      await getDestinationMailgunKey(endpoint.id, destination.id)
+    const prepared = await forAccount(auth.userId, async () =>
+      prepareDelivery(
+        endpoint,
+        destination,
+        picked.request,
+        (await getDestinationSecret(endpoint.id, destination.id)) ?? "",
+        await getDestinationHeaders(endpoint.id, destination.id),
+        await getDestinationMailgunKey(endpoint.id, destination.id)
+      )
     );
     const sent = await sendPrepared(prepared);
     if (!sent.sent) return reply({ error: sent.reason }, 400);

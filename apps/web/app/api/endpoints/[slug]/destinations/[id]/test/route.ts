@@ -18,6 +18,7 @@ import { DropError, dropsOffered } from "@/lib/drops/connect";
 import { testDropTarget } from "@/lib/drops/target";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Destination } from "@/lib/supabase/destinations";
+import { forAccount } from "@/lib/thread";
 
 type Params = { params: Promise<{ slug: string; id: string }> };
 
@@ -88,13 +89,15 @@ export async function POST(request: Request, { params }: Params) {
     });
     if ("error" in picked) return reply({ error: picked.error }, picked.status);
     const secret = (await getDestinationSecret(endpoint.id, id)) ?? "";
-    const prepared = prepareDelivery(
-      endpoint,
-      destination,
-      picked.request,
-      secret,
-      await getDestinationHeaders(endpoint.id, id),
-      await getDestinationMailgunKey(endpoint.id, id)
+    const prepared = await forAccount(auth.userId, async () =>
+      prepareDelivery(
+        endpoint,
+        destination,
+        picked.request,
+        secret,
+        await getDestinationHeaders(endpoint.id, id),
+        await getDestinationMailgunKey(endpoint.id, id)
+      )
     );
     const sent = await sendPrepared(prepared);
     if (!sent.sent) return reply({ error: sent.reason }, 400);
