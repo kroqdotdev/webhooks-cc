@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { reportError } from "@/lib/observability";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 /**
@@ -16,9 +17,10 @@ export async function GET() {
     .single();
 
   if (error || !data) {
+    reportError("Failed to read site stats", error);
     return NextResponse.json(
-      { total_webhooks: 0, total_endpoints: 0, total_users: 0 },
-      { headers: { "Cache-Control": "public, s-maxage=3600, stale-while-revalidate=7200" } }
+      { error: "Stats could not be read. Try again in a few seconds." },
+      { status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "5" } }
     );
   }
 

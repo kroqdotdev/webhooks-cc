@@ -25,7 +25,8 @@ describe("the begin ticket for a connection started on mailhooks.cc", () => {
 
   it("is refused when tampered with, and is never a state (nor a state a ticket)", () => {
     const ticket = sealBeginTicket(CONSENT, "n", "h");
-    const tampered = `${ticket.slice(0, -2)}${ticket.endsWith("A") ? "B" : "A"}A`;
+    const middle = ticket.length >> 1;
+    const tampered = `${ticket.slice(0, middle)}${ticket[middle] === "A" ? "B" : "A"}${ticket.slice(middle + 1)}`;
     expect(openBeginTicket(tampered)).toBeNull();
     expect(openState(ticket)).toBeNull();
     const state = sealState({

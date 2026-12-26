@@ -111,6 +111,14 @@ export function explainNoAnswer(result: SenderNoAnswer): AnswerExplanation {
         "The request was sent, but the server did not answer in time, so whether it handled it is unknown. Webhook providers wait only seconds for an answer, so a handler should answer first and do slow work afterwards.",
     };
   }
+  // The connection opened and then broke, so the request may have arrived.
+  if (/^The connection (was reset|failed)\.$/.test(result.error)) {
+    return {
+      outcome: "unreadable",
+      title: "The connection broke before an answer",
+      detail: `${result.error} The server may have got the request, so check its logs before you send it again.`,
+    };
+  }
   return {
     outcome: "failed",
     title: "The URL could not be reached",

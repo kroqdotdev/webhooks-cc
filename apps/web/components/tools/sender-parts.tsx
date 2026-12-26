@@ -22,7 +22,9 @@ export type SendOutcome =
   | { kind: "answer"; answer: SenderAnswer }
   | { kind: "no-answer"; result: SenderNoAnswer }
   | { kind: "refused"; refusal: SenderRefusal }
-  | { kind: "offline" };
+  | { kind: "offline" }
+  /** Something answered, but not our route: an error page of the proxy in front of it. */
+  | { kind: "unreadable" };
 
 /** Posts the request to our sender. Same origin, so the browser sends the Origin the route checks. */
 export async function sendThroughServer(request: SenderRequest): Promise<SendOutcome> {
@@ -42,7 +44,7 @@ export async function sendThroughServer(request: SenderRequest): Promise<SendOut
   try {
     data = await response.json();
   } catch {
-    return { kind: "offline" };
+    return { kind: "unreadable" };
   }
   if (!response.ok) {
     const refusal = data as Partial<SenderRefusal>;
@@ -108,6 +110,7 @@ export function outcomeLabel(outcome: SendOutcome): string {
         ? outcome.refusal.code
         : "refused";
     case "offline":
+    case "unreadable":
       return "unreadable";
   }
 }
@@ -120,13 +123,21 @@ export function waitText(seconds: number): string {
   return `${Math.round(minutes / 60)} hours`;
 }
 
-/** A refusal before anything was sent, in the words shown above the result. */
+/** Why there is nothing to show from the target, in the words shown above the result. */
 export function refusalExplanation(outcome: SendOutcome): AnswerExplanation | null {
   if (outcome.kind === "offline") {
     return {
       outcome: "unreadable",
       title: "webhooks.cc could not be reached",
       detail: "The request never left your browser. Check your connection and try again.",
+    };
+  }
+  if (outcome.kind === "unreadable") {
+    return {
+      outcome: "unreadable",
+      title: "webhooks.cc answered with an error",
+      detail:
+        "We cannot tell whether your request was sent on. Check the receiving side before you send it again.",
     };
   }
   if (outcome.kind !== "refused") return null;

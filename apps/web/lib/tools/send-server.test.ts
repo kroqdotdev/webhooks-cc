@@ -575,6 +575,11 @@ describe("targetKey", () => {
       "https://api.telegram.org/bot123:abc/getMe"
     );
     same("https://webhook.site/0b0c9a1e", "https://webhook.site/0b0c9a1e/any/path");
+    same("https://go.webhooks.cc/w/abc", "https://go.webhooks.cc/w/%61Bc/%zz");
+    same(
+      "https://discord.com/api/webhooks/123/a",
+      "https://ptb.discordapp.com/api/webhooks/%3123/a"
+    );
     same("https://acme.m.pipedream.net/", "https://acme.m.pipedream.net/x/y");
     same("https://hooks.slack.com/services/T/B/X", "https://hooks.slack.com//services/T/B/X/");
     expect(key("https://hooks.zapier.com/hooks/catch/12/ab").key).not.toBe(

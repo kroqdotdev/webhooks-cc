@@ -177,10 +177,20 @@ export async function presignGet(
   return signed.url;
 }
 
+/** The name percent-encoded in at most 600 characters: whole characters dropped, the extension kept. */
+function encodedFilename(filename: string): string {
+  const extension = /\.[^.]{1,10}$/.exec(filename)?.[0] ?? "";
+  const stem = Array.from(filename.slice(0, filename.length - extension.length));
+  let encoded = encodeURIComponent(filename);
+  while (encoded.length > 600 && stem.pop())
+    encoded = encodeURIComponent(stem.join("") + extension);
+  return encoded;
+}
+
 /** `attachment; filename=...` with an RFC 5987 UTF-8 copy for non-ASCII names. */
 export function contentDisposition(filename: string): string {
   const fallback = filename.replace(/[^\x20-\x7e]|["\\]/g, "_").slice(0, 200) || "download";
-  return `attachment; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(filename).slice(0, 600)}`;
+  return `attachment; filename="${fallback}"; filename*=UTF-8''${encodedFilename(filename)}`;
 }
 
 /** Keys under a prefix (at most `max`). */

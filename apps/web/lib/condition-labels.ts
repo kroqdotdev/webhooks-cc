@@ -219,7 +219,7 @@ export function fieldsFor(use: ConditionUse): ConditionField[] {
     "size",
   ];
   if (use === "response") return response;
-  return [...response, "kind", "email", "spam_score", "email_auth", "signature"];
+  return [...response, "kind", "email", "email_field", "spam_score", "email_auth", "signature"];
 }
 
 /** Whether the operator needs a value. */

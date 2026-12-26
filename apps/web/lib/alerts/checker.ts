@@ -105,14 +105,17 @@ async function openAlert(
   if (insertError && insertError.code !== "23505") throw insertError;
 }
 
+/** `quiet` for an alert that ends because its rule or fields are gone: nothing recovered, so nobody is told. */
 async function resolveAlert(
   endpointId: string,
   kind: AlertKind,
-  subject: string | null
+  subject: string | null,
+  quiet = false
 ): Promise<void> {
+  const now = new Date().toISOString();
   let query = createAdminClient()
     .from("alert_events")
-    .update({ resolved_at: new Date().toISOString() })
+    .update({ resolved_at: now, ...(quiet && { notified_resolve_at: now }) })
     .eq("endpoint_id", endpointId)
     .eq("kind", kind)
     .is("resolved_at", null);
@@ -192,6 +195,12 @@ async function checkFields(
       );
     }
   }
+  // Without fields (or layouts, where no match is a miss) there is nothing to
+  // miss, and nothing later that would end an alert still open.
+  const nothingToMiss =
+    (required.length === 0 && layouts.length === 0) ||
+    (alert.field_failures === null && alert.field_failure_share === null);
+  if (nothingToMiss) await resolveAlert(endpoint.id, "fields", null, true);
   if (rows.length === 0 && late.length === 0) return;
   if (rows.length > 0) {
     const last = rows[rows.length - 1];
@@ -201,13 +210,7 @@ async function checkFields(
   rows = [...late, ...rows];
   update.seen_ids = [...(alert.seen_ids ?? []), ...rows.map((row) => row.id)].slice(-SEEN_IDS);
 
-  // Without fields (or layouts, where no match is a miss) there is nothing to miss.
-  if (
-    (required.length === 0 && layouts.length === 0) ||
-    (alert.field_failures === null && alert.field_failure_share === null)
-  ) {
-    return;
-  }
+  if (nothingToMiss) return;
   let lastMissing: string[] = [];
   let lastMissingId: string | null = null;
   // The layout that email matched: where a missing field is defined.
@@ -298,7 +301,7 @@ function parseOf(row: EmailRow): "none" | "pending" | "failed" | ParsedEmail {
 
 async function checkSilence(alert: AlertRow, endpoint: EndpointRow): Promise<void> {
   if (alert.silence_hours === null) {
-    await resolveAlert(endpoint.id, "silence", null);
+    await resolveAlert(endpoint.id, "silence", null, true);
     return;
   }
   // The endpoint row says when mail last arrived, also for endpoints that

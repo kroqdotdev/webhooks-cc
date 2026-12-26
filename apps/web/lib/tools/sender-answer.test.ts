@@ -37,20 +37,18 @@ describe("explainSenderAnswer", () => {
 });
 
 describe("explainNoAnswer", () => {
-  it("does not call a timeout a failure, since the request may have landed", () => {
-    expect(
-      explainNoAnswer({ sent: false, code: "timeout", error: "", durationMs: 1, dropped: [] })
-        .outcome
-    ).toBe("unreadable");
-    expect(
-      explainNoAnswer({
-        sent: false,
-        code: "unreachable",
-        error: "The connection was refused.",
-        durationMs: 1,
-        dropped: [],
-      }).detail
-    ).toContain("The connection was refused.");
+  const explain = (code: "timeout" | "unreachable", error: string) =>
+    explainNoAnswer({ sent: false, code, error, durationMs: 1, dropped: [] });
+
+  it("does not call a timeout or a dropped connection a failure, since the request may have landed", () => {
+    expect(explain("timeout", "").outcome).toBe("unreadable");
+    for (const error of ["The connection was reset.", "The connection failed."]) {
+      expect(explain("unreachable", error).outcome).toBe("unreadable");
+      expect(explain("unreachable", error).detail).not.toContain("Nothing was delivered");
+    }
+    expect(explain("unreachable", "The connection was refused.").detail).toBe(
+      "The connection was refused. Nothing was delivered."
+    );
   });
 });
 

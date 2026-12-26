@@ -383,7 +383,8 @@ export function senderCurl(request: {
     lines.push(`-H ${shellQuote(`${name}: ${value}`)}`);
   }
   if (request.body !== null && request.body !== "") {
-    lines.push(`--data-binary ${shellQuote(request.body)}`);
+    // Not --data-binary, which reads a file for a body that starts with @.
+    lines.push(`--data-raw ${shellQuote(request.body)}`);
   }
   return lines.join(" \\\n  ");
 }
