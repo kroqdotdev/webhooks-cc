@@ -1,16 +1,11 @@
-import type { Request, ClickHouseRequest } from "@/types/request";
+import { getItemId, type Request, type ClickHouseRequest } from "@/types/request";
 
 type ExportableRequest = Request | ClickHouseRequest;
-
-/** Get a string ID from either request type. */
-function getId(r: ExportableRequest): string {
-  return "_id" in r ? r._id : r.id;
-}
 
 /** Export requests as a JSON string. */
 export function exportToJson(requests: ExportableRequest[]): string {
   const data = requests.map((r) => ({
-    id: getId(r),
+    id: getItemId(r),
     method: r.method,
     path: r.path,
     headers: r.headers,
@@ -28,7 +23,7 @@ export function exportToJson(requests: ExportableRequest[]): string {
 export function exportToCsv(requests: ExportableRequest[]): string {
   const headers = ["id", "method", "path", "content_type", "ip", "size", "received_at", "body"];
   const rows = requests.map((r) => [
-    getId(r),
+    getItemId(r),
     r.method,
     r.path,
     r.contentType ?? "",
@@ -55,7 +50,7 @@ export function exportToCsv(requests: ExportableRequest[]): string {
 }
 
 /** Trigger a file download in the browser. */
-export function downloadFile(content: string, filename: string, mimeType: string) {
+export function downloadFile(content: BlobPart, filename: string, mimeType: string) {
   if (typeof document === "undefined") return;
   const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
@@ -67,6 +62,7 @@ export function downloadFile(content: string, filename: string, mimeType: string
     a.click();
   } finally {
     document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    // Not at once: some browsers would break off a large download.
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 }

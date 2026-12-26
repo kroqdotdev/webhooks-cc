@@ -215,7 +215,7 @@ export default function ApiKeysPage() {
                               <AlertDialogCancel>Keep key</AlertDialogCancel>
                               <AlertDialogAction
                                 onClick={() => void handleDelete(key)}
-                                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                                variant="destructive"
                               >
                                 Delete key
                               </AlertDialogAction>

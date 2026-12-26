@@ -79,12 +79,7 @@ export function AiAssistPanel({
       .then(setInfo)
       .catch(() => undefined);
   }, [accessToken, slug]);
-  useEffect(() => {
-    if (!accessToken) return;
-    fetchAiAssists(accessToken, slug)
-      .then(setInfo)
-      .catch(() => setInfo(null));
-  }, [accessToken, slug]);
+  useEffect(refreshInfo, [refreshInfo]);
   // With none left, read the count again when the next one comes back (within a day).
   const nextAt = info?.nextAt ?? null;
   const noneLeft = info !== null && info.used >= info.allowed;

@@ -343,22 +343,19 @@ export interface WebProviderOption<T extends string = string> {
   label: string;
 }
 
-export const WEB_TEMPLATE_PROVIDER_OPTIONS: readonly WebProviderOption<TemplateProvider>[] =
-  TEMPLATE_PROVIDERS.map((provider) => ({
-    id: provider,
-    label:
-      provider === "sendgrid"
-        ? `${PROVIDER_LABELS[provider]} template`
-        : provider === "discord"
-          ? `${PROVIDER_LABELS[provider]} template`
-          : provider === "plaid"
-            ? `${PROVIDER_LABELS[provider]} template`
-            : provider === "gitlab" || provider === "telegram"
-              ? `${PROVIDER_LABELS[provider]} template (token)`
-              : provider === "paypal"
-                ? `${PROVIDER_LABELS[provider]} template`
-                : `${PROVIDER_LABELS[provider]} template (signed)`,
-  }));
+/** Providers whose templates carry no signature, or a secret token instead of one. */
+const UNSIGNED_TEMPLATES = new Set<TemplateProvider>(["sendgrid", "discord", "plaid", "paypal"]);
+const TOKEN_TEMPLATES = new Set<TemplateProvider>(["gitlab", "telegram"]);
+
+export const WEB_TEMPLATE_PROVIDER_OPTIONS: readonly (WebProviderOption<TemplateProvider> & {
+  signed: boolean;
+})[] = TEMPLATE_PROVIDERS.map((provider) => ({
+  id: provider,
+  label: TOKEN_TEMPLATES.has(provider)
+    ? `${PROVIDER_LABELS[provider]} (secret token)`
+    : PROVIDER_LABELS[provider],
+  signed: !UNSIGNED_TEMPLATES.has(provider),
+}));
 
 export const WEB_VERIFICATION_PROVIDER_OPTIONS: readonly WebProviderOption<WebProviderId>[] = [
   ...VERIFY_PROVIDERS.map((provider) => ({

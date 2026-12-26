@@ -16,7 +16,7 @@ const DropdownMenuGroup = Menu.Group;
  * `list` is the dashboard's bordered list, each item a full-width row in small
  * bold type (give every item but the last `border-b`).
  */
-export type MenuLook = "panel" | "list";
+type MenuLook = "panel" | "list";
 
 const CONTENT_LOOK: Record<MenuLook, string> = {
   panel:

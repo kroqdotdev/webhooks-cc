@@ -182,10 +182,7 @@ export function ManageSubscriptionDialog({
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Keep subscription</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={handleConfirmCancel}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            >
+            <AlertDialogAction onClick={handleConfirmCancel} variant="destructive">
               Yes, cancel
             </AlertDialogAction>
           </AlertDialogFooter>

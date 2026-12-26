@@ -328,6 +328,9 @@ export interface SegmentedOption<T extends string> {
   count?: number | string;
 }
 
+/** A view switch's own edge: a light hairline, not the darker control edge of a radio group. */
+export const VIEW_SWITCH = "border-border!";
+
 /**
  * The segmented control (the JSON pane's Formatted | Tree pattern) as a
  * radio group: one tab stop, and the arrow keys move the choice.
@@ -423,8 +426,7 @@ export function useConfirmStep() {
   const cancel = useCallback(() => {
     if (settled()) setArmed(false);
   }, [settled]);
-  const reset = useCallback(() => setArmed(false), []);
-  return { armed, arm, cancel, reset, settled, cancelRef };
+  return { armed, arm, cancel, settled, cancelRef };
 }
 
 export function useSave(slug: string) {
@@ -461,10 +463,10 @@ export function useSave(slug: string) {
  * Scrolls a settings section into view (no smooth scroll under reduced motion)
  * and moves focus to its heading, so the next Tab lands inside the section.
  */
-export function scrollToSection(id: SettingsSection, { smooth = true }: { smooth?: boolean } = {}) {
+export function scrollToSection(id: SettingsSection) {
   const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   document
     .getElementById(`settings-${id}`)
-    ?.scrollIntoView({ behavior: smooth && !reduce ? "smooth" : "auto", block: "start" });
+    ?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
   document.getElementById(`settings-${id}-title`)?.focus({ preventScroll: true });
 }

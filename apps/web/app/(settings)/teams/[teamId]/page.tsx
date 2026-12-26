@@ -720,7 +720,7 @@ function TeamDetailContent() {
                                   <AlertDialogCancel>Keep member</AlertDialogCancel>
                                   <AlertDialogAction
                                     onClick={() => void handleRemoveMember(member)}
-                                    className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                                    variant="destructive"
                                   >
                                     Remove
                                   </AlertDialogAction>
@@ -946,7 +946,7 @@ function TeamDetailContent() {
                       <AlertDialogCancel>Keep team</AlertDialogCancel>
                       <AlertDialogAction
                         onClick={() => void handleDeleteTeam()}
-                        className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                        variant="destructive"
                       >
                         Delete team
                       </AlertDialogAction>
@@ -980,7 +980,7 @@ function TeamDetailContent() {
                       <AlertDialogCancel>Stay</AlertDialogCancel>
                       <AlertDialogAction
                         onClick={() => void handleLeaveTeam()}
-                        className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                        variant="destructive"
                       >
                         Leave team
                       </AlertDialogAction>

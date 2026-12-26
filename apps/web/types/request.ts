@@ -62,53 +62,13 @@ export interface RequestSummary {
 }
 
 /** A request from search/pagination (uses string id instead of _id). */
-export interface ClickHouseRequest {
+export type ClickHouseRequest = Omit<Request, "_id" | "_creationTime" | "endpointId"> & {
   id: string;
   slug: string;
-  method: string;
-  path: string;
-  headers: Record<string, string>;
-  body?: string;
-  bodyRaw?: string;
-  queryParams: Record<string, string>;
-  queryRaw?: string;
-  contentType?: string;
-  ip: string;
-  size: number;
-  receivedAt: number;
-  signatureVerified?: boolean | null;
-  signatureError?: string | null;
-  signingProvider?: string | null;
-  responseStatus?: number | null;
-  responseRule?: string | null;
-  /** What the local app answered, for a live capture (`whk tunnel --live`). */
-  liveResponse?: LiveResponse | null;
-  detectedProvider?: string | null;
-  detectedEvent?: string | null;
-  kind?: "http" | "email";
-  email?: EmailCapture | null;
-  /** What the endpoint's layouts found (emails on endpoints with layouts). */
-  parsed?: ParsedEmail | null;
-}
+};
 
-/** Summary shape for ClickHouse results displayed in the sidebar list. */
-export interface ClickHouseSummary {
-  id: string;
-  method: string;
-  path: string;
-  contentType?: string;
-  size: number;
-  receivedAt: number;
-  signatureVerified?: boolean | null;
-  signatureError?: string | null;
-  signingProvider?: string | null;
-  responseStatus?: number | null;
-  responseRule?: string | null;
-  detectedProvider?: string | null;
-  detectedEvent?: string | null;
-  kind?: "http" | "email";
-  email?: EmailSummary | null;
-}
+/** The list's summary of a request from search or an older page. */
+export type ClickHouseSummary = Omit<RequestSummary, "_id" | "_creationTime"> & { id: string };
 
 /** Union type for items in the request list. */
 export type AnyRequestSummary = RequestSummary | ClickHouseSummary;
@@ -140,15 +100,15 @@ export function getMethodColor(method: string): string {
 
 export type KindFilter = "all" | "http" | "email";
 
+/** A request's id, whichever of its two shapes it has. */
+export function getItemId(item: { _id: string } | { id: string }): string {
+  return "_id" in item ? item._id : item.id;
+}
+
 /** Whether a list item is a captured email (by method only for records without `kind`). */
 export function isEmailItem(item: { kind?: "http" | "email"; method: string }): boolean {
   return item.kind ? item.kind === "email" : item.method === "EMAIL";
 }
-
-// Export for backwards compatibility, but prefer getMethodColor()
-export const METHOD_COLORS: Record<string, string> = {
-  ...METHOD_COLORS_MAP,
-};
 
 /** A request's full receive time for detail views, e.g. "Nov 9, 13:50:36". */
 export function formatFullTimestamp(timestamp: number): string {

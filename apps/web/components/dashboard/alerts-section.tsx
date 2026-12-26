@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@/components/providers/supabase-auth-provider";
 import type { EmailField } from "@webhooks-cc/sdk/email";
 import {
@@ -206,10 +206,7 @@ export function AlertsSection({ endpoint }: { endpoint: DashboardEndpoint }) {
       throw err;
     }
   };
-  const fieldNames = useMemo(
-    () => (endpoint.emailFields ?? []).map((field) => field.name),
-    [endpoint.emailFields]
-  );
+  const fieldNames = (endpoint.emailFields ?? []).map((field) => field.name);
 
   // Whether the draft has changes not saved yet, for the load below.
   const dirtyRef = useRef(false);

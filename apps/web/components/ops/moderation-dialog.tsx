@@ -371,10 +371,7 @@ export function ModerationDialog({
           <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
           <AlertDialogAction
             disabled={busy || !ready}
-            className={cn(
-              spec.destructive &&
-                "bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            )}
+            variant={spec.destructive ? "destructive" : "default"}
             onClick={(event) => {
               event.preventDefault();
               setBusy(true);

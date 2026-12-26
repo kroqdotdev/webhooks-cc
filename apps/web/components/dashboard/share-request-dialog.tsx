@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Check, Copy, EyeOff, Link2, Trash2 } from "lucide-react";
+import { EyeOff, Link2, Trash2 } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -11,6 +11,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { CopyIcon } from "@/components/ui/copy-button";
 import { Button } from "@/components/ui/button";
 import { useCopyWithFeedback } from "@/hooks/use-copy-with-feedback";
 import { Segmented, SwitchRow } from "./settings-primitives";
@@ -91,12 +92,9 @@ export function ShareRequestDialog({
     };
   }, [open, accessToken, requestId]);
 
-  const copy = useCallback(
-    async (link: RequestShareLink) => {
-      await copyText(shareUrl(link.token), link.id);
-    },
-    [copyText]
-  );
+  const copy = async (link: RequestShareLink) => {
+    await copyText(shareUrl(link.token), link.id);
+  };
 
   const create = async () => {
     setBusy(true);
@@ -222,11 +220,7 @@ export function ShareRequestDialog({
                       className="p-1 text-muted-foreground hover:text-foreground cursor-pointer"
                       aria-label="Copy link"
                     >
-                      {copiedId === link.id ? (
-                        <Check className="h-3.5 w-3.5" />
-                      ) : (
-                        <Copy className="h-3.5 w-3.5" />
-                      )}
+                      <CopyIcon copied={copiedId === link.id} className="h-3.5 w-3.5" />
                     </button>
                     <button
                       onClick={() => revoke(link)}

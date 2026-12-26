@@ -1,15 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
-import {
-  HelpCircle,
   Keyboard,
   Star,
   StickyNote,
@@ -30,7 +23,6 @@ import {
 } from "lucide-react";
 import { TextLink } from "@/components/ui/text-link";
 import { WEB_VERIFICATION_PROVIDER_OPTIONS } from "@/lib/provider-catalog";
-import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs";
 
 interface Section {
@@ -517,30 +509,15 @@ export function DashboardGuideDialog({
   open,
   onOpenChange,
 }: {
-  /** Controlled open state, for opening from a menu; uses its own button otherwise. */
-  open?: boolean;
-  onOpenChange?: (open: boolean) => void;
-} = {}) {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
   const [activeSection, setActiveSection] = useState("overview");
 
   const current = SECTIONS.find((s) => s.id === activeSection) ?? SECTIONS[0];
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      {open === undefined && (
-        <DialogTrigger
-          render={
-            <Button
-              variant="surface"
-              className="py-1.5! px-3! text-xs flex items-center gap-1.5"
-              data-shortcut="guide"
-            />
-          }
-        >
-          <HelpCircle className="h-3.5 w-3.5" />
-          Guide
-        </DialogTrigger>
-      )}
       {/* As tall as the longer of the two columns, up to 85vh; each column scrolls past that. */}
       <DialogContent className="max-w-3xl max-h-[85vh] p-0 overflow-hidden">
         <Tabs

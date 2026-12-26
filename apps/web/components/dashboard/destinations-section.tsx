@@ -27,7 +27,7 @@ import {
 } from "@/lib/dashboard-api";
 import { describeConditions } from "@/lib/condition-labels";
 import { isChatUrl } from "@/lib/forwarding/format";
-import { chatServiceName, formatCappedCount } from "@/lib/forwarding/display";
+import { chatServiceName, formatCappedCount, hostOf } from "@/lib/forwarding/display";
 import { StatusDot } from "./delivery-journey";
 import { DestinationEditor, type DestinationPreset } from "./destination-editor";
 import {
@@ -97,14 +97,6 @@ const FORMAT_NAMES: Record<string, string> = {
   file_drop: "File drop",
   ...INBOUND_EMAIL_FORMAT_NAMES,
 };
-
-function hostOf(url: string): string {
-  try {
-    return new URL(url).host;
-  } catch {
-    return url;
-  }
-}
 
 /** The row's name: the one given, else the channel or host it goes to. */
 function titleOf(destination: DashboardDestination): string {
@@ -268,7 +260,7 @@ export function DestinationsSection({
   const [adding, setAdding] = useState<DestinationPreset | null>(null);
   const [picking, setPicking] = useState(false);
   // After a save: the row to bring into view once the list has it, and the
-  // confirmation under the list.
+  // confirmation, announced by the status line above the list.
   const [revealId, setRevealId] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ id: string; text: string; added: boolean } | null>(null);
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -512,7 +504,7 @@ export function DestinationsSection({
                       </span>
                     )}
                     {notice?.added && notice.id === destination.id && (
-                      // Shown where the eye lands; the status line under the list announces it.
+                      // Shown where the eye lands; the status line above the list announces it.
                       <span aria-hidden className="block text-xs font-semibold text-primary">
                         {notice.text}
                       </span>

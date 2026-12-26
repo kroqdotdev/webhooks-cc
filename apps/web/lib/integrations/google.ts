@@ -662,7 +662,3 @@ export function spreadsheetIdOf(url: string): string | null {
     /^https:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]{20,100})(?:[/?#]|$)/.exec(url);
   return match ? match[1] : null;
 }
-
-export function spreadsheetUrl(id: string): string {
-  return `https://docs.google.com/spreadsheets/d/${id}/edit`;
-}

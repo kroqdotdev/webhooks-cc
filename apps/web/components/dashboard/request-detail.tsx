@@ -3,23 +3,15 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import { Tabs, TabsPanel } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
-import {
-  Copy,
-  Check,
-  ChevronDown,
-  Download,
-  Send,
-  Settings,
-  Link as LinkIcon,
-  StickyNote,
-  X,
-} from "lucide-react";
+import { Copy, Check, ChevronDown, Download, Link as LinkIcon, StickyNote, X } from "lucide-react";
 import { ReplayDialog } from "./replay-dialog";
 import { useCopyWithFeedback } from "@/hooks/use-copy-with-feedback";
 import { formatBytes, formatFullTimestamp } from "@/types/request";
 import { hexDump, requestBodyBytes } from "@/lib/body-bytes";
 import type { Request, ClickHouseRequest } from "@/types/request";
 import { WEBHOOK_BASE_URL, SKIP_HEADERS_FOR_CURL } from "@/lib/constants";
+import { downloadFile } from "@/lib/export";
+import { shellQuote } from "@/lib/tools/curl";
 import { detectFormat, formatBody, getFormatLabel, type BodyFormat } from "@/lib/format";
 import { getHighlightLanguage, highlightBody, isTooLongToHighlight } from "@/lib/highlight";
 import { trackRequestViewed, trackRequestDetailTabChanged } from "@/lib/analytics";
@@ -27,6 +19,7 @@ import { generatePayloadSchema, payloadSample } from "@webhooks-cc/sdk/schema";
 import { hasSchemaSample, schemaRootName, type SchemaSource } from "@/lib/payload-schema";
 import { JsonTree } from "./json-tree";
 import { SectionTabList } from "./section-tabs";
+import { Segmented, VIEW_SWITCH } from "./settings-primitives";
 import { capturedUrl, SignatureTab, SignatureVerificationBadge } from "./signature-tab";
 import { ProviderBadge } from "./provider-badge";
 import { DeliveriesPane, type DeliveryEndpoint } from "./delivery-pane";
@@ -43,24 +36,20 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { CodeBox } from "@/components/ui/code";
-import { Radio, RadioGroup } from "@/components/ui/radio-group";
+import { CopyIcon } from "@/components/ui/copy-button";
 
 /** Any request shape that has the fields needed for display. */
 export type DisplayableRequest = Request | ClickHouseRequest;
 
-/** Props for RequestDetail component. */
 interface RequestDetailProps {
-  /** The captured webhook request to display. */
   request: DisplayableRequest;
   /** Current active tab (controlled). */
   activeTab?: Tab;
-  /** Callback when tab changes. */
   onTabChange?: (tab: Tab) => void;
   /** Changes whenever the owner sets the tab itself (not through onTabChange). */
   tabWrites?: number;
   /** Persisted note for this request. */
   note?: string | null;
-  /** Callback when note changes. */
   onNoteChange?: (note: string) => void;
   /** Callback to open endpoint settings (for the "Save to endpoint settings" link). */
   onOpenSettings?: () => void;
@@ -78,35 +67,6 @@ interface RequestDetailProps {
   share?: { accessToken: string };
 }
 
-/**
- * Escapes a string for use inside shell double quotes.
- * In double-quoted strings, bash interprets: \ " ` $ and newlines.
- * This escapes those characters to prevent shell injection in curl commands.
- *
- * Note: Newlines and carriage returns are replaced with literal \n and \r
- * for display purposes. The curl command will send these as literals, not
- * as control characters. For exact reproduction of bodies with newlines,
- * users should use the Replay feature instead.
- */
-function escapeForShellDoubleQuotes(str: string): string {
-  return str
-    .replace(/\\/g, "\\\\")
-    .replace(/"/g, '\\"')
-    .replace(/`/g, "\\`")
-    .replace(/\$/g, "\\$")
-    .replace(/\n/g, "\\n")
-    .replace(/\r/g, "\\r");
-}
-
-/**
- * Escapes a string for use inside shell single quotes.
- * Single-quoted strings interpret nothing except the quote itself.
- * To include a literal quote: end the string, add escaped quote, restart: 'foo'\''bar'
- */
-function escapeForShellSingleQuotes(str: string): string {
-  return str.replace(/'/g, "'\\''");
-}
-
 /** Valid HTTP methods - alphanumeric only to prevent shell injection */
 const VALID_HTTP_METHOD = /^[A-Z]+$/;
 
@@ -122,16 +82,15 @@ function generateCurlCommand(request: DisplayableRequest, slug = "your-endpoint"
   const parts = [`curl -g -X ${safeMethod}`];
   for (const [key, value] of Object.entries(request.headers)) {
     if (!SKIP_HEADERS_FOR_CURL.includes(key.toLowerCase())) {
-      const safeKey = escapeForShellDoubleQuotes(key);
-      const safeValue = escapeForShellDoubleQuotes(value);
-      parts.push(`-H "${safeKey}: ${safeValue}"`);
+      parts.push(`-H ${shellQuote(`${key}: ${value}`)}`);
     }
   }
   if (request.body) {
     // Not -d, which reads a file when the body starts with "@".
-    parts.push(`--data-raw '${escapeForShellSingleQuotes(request.body)}'`);
+    parts.push(`--data-raw ${shellQuote(request.body)}`);
   }
-  parts.push(`"${escapeForShellDoubleQuotes(capturedUrl(slug, request))}"`);
+  // Stored paths are percent-decoded, and curl refuses an address with a space or a line break.
+  parts.push(shellQuote(capturedUrl(slug, request).replace(/\s/g, encodeURIComponent)));
   return parts.join(" \\\n  ");
 }
 
@@ -323,18 +282,7 @@ export function RequestDetail({
 
         {tab === "headers" && (
           <CodeBox className="overflow-x-auto">
-            <table className="text-sm font-mono w-full">
-              <tbody>
-                {Object.entries(request.headers).map(([key, value]) => (
-                  <tr key={key} className="border-b border-foreground/20 last:border-0">
-                    <td className="w-px pr-6 py-1.5 text-muted-foreground font-semibold whitespace-nowrap align-top">
-                      {key}
-                    </td>
-                    <td className="py-1.5 break-all">{value}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <NameValueTable values={request.headers} />
           </CodeBox>
         )}
 
@@ -342,18 +290,7 @@ export function RequestDetail({
           <div>
             {Object.keys(request.queryParams).length > 0 ? (
               <CodeBox className="overflow-x-auto">
-                <table className="text-sm font-mono w-full">
-                  <tbody>
-                    {Object.entries(request.queryParams).map(([key, value]) => (
-                      <tr key={key} className="border-b border-foreground/20 last:border-0">
-                        <td className="w-px pr-6 py-1.5 text-muted-foreground font-semibold whitespace-nowrap align-top">
-                          {key}
-                        </td>
-                        <td className="py-1.5 break-all">{value}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                <NameValueTable values={request.queryParams} />
               </CodeBox>
             ) : (
               <p className="text-sm text-muted-foreground">This request had no query string.</p>
@@ -374,11 +311,7 @@ export function RequestDetail({
                   type="button"
                   onClick={() => handleCopy(request.body ?? "", "raw")}
                 >
-                  {copied === "raw" ? (
-                    <Check className="h-3.5 w-3.5" />
-                  ) : (
-                    <Copy className="h-3.5 w-3.5" />
-                  )}
+                  <CopyIcon copied={copied === "raw"} className="h-3.5 w-3.5" />
                   {copied === "raw" ? "Copied" : "Copy"}
                 </Button>
               )}
@@ -413,6 +346,24 @@ export function RequestDetail({
         )}
       </TabsPanel>
     </Tabs>
+  );
+}
+
+/** Names beside their values: headers and query parameters. */
+export function NameValueTable({ values }: { values: Record<string, string> }) {
+  return (
+    <table className="text-sm font-mono w-full">
+      <tbody>
+        {Object.entries(values).map(([key, value]) => (
+          <tr key={key} className="border-b border-foreground/20 last:border-0">
+            <td className="w-px pr-6 py-1.5 text-muted-foreground font-semibold whitespace-nowrap align-top">
+              {key}
+            </td>
+            <td className="py-1.5 break-all">{value}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 
@@ -465,30 +416,14 @@ function BodyPane({
           {getFormatLabel(format)}
         </span>
         {bodyViews.length > 1 && (
-          <RadioGroup
+          <Segmented
+            name="Body view"
+            size="xs"
+            className={cn(VIEW_SWITCH, "max-md:[&>*]:py-1.5")}
             value={bodyView}
-            onValueChange={(next) => onViewChange(next as BodyView)}
-            aria-label="Body view"
-            // A view switch keeps the light hairline it had as plain buttons,
-            // not the darker control edge globals.css gives a radio group.
-            className="flex items-center overflow-hidden rounded-sm border border-border!"
-          >
-            {bodyViews.map((view, i) => (
-              <Radio
-                key={view}
-                value={view}
-                className={cn(
-                  "px-2.5 py-1 max-md:py-1.5 text-[11px] font-bold cursor-pointer transition-colors",
-                  i > 0 && "border-l border-border",
-                  bodyView === view
-                    ? "bg-selected text-selected-foreground shadow-[inset_0_-2px_0_hsl(var(--primary))]"
-                    : "hover:bg-muted"
-                )}
-              >
-                {BODY_VIEW_LABELS[view]}
-              </Radio>
-            ))}
-          </RadioGroup>
+            onChange={onViewChange}
+            options={bodyViews.map((view) => ({ value: view, label: BODY_VIEW_LABELS[view] }))}
+          />
         )}
       </div>
       {request.body && bodyView !== "schema" && !bytes && (
@@ -784,11 +719,9 @@ export function NoteBar({
 
 interface RequestDetailEmptyProps {
   slug?: string;
-  onSendTest?: () => void;
-  onOpenSettings?: () => void;
 }
 
-export function RequestDetailEmpty({ slug, onSendTest, onOpenSettings }: RequestDetailEmptyProps) {
+export function RequestDetailEmpty({ slug }: RequestDetailEmptyProps) {
   const { copy, isCopied } = useCopyWithFeedback();
   const copied = isCopied();
   const url = slug ? `${WEBHOOK_BASE_URL}/w/${slug}` : null;
@@ -797,7 +730,7 @@ export function RequestDetailEmpty({ slug, onSendTest, onOpenSettings }: Request
     if (url) void copy(url);
   };
 
-  // Minimal fallback when no slug is passed (shouldn't happen in practice)
+  // The landing page passes no slug: it has no address to copy.
   if (!slug) {
     return (
       <div className="flex items-center justify-center h-full text-muted-foreground">
@@ -813,16 +746,6 @@ export function RequestDetailEmpty({ slug, onSendTest, onOpenSettings }: Request
 
         {/* Quick actions */}
         <div className="flex items-center justify-center gap-2 flex-wrap">
-          {onSendTest && (
-            <Button
-              variant="surface"
-              className="py-1.5! px-3! text-xs flex items-center gap-1.5"
-              onClick={onSendTest}
-            >
-              <Send className="h-3 w-3" />
-              Send Test
-            </Button>
-          )}
           {url && (
             <Button
               variant="surface"
@@ -831,16 +754,6 @@ export function RequestDetailEmpty({ slug, onSendTest, onOpenSettings }: Request
             >
               {copied ? <Check className="h-3 w-3" /> : <LinkIcon className="h-3 w-3" />}
               {copied ? "Copied!" : "Copy URL"}
-            </Button>
-          )}
-          {onOpenSettings && (
-            <Button
-              variant="surface"
-              className="py-1.5! px-3! text-xs flex items-center gap-1.5"
-              onClick={onOpenSettings}
-            >
-              <Settings className="h-3 w-3" />
-              Settings
             </Button>
           )}
         </div>
@@ -862,14 +775,8 @@ const HEX_PREVIEW_BYTES = 512;
 
 /** A binary body: a hex preview of its first bytes and a download of all of them. */
 function BinaryBody({ bytes, id }: { bytes: Uint8Array<ArrayBuffer>; id: string }) {
-  const download = () => {
-    const url = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `body-${id.slice(0, 8)}.bin`;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 0);
-  };
+  const download = () =>
+    downloadFile(bytes, `body-${id.slice(0, 8)}.bin`, "application/octet-stream");
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">

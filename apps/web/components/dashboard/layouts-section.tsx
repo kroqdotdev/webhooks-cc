@@ -274,19 +274,12 @@ const ATTACHMENT_ERRORS: Record<string, string> = {
   empty: "is empty",
 };
 
-export function attachmentNote(attachment: ParsedAttachment): string {
+function attachmentNote(attachment: ParsedAttachment): string {
   if (attachment.error) return ATTACHMENT_ERRORS[attachment.error] ?? attachment.error;
   // A stored parse read again (a replay or the preview) uses no pages.
   if (attachment.pages === 0) return "parsed before, no pages used";
   const pages = `${attachment.pages} page${attachment.pages === 1 ? "" : "s"}`;
   return attachment.truncated ? `${pages}, cut off at the limit` : pages;
-}
-
-/** The line items' columns in the layout's order (`jsonb` does not keep key order). */
-function lineItemColumns(parsed: ParsedEmail): string[] {
-  return parsed.lineItemColumns?.length > 0
-    ? parsed.lineItemColumns
-    : [...new Set(parsed.lineItems.flatMap((row) => Object.keys(row)))];
 }
 
 /** A column of numbers (quantities, prices): every value it has looks like one. */
@@ -364,7 +357,7 @@ function LineItemsTable({
  * object's key order), then any the layout no longer names. The layout is
  * found among `layouts` by id, else by name.
  */
-export function orderedFieldNames(parsed: ParsedEmail, layouts?: readonly unknown[]): string[] {
+function orderedFieldNames(parsed: ParsedEmail, layouts?: readonly unknown[]): string[] {
   const names = Object.keys(parsed.fields);
   const candidates = (layouts ?? []).filter(
     (layout): layout is Pick<Layout, "id" | "name" | "fields"> =>
@@ -420,7 +413,7 @@ export function ParsedResult({
     return <p className="text-sm text-muted-foreground">No layout applies to this email yet.</p>;
   }
   const fieldNames = orderedFieldNames(parsed, layouts);
-  const columns = lineItemColumns(parsed);
+  const columns = parsed.lineItemColumns;
   return (
     <div className="ph-no-capture space-y-3 text-sm">
       <p>
@@ -942,7 +935,7 @@ export function LayoutsSection({ endpoint }: { endpoint: DashboardEndpoint }) {
       return { kind: "unmatched" };
     }
     return parsed.lineItems.length > 0
-      ? { kind: "rows", rows: parsed.lineItems, columns: lineItemColumns(parsed) }
+      ? { kind: "rows", rows: parsed.lineItems, columns: parsed.lineItemColumns }
       : { kind: "none" };
   };
   // The open layout came from a sender's template, and the email tried is not that
@@ -1222,7 +1215,6 @@ export function LayoutsSection({ endpoint }: { endpoint: DashboardEndpoint }) {
                       conditions={layout.match?.conditions ?? []}
                       logic={layout.match?.logic ?? "and"}
                       use="filter"
-                      idPrefix={`layout-${layout.id}`}
                       showRequired={triedSave}
                       emailFieldNames={(endpoint.emailFields ?? []).map((field) => field.name)}
                       emptyLabel="Every email (add a condition, such as the sender, to tell layouts apart)."

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, ChevronDown, Plus, Trash2 } from "lucide-react";
-import { conditionIssues, type Condition } from "@webhooks-cc/sdk";
+import { MAX_RESPONSE_RULES, conditionIssues, type Condition } from "@webhooks-cc/sdk";
 import { cn } from "@/lib/utils";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { useAuth } from "@/components/providers/supabase-auth-provider";
@@ -48,7 +48,6 @@ import { Button } from "@/components/ui/button";
  * and marks the row that answers.
  */
 
-const MAX_RULES = 50;
 /** The "Preview with" choice that means the newest request (every Select item needs a value). */
 const NEWEST_REQUEST = "__newest__";
 
@@ -272,7 +271,6 @@ function PreviewPanel({
         <label htmlFor={previewId} className="text-sm font-semibold">
           Preview with
         </label>
-        {/* Every Select item needs a value, so the newest request has its own. */}
         <Select
           value={requestId || NEWEST_REQUEST}
           onValueChange={(value) => setRequestId(value === NEWEST_REQUEST ? "" : value)}
@@ -381,7 +379,6 @@ export function ResponsesSection({ endpoint }: { endpoint: DashboardEndpoint }) 
   const [submitted, setSubmitted] = useState(false);
   const [answering, setAnswering] = useState<number | "fallback" | null>(null);
   const { save, saving, error, saved, setError, setSaved } = useSave(endpoint.slug);
-  const listRef = useRef<HTMLOListElement>(null);
 
   const reset = useCallback(() => {
     setFallback(initial.fallback);
@@ -515,7 +512,6 @@ export function ResponsesSection({ endpoint }: { endpoint: DashboardEndpoint }) 
       }
     >
       <ol
-        ref={listRef}
         aria-label="Responses in the order they are checked"
         className="border rounded-md divide-y divide-border/30 overflow-hidden"
       >
@@ -591,7 +587,6 @@ export function ResponsesSection({ endpoint }: { endpoint: DashboardEndpoint }) 
                   conditions={rule.conditions}
                   logic={rule.logic}
                   use="response"
-                  idPrefix={panelId}
                   showRequired={submitted}
                   onChange={({ conditions, logic }) => updateRule(rule.key, { conditions, logic })}
                 />
@@ -679,7 +674,7 @@ export function ResponsesSection({ endpoint }: { endpoint: DashboardEndpoint }) 
         </Collapsible>
       </ol>
 
-      {rules.length < MAX_RULES && (
+      {rules.length < MAX_RESPONSE_RULES && (
         <Button
           variant="surface"
           className="py-1.5! px-3! text-xs inline-flex items-center gap-1.5"

@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState, useEffect } from "react";
-import type { AnyRequestSummary } from "@/types/request";
+import { getItemId, type AnyRequestSummary } from "@/types/request";
 
 /** Method to fill color for SVG dots, from the --method-* and --kind-email tokens in globals.css */
 const METHOD_FILL: Record<string, string> = {
@@ -22,10 +22,6 @@ const LEGEND: { key: string; label: string }[] = [
   { key: "DELETE", label: "DELETE" },
 ];
 
-function getItemId(item: AnyRequestSummary): string {
-  return "_id" in item ? item._id : item.id;
-}
-
 interface RequestTimelineProps {
   requests: AnyRequestSummary[];
   selectedId: string | null;
@@ -41,7 +37,6 @@ const ROW_HEIGHT = 16;
 const HIT_RADIUS = 12;
 
 export function RequestTimeline({ requests, selectedId, onSelect }: RequestTimelineProps) {
-  const svgRef = useRef<SVGSVGElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(300);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
@@ -161,7 +156,7 @@ export function RequestTimeline({ requests, selectedId, onSelect }: RequestTimel
 
   return (
     <div ref={containerRef} className="ph-no-capture h-full overflow-auto">
-      <svg ref={svgRef} width={width} height={height + 24} className="select-none">
+      <svg width={width} height={height + 24} className="select-none">
         {/* Time axis */}
         <line
           x1={PADDING_X}

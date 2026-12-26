@@ -3,6 +3,11 @@
 import { Copy, Check } from "lucide-react";
 import { useCopyWithFeedback } from "@/hooks/use-copy-with-feedback";
 
+/** The copy mark, or a check while a copy is confirmed. */
+export function CopyIcon({ copied, className }: { copied: boolean; className: string }) {
+  return copied ? <Check className={className} /> : <Copy className={className} />;
+}
+
 interface CopyButtonProps {
   text: string;
   className?: string;
@@ -24,7 +29,7 @@ export function CopyButton({ text, className }: CopyButtonProps) {
       }
       aria-label="Copy to clipboard"
     >
-      {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+      <CopyIcon copied={copied} className="h-4 w-4" />
     </button>
   );
 }

@@ -36,13 +36,8 @@ import {
   runEndpointAssist,
   type AssistInput,
 } from "@/lib/ai/endpoint-assist";
-import {
-  accessToken,
-  googleConfig,
-  GoogleError,
-  sheetTitles,
-  spreadsheetUrl,
-} from "@/lib/integrations/google";
+import { accessToken, googleConfig, GoogleError, sheetTitles } from "@/lib/integrations/google";
+import { spreadsheetUrl } from "@/lib/integrations/google-return";
 import { googleRefreshToken, listGoogleConnections } from "@/lib/supabase/google-connections";
 import {
   BILLING_OUTCOME_UNKNOWN,

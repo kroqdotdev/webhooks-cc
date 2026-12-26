@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useCallback } from "react";
-import { cn } from "@/lib/utils";
 import { ShieldCheck, ShieldAlert, Shield, Copy, Check, Loader2 } from "lucide-react";
 import { useCopyWithFeedback } from "@/hooks/use-copy-with-feedback";
 import {
@@ -516,13 +515,11 @@ export function SignatureVerificationBadge({
   signatureVerified,
   signatureError,
   signingProvider,
-  className,
   onClick,
 }: {
   signatureVerified?: boolean | null;
   signatureError?: string | null;
   signingProvider?: string | null;
-  className?: string;
   onClick?: () => void;
 }) {
   if (signatureVerified === null || signatureVerified === undefined) return null;
@@ -552,7 +549,7 @@ export function SignatureVerificationBadge({
     return (
       <button
         type="button"
-        className={cn("inline-flex items-center gap-0.5 cursor-pointer", className)}
+        className="inline-flex items-center gap-0.5 cursor-pointer"
         title={title}
         onClick={onClick}
         aria-label={title}
@@ -563,10 +560,7 @@ export function SignatureVerificationBadge({
   }
 
   return (
-    <span
-      className={cn("inline-flex items-center gap-0.5 cursor-default", className)}
-      title={title}
-    >
+    <span className="inline-flex items-center gap-0.5 cursor-default" title={title}>
       {icon}
     </span>
   );

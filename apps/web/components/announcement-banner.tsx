@@ -98,7 +98,6 @@ export function AnnouncementBanner() {
           </div>
         </div>
       </div>
-      {/* Spacer to push page content below the fixed banner */}
       {spacer}
     </>
   );
