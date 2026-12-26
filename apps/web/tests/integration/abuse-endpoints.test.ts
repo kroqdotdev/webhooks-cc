@@ -327,22 +327,7 @@ describe("acting on and resolving a report", () => {
   it("records the action with it, and refuses left up while the action stands", async () => {
     const endpoint = await createEndpoint(ownerId, "acted");
     await captureHttp(endpoint.slug);
-    const { data: report, error } = await admin
-      .from("abuse_reports")
-      .insert({
-        source: "email",
-        kind: "stolen_data",
-        target: "endpoint",
-        url: `https://go.example/w/${endpoint.slug}`,
-        slug: endpoint.slug,
-        endpoint_id: endpoint.id,
-        user_id: ownerId,
-        details: "Collects logins, says the reporter.",
-      })
-      .select("id")
-      .single();
-    if (error) throw error;
-    reportIds.push(report.id);
+    const report = await endpointReport(endpoint, ownerId);
     await admin.rpc("ops_keep_endpoint_evidence", { p_report_id: report.id, p_staff_id: staffId });
 
     const off = await admin.rpc("ops_act_on_report", {
@@ -384,22 +369,7 @@ describe("evidence", () => {
     const other = await createEndpoint(bystanderId, "elsewhere");
     const kept = await captureHttp(endpoint.slug);
     const stranger = await captureHttp(other.slug);
-    const { data: report, error } = await admin
-      .from("abuse_reports")
-      .insert({
-        source: "email",
-        kind: "stolen_data",
-        target: "endpoint",
-        url: `https://go.example/w/${endpoint.slug}`,
-        slug: endpoint.slug,
-        endpoint_id: endpoint.id,
-        user_id: ownerId,
-        details: "A userscript sends logins here.",
-      })
-      .select("id")
-      .single();
-    if (error) throw error;
-    reportIds.push(report.id);
+    const report = await endpointReport(endpoint, ownerId);
 
     const { data: copied, error: keepError } = await admin.rpc("ops_keep_evidence", {
       p_report_id: report.id,
@@ -447,22 +417,7 @@ describe("evidence", () => {
   it("keeps an endpoint's latest requests unread, and a hold covers what comes later", async () => {
     const endpoint = await createEndpoint(ownerId, "unread");
     const first = await captureHttp(endpoint.slug);
-    const { data: report, error } = await admin
-      .from("abuse_reports")
-      .insert({
-        source: "form",
-        kind: "csam",
-        target: "endpoint",
-        url: `https://go.example/w/${endpoint.slug}`,
-        slug: endpoint.slug,
-        endpoint_id: endpoint.id,
-        user_id: null,
-        details: "",
-      })
-      .select("id")
-      .single();
-    if (error) throw error;
-    reportIds.push(report.id);
+    const report = await endpointReport(endpoint, null, { kind: "csam", details: "" });
 
     const { data: kept } = await admin.rpc("ops_keep_endpoint_evidence", {
       p_report_id: report.id,
@@ -490,25 +445,8 @@ describe("evidence", () => {
   it("is deleted when the report is resolved without action, unless held or acted on", async () => {
     const endpoint = await createEndpoint(ownerId, "leftup");
     const first = await captureHttp(endpoint.slug);
-    const reportFor = async () => {
-      const { data, error } = await admin
-        .from("abuse_reports")
-        .insert({
-          source: "email",
-          kind: "spam",
-          target: "endpoint",
-          url: `https://go.example/w/${endpoint.slug}`,
-          slug: endpoint.slug,
-          endpoint_id: endpoint.id,
-          user_id: ownerId,
-          details: "Sends spam, says the reporter.",
-        })
-        .select("id")
-        .single();
-      if (error) throw error;
-      reportIds.push(data.id);
-      return data.id as string;
-    };
+    const reportFor = async () =>
+      (await endpointReport(endpoint, ownerId, { kind: "spam" })).id as string;
     const keep = (reportId: string) =>
       admin.rpc("ops_keep_evidence", {
         p_report_id: reportId,
@@ -557,7 +495,11 @@ describe("evidence", () => {
   });
 });
 
-async function endpointReport(endpoint: { id: string; slug: string }, userId: string) {
+async function endpointReport(
+  endpoint: { id: string; slug: string },
+  userId: string | null,
+  overrides: { kind?: string; details?: string } = {}
+) {
   const { data, error } = await admin
     .from("abuse_reports")
     .insert({
@@ -569,6 +511,7 @@ async function endpointReport(endpoint: { id: string; slug: string }, userId: st
       endpoint_id: endpoint.id,
       user_id: userId,
       details: "A userscript sends logins here.",
+      ...overrides,
     })
     .select("*")
     .single();

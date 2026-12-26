@@ -135,9 +135,6 @@ async function drain(endpointId: string, rounds = 40) {
   for (let i = 0; i < rounds; i++) {
     await runForwardingBatch();
     const rows = await deliveries(endpointId);
-    if (rows.length > 0 && rows.every((row) => row.attempts > 0 && row.status !== "pending")) {
-      return rows;
-    }
     if (rows.length > 0 && rows.every((row) => row.attempts > 0)) return rows;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }

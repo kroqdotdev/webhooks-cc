@@ -455,15 +455,13 @@ describe.skipIf(!ready)("parse jobs", () => {
   async function job(requestId: string) {
     const { data } = await admin
       .from("request_parses")
-      .select("status, attempts, claim, charged, created_at")
+      .select("status, attempts, charged")
       .eq("request_id", requestId)
       .single();
     return data as {
       status: string;
       attempts: number;
-      claim: string | null;
       charged: Record<string, number>;
-      created_at: string;
     };
   }
 

@@ -22,15 +22,6 @@ const anon = createClient(SUPABASE_URL, ANON_KEY, {
   auth: { autoRefreshToken: false, persistSession: false },
 });
 
-async function callAnonRpc(functionName: string, params?: Record<string, unknown>) {
-  const rpc = anon.rpc.bind(anon) as unknown as (
-    name: string,
-    functionParams?: Record<string, unknown>
-  ) => Promise<{ data: unknown; error: { message: string } | null }>;
-
-  return rpc(functionName, params);
-}
-
 const TEST_PASSWORD = "TestPassword123!";
 const ts = Date.now();
 
@@ -385,21 +376,21 @@ describe("cleanup_free_user_requests team carve-out", () => {
 // assumed. Mirrors supabase-cleanup.test.ts's check on the ephemeral cleanup RPC.
 describe("service-role-only grants", () => {
   it("does not allow anonymous clients to invoke the free-user retention rpc", async () => {
-    const { data, error } = await callAnonRpc("cleanup_free_user_requests");
+    const { data, error } = await anon.rpc("cleanup_free_user_requests");
 
     expect(data).toBeNull();
     expect(error).not.toBeNull();
   });
 
   it("does not allow anonymous clients to invoke the billing reset rpc", async () => {
-    const { data, error } = await callAnonRpc("process_billing_period_resets");
+    const { data, error } = await anon.rpc("process_billing_period_resets");
 
     expect(data).toBeNull();
     expect(error).not.toBeNull();
   });
 
   it("does not allow anonymous clients to invoke the invite acceptance rpc", async () => {
-    const { data, error } = await callAnonRpc("accept_team_invite", {
+    const { data, error } = await anon.rpc("accept_team_invite", {
       p_user_id: ownerId,
       p_invite_id: ownerId,
       p_seat_id: null,

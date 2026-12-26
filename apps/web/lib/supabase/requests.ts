@@ -342,12 +342,9 @@ function clampLimit(limit: number | undefined, fallback: number): number {
  * A page cursor: the last row's position in (received_at, id) order and the
  * retention cutoff pinned for the walk. The next page reads strictly after
  * that row, so requests arriving or deleted while someone pages through
- * never shift a page: none is skipped, none comes twice. Cursors written
- * before this hold an offset instead and are still read, the old way.
+ * never shift a page: none is skipped, none comes twice.
  */
-type PageCursor =
-  | { at: string; id: string; cutoff: number; offset?: undefined }
-  | { offset: number; cutoff: number; at?: undefined; id?: undefined };
+type PageCursor = { at: string; id: string; cutoff: number };
 
 function encodeCursor(at: string, id: string, cutoff: number): string {
   return Buffer.from(JSON.stringify({ at, id, cutoff }), "utf8").toString("base64url");
@@ -366,7 +363,6 @@ function decodeCursor(cursor: string | undefined): PageCursor | null {
 
   try {
     const parsed = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")) as {
-      offset?: unknown;
       at?: unknown;
       id?: unknown;
       cutoff?: unknown;
@@ -390,15 +386,6 @@ function decodeCursor(cursor: string | undefined): PageCursor | null {
       isUuid(parsed.id)
     ) {
       return { at: parsed.at, id: parsed.id, cutoff: parsed.cutoff };
-    }
-
-    if (
-      parsed.at === undefined &&
-      typeof parsed.offset === "number" &&
-      Number.isInteger(parsed.offset) &&
-      parsed.offset >= 0
-    ) {
-      return { offset: parsed.offset, cutoff: parsed.cutoff };
     }
 
     return null;
@@ -1027,16 +1014,6 @@ export async function readArrivals(
   return normalizeListed(rows, bodies);
 }
 
-export async function listNewRequestsForEndpointByUser(input: {
-  userId: string;
-  slug: string;
-  after: number;
-  limit?: number;
-}): Promise<RequestRecord[] | null> {
-  const page = await listRequestsAfterCursorForEndpointByUser(input);
-  return page && page.records;
-}
-
 /** Position of a request in (received_at, id) order, at full database precision. */
 export interface RequestCursor {
   receivedAt: string;
@@ -1124,7 +1101,6 @@ export async function listPaginatedRequestsForEndpointByUser(input: {
   // while someone pages through, but by a day at most: a cursor is the
   // client's to forge, and an earlier cutoff would show rows past retention.
   const cutoff = Math.max(decoded?.cutoff ?? retention.cutoff, retention.cutoff - CURSOR_PIN_MS);
-  const offset = decoded?.offset ?? 0;
 
   const query = admin
     .from("requests")
@@ -1136,7 +1112,7 @@ export async function listPaginatedRequestsForEndpointByUser(input: {
   if (input.kind) {
     query.eq("kind", input.kind);
   }
-  if (decoded?.at !== undefined) {
+  if (decoded) {
     const at = `"${decoded.at}"`;
     query.or(`received_at.lt.${at},and(received_at.eq.${at},id.lt.${decoded.id})`);
     // Implied by the filter above; a plain range lets the index scan start
@@ -1148,7 +1124,7 @@ export async function listPaginatedRequestsForEndpointByUser(input: {
   const { data, error } = await query
     .order("received_at", { ascending: false })
     .order("id", { ascending: false })
-    .range(offset, offset + limit)
+    .limit(limit + 1)
     .returns<(SelectedRequestRow | RowWithoutBody)[]>();
 
   if (error) {

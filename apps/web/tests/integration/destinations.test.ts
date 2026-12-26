@@ -446,6 +446,19 @@ describe("destinations through the API: formats and their configs", () => {
     });
   }
 
+  const sheetsDestination = (endpointId: string, role?: "forward" | "notify") =>
+    createDestination(
+      endpointId,
+      {
+        url: `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
+        format: "sheets",
+        email: true,
+        http: false,
+        config: sheetsConfig,
+      },
+      role
+    );
+
   async function row(id: string) {
     const { data, error } = await admin
       .from("endpoint_destinations")
@@ -458,13 +471,7 @@ describe("destinations through the API: formats and their configs", () => {
 
   it("moves a Sheets destination to json only with a url, and clears its config", async () => {
     const e = await endpoint();
-    const sheets = await createDestination(e.id, {
-      url: `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
-      format: "sheets",
-      email: true,
-      http: false,
-      config: sheetsConfig,
-    });
+    const sheets = await sheetsDestination(e.id);
     const path = `/endpoints/${e.slug}/destinations/${sheets.id}`;
 
     const refused = await call("PATCH", path, { format: "json" });
@@ -577,13 +584,7 @@ describe("destinations through the API: formats and their configs", () => {
       .eq("id", userId);
     try {
       const e = await endpoint();
-      const sheets = await createDestination(e.id, {
-        url: `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
-        format: "sheets",
-        email: true,
-        http: false,
-        config: sheetsConfig,
-      });
+      const sheets = await sheetsDestination(e.id);
       const path = `/endpoints/${e.slug}/destinations/${sheets.id}`;
       const dropConfig = {
         protocol: "sftp",
@@ -622,17 +623,7 @@ describe("destinations through the API: formats and their configs", () => {
     const e = await endpoint();
     // An old forward row turned into a Sheets destination before roles were
     // given up on the change (written straight to the table).
-    const sheets = await createDestination(
-      e.id,
-      {
-        url: `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
-        format: "sheets",
-        email: true,
-        http: false,
-        config: sheetsConfig,
-      },
-      "forward"
-    );
+    const sheets = await sheetsDestination(e.id, "forward");
     const before = await updateEndpointBySlugForUser({ userId, slug: e.slug, name: "Legacy" });
     expect(before).toMatchObject({ forwardEnabled: false, forwardUrl: null });
 
@@ -712,17 +703,7 @@ describe("destinations through the API: formats and their configs", () => {
 
   it("keeps notificationUrl off a Sheets destination", async () => {
     const e = await endpoint();
-    const sheets = await createDestination(
-      e.id,
-      {
-        url: `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
-        format: "sheets",
-        email: true,
-        http: false,
-        config: sheetsConfig,
-      },
-      "notify"
-    );
+    const sheets = await sheetsDestination(e.id, "notify");
     const before = await updateEndpointBySlugForUser({ userId, slug: e.slug, name: "Notify" });
     expect(before?.notificationUrl).toBeNull();
 

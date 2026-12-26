@@ -1,4 +1,3 @@
-import { createHmac } from "node:crypto";
 import { afterAll, describe, expect, it } from "vitest";
 import { createClient } from "@supabase/supabase-js";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
@@ -10,12 +9,14 @@ import {
   listPaginatedRequestsForEndpointByUser,
   listRequestsForEndpointByUser,
 } from "@/lib/supabase/requests";
-import { requestIdsInRange } from "@/lib/replay";
+import { requestsInRange } from "@/lib/replay";
 import { countSearchRequestsForUser, searchRequestsForUser } from "@/lib/supabase/search";
 import { ENTITLEMENTS, type Entitlements } from "@/lib/entitlements";
 import type { PlanKey } from "@/lib/supabase/database";
 import { getObjectBytes, isObjectStorageConfigured, listKeys } from "@/lib/storage/object-store";
 import { deleteQueuedObjects } from "@/lib/storage/deleter";
+import { DELIVER_PATH } from "@/lib/test-email";
+import { signedMailPost } from "./helpers/mail";
 
 /**
  * Migration 00067: the entitlement map, retention per account and endpoint,
@@ -28,7 +29,6 @@ if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
 const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
 const SECRET = process.env.CAPTURE_SHARED_SECRET;
-const MAIL_URL = (process.env.MAIL_INGEST_URL ?? "http://127.0.0.1:3002").replace(/\/$/, "");
 
 const admin = createClient(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
   auth: { autoRefreshToken: false, persistSession: false },
@@ -207,7 +207,7 @@ describe("retention", () => {
     expect(await countSearchRequestsForUser({ userId, plan: "pro", slug: short.slug })).toBe(1);
     expect(await countSearchRequestsForUser({ userId, plan: "pro" })).toBe(1);
     // Replay and the previews read the same way: nothing past retention is resent or shown.
-    expect(await requestIdsInRange(short.id, {})).toEqual([kept]);
+    expect((await requestsInRange(short.id, {})).ids).toEqual([kept]);
     const retained = await getRetainedRequestsByIds(short.id, [kept, old, teamOld]);
     expect(retained.map((r) => r.id)).toEqual([kept]);
     expect(await getNewestRetainedRequestId(short.id, "http")).toBe(kept);
@@ -223,7 +223,7 @@ describe("retention", () => {
     expect(await isRequestRetained(planOnly.id, planExpired)).toBe(false);
     expect(await isRequestRetained(short.id, kept)).toBe(true);
     expect(await getNewestRetainedRequestId(planOnly.id, "http")).toBeNull();
-    expect(await requestIdsInRange(planOnly.id, {})).toEqual([]);
+    expect((await requestsInRange(planOnly.id, {})).ids).toEqual([]);
   });
 
   it("does not let a page cursor reach past the plan's retention", async () => {
@@ -232,20 +232,20 @@ describe("retention", () => {
     // Pro keeps 30 days; a 40-day-old row is waiting for the cleanup.
     const [recent] = await insertRequests(endpoint.id, userId, [1]);
     await insertRequests(endpoint.id, userId, [40]);
-    const forged = Buffer.from(JSON.stringify({ offset: 0, cutoff: 0 }), "utf8").toString(
-      "base64url"
-    );
+    // A position later than every row, so only the cutoff decides what shows.
+    const forge = (cutoff: number) =>
+      Buffer.from(
+        JSON.stringify({ at: new Date(Date.now() + DAY).toISOString(), id: recent, cutoff }),
+        "utf8"
+      ).toString("base64url");
     const page = await listPaginatedRequestsForEndpointByUser({
       userId,
       slug: endpoint.slug,
-      cursor: forged,
+      cursor: forge(0),
     });
     expect(page!.items.map((r) => r.id)).toEqual([recent]);
     // A cutoff from the future is not a cursor this server wrote.
-    const future = Buffer.from(
-      JSON.stringify({ offset: 0, cutoff: Date.now() + 30 * DAY }),
-      "utf8"
-    ).toString("base64url");
+    const future = forge(Date.now() + 30 * DAY);
     await expect(
       listPaginatedRequestsForEndpointByUser({ userId, slug: endpoint.slug, cursor: future })
     ).rejects.toThrow("invalid_cursor");
@@ -473,25 +473,6 @@ describe("capture_webhook with a request id and object prefix", () => {
   });
 });
 
-async function signedDeliver(payload: unknown) {
-  const path = "/internal/mail/deliver";
-  const body = JSON.stringify(payload);
-  const timestamp = Math.floor(Date.now() / 1000);
-  const signature = createHmac("sha256", SECRET!)
-    .update(`${timestamp}.POST.${path}.`)
-    .update(body)
-    .digest("hex");
-  return fetch(`${MAIL_URL}${path}`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-mail-timestamp": String(timestamp),
-      "x-mail-signature": signature,
-    },
-    body,
-  });
-}
-
 describe.skipIf(!isObjectStorageConfigured() || !SECRET)("object storage end to end", () => {
   it("keeps the exact message and each attachment, and deletes them with the row", async () => {
     const userId = await createUser({ plan: "pro", request_limit: 100_000 });
@@ -517,7 +498,7 @@ describe.skipIf(!isObjectStorageConfigured() || !SECRET)("object storage end to 
       "--b1--",
       "",
     ].join("\r\n");
-    const response = await signedDeliver({
+    const mail = JSON.stringify({
       recipients: [`${endpoint.slug}@mailhooks.cc`],
       envelope_from: "orders@acme.example",
       client_ip: "192.0.2.25",
@@ -525,6 +506,7 @@ describe.skipIf(!isObjectStorageConfigured() || !SECRET)("object storage end to 
       retry: false,
       raw: Buffer.from(raw).toString("base64"),
     });
+    const response = await signedMailPost(DELIVER_PATH, mail);
     expect(response.status).toBe(200);
     const result = (await response.json()) as {
       results: { status: string; request_id?: string }[];

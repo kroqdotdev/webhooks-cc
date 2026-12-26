@@ -5,7 +5,7 @@
  * token endpoint (jwt-bearer grant) and RFC 7009 revocation, registration
  * expiry and cleanup.
  *
- * Needs the local Supabase stack with migrations up to 00057 applied, and
+ * Needs the local Supabase stack with every migration applied, and
  * AGENT_ASSERTION_SIGNING_KEY plus AGENT_POW_SECRET in .env.local. Run with:
  *   cd apps/web && npx vitest run --config vitest.config.ts tests/integration/agent-identity.test.ts
  *
@@ -61,7 +61,6 @@ let apiKeysGet: (request: Request) => Promise<Response>;
 let attemptGet: (request: Request) => Promise<Response>;
 let completePost: (request: Request) => Promise<Response>;
 let eventPost: (request: Request) => Promise<Response>;
-let cleanupExpired: () => Promise<number>;
 let idJagKey: CryptoKey;
 let userApiKey: string;
 let userSession: string;
@@ -185,11 +184,6 @@ describe("agent identity (auth.md v0.6)", () => {
     attemptGet = attempt.GET;
     completePost = completeMod.POST;
     eventPost = event.POST;
-    cleanupExpired = async () => {
-      const { data, error } = await admin.rpc("cleanup_expired_agent_registrations");
-      if (error) throw error;
-      return data as number;
-    };
 
     // A signed-in user with a dashboard API key.
     const { data: user, error } = await admin.auth.admin.createUser({
@@ -563,14 +557,10 @@ describe("agent identity (auth.md v0.6)", () => {
 
       // After a claim, the pre-claim assertion is useless (forced rotation).
       const claimed = await registerAnonymous(routes, created);
-      const { data: user } = await admin
-        .from("users")
-        .select("id")
-        .eq("email", USER_EMAIL)
-        .single();
+      const userId = await userIdFor(USER_EMAIL);
       await admin
         .from("agent_registrations")
-        .update({ user_id: user!.id, claimed_at: new Date().toISOString() })
+        .update({ user_id: userId, claimed_at: new Date().toISOString() })
         .eq("id", claimed.body.registration_id);
       const refused = await exchange(routes, claimed.body.identity_assertion);
       expect(refused.status).toBe(400);
@@ -622,7 +612,8 @@ describe("agent identity (auth.md v0.6)", () => {
         .eq("id", agent.registrationId);
 
       // Not how many it deleted: the database's own job may have been first.
-      await cleanupExpired();
+      const { error } = await admin.rpc("cleanup_expired_agent_registrations");
+      if (error) throw error;
       const { data: registration } = await admin
         .from("agent_registrations")
         .select("id")
@@ -648,13 +639,7 @@ describe("agent identity (auth.md v0.6)", () => {
   describe("identity_assertion (ID-JAG)", () => {
     it("registers a trusted assertion as a claimed registration", async () => {
       const sub = `agent-sub-${RUN}`;
-      const res = await routes.identity(
-        jsonPost("/api/agent/identity", {
-          type: "identity_assertion",
-          assertion_type: "urn:ietf:params:oauth:token-type:id-jag",
-          assertion: await mintIdJag(sub),
-        })
-      );
+      const res = await presentIdJag(await mintIdJag(sub));
       expect(res.status).toBe(200);
       const body = await res.json();
       created.add(body.registration_id);
@@ -664,13 +649,7 @@ describe("agent identity (auth.md v0.6)", () => {
       });
 
       // The same identity again gets the same registration.
-      const again = await routes.identity(
-        jsonPost("/api/agent/identity", {
-          type: "identity_assertion",
-          assertion_type: "urn:ietf:params:oauth:token-type:id-jag",
-          assertion: await mintIdJag(sub),
-        })
-      );
+      const again = await presentIdJag(await mintIdJag(sub));
       expect((await again.json()).registration_id).toBe(body.registration_id);
 
       // Its token acts for the user: the normal API works, the sandbox does not,
@@ -695,27 +674,19 @@ describe("agent identity (auth.md v0.6)", () => {
       expect(sandbox.status).toBe(403);
       expect((await sandbox.json()).error).toBe("sandbox_closed");
 
-      const { data: idjagUser } = await admin
-        .from("users")
-        .select("id")
-        .eq("email", IDJAG_EMAIL)
-        .single();
+      const idjagUserId = await userIdFor(IDJAG_EMAIL);
       await admin.from("endpoints").delete().eq("id", endpoint.id);
       const { count } = await admin
         .from("api_keys")
         .select("id", { count: "exact", head: true })
-        .eq("user_id", idjagUser!.id)
+        .eq("user_id", idjagUserId)
         .not("agent_registration_id", "is", null);
       expect(count).toBe(1);
     });
 
     it("answers issuer_not_enabled for an untrusted issuer", async () => {
-      const res = await routes.identity(
-        jsonPost("/api/agent/identity", {
-          type: "identity_assertion",
-          assertion_type: "urn:ietf:params:oauth:token-type:id-jag",
-          assertion: await mintIdJag("someone", { iss: "https://untrusted.example" }),
-        })
+      const res = await presentIdJag(
+        await mintIdJag("someone", { iss: "https://untrusted.example" })
       );
       expect(res.status).toBe(400);
       expect((await res.json()).error).toBe("issuer_not_enabled");
@@ -838,13 +809,9 @@ describe("agent identity (auth.md v0.6)", () => {
       // came through it: it lives only as long as each fresh ID-JAG at the
       // token endpoint, so this endpoint refuses it rather than sign a 90-day
       // assertion of ours.
-      const { data: user } = await admin
-        .from("users")
-        .select("id")
-        .eq("email", USER_EMAIL)
-        .single();
+      const userId = await userIdFor(USER_EMAIL);
       const { data: team, error: teamError } = await admin.rpc("create_team_with_owner", {
-        p_user_id: user!.id,
+        p_user_id: userId,
         p_name: `ID-JAG identity ${RUN}`,
       });
       if (teamError) throw teamError;
@@ -861,7 +828,7 @@ describe("agent identity (auth.md v0.6)", () => {
           .from("agent_registrations")
           .insert({
             kind: "identity_assertion",
-            user_id: user!.id,
+            user_id: userId,
             claimed_at: new Date().toISOString(),
             expires_at: new Date().toISOString(),
             idjag_iss: TEST_ISS,
@@ -1005,18 +972,14 @@ describe("agent identity (auth.md v0.6)", () => {
 
   describe("API keys", () => {
     it("the account's key list leaves agent tokens out", async () => {
-      const { data: user } = await admin
-        .from("users")
-        .select("id")
-        .eq("email", USER_EMAIL)
-        .single();
+      const userId = await userIdFor(USER_EMAIL);
       const agent = await registerAnonymous(routes, created);
       await admin
         .from("agent_registrations")
-        .update({ user_id: user!.id, claimed_at: new Date().toISOString() })
+        .update({ user_id: userId, claimed_at: new Date().toISOString() })
         .eq("id", agent.body.registration_id);
       await admin.from("api_keys").insert({
-        user_id: user!.id,
+        user_id: userId,
         key_hash: sha256Hex(`whcc_agent_${RUN}`),
         key_prefix: "whcc_agent_x",
         name: "Agent token (test)",

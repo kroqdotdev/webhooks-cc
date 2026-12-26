@@ -214,6 +214,16 @@ async function setBudget(cents: number) {
   await admin.from("teams").update({ agent_budget_cents: cents }).eq("id", teamId);
 }
 
+async function budgetOf() {
+  const { data, error } = await admin
+    .from("teams")
+    .select("agent_budget_cents")
+    .eq("id", teamId)
+    .single();
+  if (error) throw error;
+  return data.agent_budget_cents;
+}
+
 async function spends() {
   const { data } = await admin
     .from("agent_budget_spends")
@@ -318,10 +328,9 @@ describe("agent spend budget", () => {
       new Set(["billing.agent_budget_spent", "team.seats_changed"])
     );
 
-    // The same request again (same derived key) is the same spend: the
-    // seats it changed moved the key on, so it reaches the usual path.
+    // Asking for the seats the team now has sends nothing more to Polar.
     const again = await seats(5, { "idempotency-key": "seats-to-five-0001" });
-    expect(again.status).not.toBe(200);
+    expect(again.status).toBe(409);
     expect(fake.updates).toHaveLength(1);
   });
 
@@ -365,12 +374,7 @@ describe("agent spend budget", () => {
     expect(approval.action).toBe("billing.agent_budget");
     // Without the team's name, which the asking key can change.
     expect(approval.summary).toBe("Set the agent budget of a team you own to $200.00 per 30 days.");
-    let { data: team } = await admin
-      .from("teams")
-      .select("agent_budget_cents")
-      .eq("id", teamId)
-      .single();
-    expect(team!.agent_budget_cents).toBe(0);
+    expect(await budgetOf()).toBe(0);
 
     // What the budget is now is read when the page renders, not when asked.
     await setBudget(1500);
@@ -380,12 +384,7 @@ describe("agent spend budget", () => {
     // against: refused for good, and the budget stays as it is. The
     // asker's poll says the budget changed, so it asks again.
     await expect(decideApproval(approval.code, owner, true)).rejects.toThrow(/changed since/);
-    ({ data: team } = await admin
-      .from("teams")
-      .select("agent_budget_cents")
-      .eq("id", teamId)
-      .single());
-    expect(team!.agent_budget_cents).toBe(1500);
+    expect(await budgetOf()).toBe(1500);
     const { data: refused } = await admin
       .from("approvals")
       .select("status, result")
@@ -400,12 +399,7 @@ describe("agent spend budget", () => {
     const asked = ((await again.json()) as Answer).approval;
     const decided = await decideApproval(asked.code, owner, true);
     expect(decided.done).toBe(true);
-    ({ data: team } = await admin
-      .from("teams")
-      .select("agent_budget_cents")
-      .eq("id", teamId)
-      .single());
-    expect(team!.agent_budget_cents).toBe(20_000);
+    expect(await budgetOf()).toBe(20_000);
     const mail = getLastMessageForEmail(email("owner"));
     expect(mail?.kind).toBe("agent_budget_set");
     expect(mail?.text).toContain("deploy bot");
@@ -423,12 +417,7 @@ describe("agent spend budget", () => {
       expect(lowered.status).toBe(200);
       // The raise asked for before can no longer be given.
       await expect(decideApproval(approval.code, owner, true)).rejects.toThrow(/expired/);
-      const { data: team } = await admin
-        .from("teams")
-        .select("agent_budget_cents")
-        .eq("id", teamId)
-        .single();
-      expect(team!.agent_budget_cents).toBe(1000);
+      expect(await budgetOf()).toBe(1000);
     }
   });
 
@@ -928,12 +917,7 @@ describe("agent spend budget", () => {
       .update({ role: "owner" })
       .eq("team_id", teamId)
       .eq("user_id", member);
-    const { data: team } = await admin
-      .from("teams")
-      .select("agent_budget_cents")
-      .eq("id", teamId)
-      .single();
-    expect(team!.agent_budget_cents).toBe(0);
+    expect(await budgetOf()).toBe(0);
     await admin
       .from("team_members")
       .update({ role: "member" })

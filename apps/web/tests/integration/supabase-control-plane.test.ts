@@ -207,7 +207,6 @@ describe("Supabase Control Plane Integration", () => {
     const fetched = await getEndpointBySlugForUser(testUserId, created.slug);
     expect(fetched?.notificationUrl).toBe("https://hooks.slack.com/services/T00/B00/xxx");
 
-    // Update notification URL
     const updated = await updateEndpointBySlugForUser({
       userId: testUserId,
       slug: created.slug,
@@ -216,7 +215,6 @@ describe("Supabase Control Plane Integration", () => {
 
     expect(updated?.notificationUrl).toBe("https://discord.com/api/webhooks/123/abc");
 
-    // Cleanup
     await deleteEndpointBySlugForUser(testUserId, created.slug);
   });
 
@@ -237,7 +235,6 @@ describe("Supabase Control Plane Integration", () => {
     expect(updated?.name).toBe("Renamed");
     expect(updated?.notificationUrl).toBe("https://hooks.slack.com/services/T00/B00/keep");
 
-    // Cleanup
     await deleteEndpointBySlugForUser(testUserId, created.slug);
   });
 

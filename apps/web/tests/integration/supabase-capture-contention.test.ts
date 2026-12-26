@@ -31,7 +31,6 @@ async function createFreeUser(): Promise<string> {
   return data.user!.id;
 }
 
-/** All 10 arguments named: the dev database still has a legacy 9-argument overload. */
 async function capture(slug: string) {
   const { data, error } = await admin.rpc("capture_webhook", {
     p_slug: slug,
@@ -51,10 +50,7 @@ async function capture(slug: string) {
 
 /** What the receiver asks before the first capture of an uncached slug. */
 async function billingKey(slug: string) {
-  const { data, error } = await admin.rpc(
-    "capture_billing_key" as never,
-    { p_slug: slug } as never
-  );
+  const { data, error } = await admin.rpc("capture_billing_key", { p_slug: slug });
   if (error) throw error;
   return data as string | null;
 }

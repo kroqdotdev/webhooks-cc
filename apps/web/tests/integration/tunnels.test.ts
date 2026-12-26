@@ -161,6 +161,59 @@ afterAll(async () => {
   for (const id of createdUserIds) await admin.auth.admin.deleteUser(id);
 });
 
+async function createTeam(owner: string, members: string[], active = true) {
+  const { data, error } = await admin
+    .from("teams")
+    .insert({
+      name: "Acme team",
+      created_by: owner,
+      subscription_status: active ? "active" : null,
+      seats: 2,
+    })
+    .select("id")
+    .single();
+  if (error) throw error;
+  createdTeamIds.push(data.id);
+  await admin
+    .from("team_members")
+    .insert([
+      { team_id: data.id, user_id: owner, role: "owner" },
+      ...members.map((m) => ({ team_id: data.id, user_id: m, role: "member" })),
+    ]);
+  return data.id as string;
+}
+
+/** An agent its human connected, with an access token of its own. */
+async function connectAgent(userId: string) {
+  const { data: registration, error: regError } = await admin
+    .from("agent_registrations")
+    .insert({
+      kind: "service_auth",
+      user_id: userId,
+      claimed_at: new Date().toISOString(),
+      expires_at: new Date(Date.now() + 86_400_000).toISOString(),
+    })
+    .select("id")
+    .single();
+  if (regError) throw regError;
+  const key = `whcc_agent_access_${ts}_${Math.random().toString(36).slice(2, 10)}`;
+  const { data: keyRow, error: keyError } = await admin
+    .from("api_keys")
+    .insert({
+      user_id: userId,
+      key_hash: hashApiKey(key),
+      key_prefix: key.slice(0, 12),
+      name: "agent access token",
+      is_agent_issued: true,
+      agent_registration_id: registration.id,
+      expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+    })
+    .select("id")
+    .single();
+  if (keyError) throw keyError;
+  return { key, keyId: keyRow.id, registrationId: registration.id };
+}
+
 describe("edge routes", () => {
   it("answer 404 to anyone without the edge's secret", async () => {
     expect((await edge("open", {}, "wrong-secret")).status).toBe(404);
@@ -413,7 +466,7 @@ describe("edge routes", () => {
     const shareId = opened.body.shareId as string;
     const { error } = await admin
       .from("tunnel_shares")
-      .update({ expires_at: new Date(Date.now() - 60_000).toISOString() } as never)
+      .update({ expires_at: new Date(Date.now() - 60_000).toISOString() })
       .eq("id", shareId);
     expect(error).toBeNull();
     const synced = (await (await edge("sync", { shareIds: [shareId] })).json()) as {
@@ -490,17 +543,7 @@ describe("edge routes", () => {
   it("gives a team's names to every member and lets a member stop a teammate's preview", async () => {
     const owner = await createUser({ plan: "pro", request_limit: 100_000 });
     const member = await createUser();
-    const { data: team, error } = await admin
-      .from("teams")
-      .insert({ name: "Acme team", created_by: owner.id, subscription_status: "active", seats: 2 })
-      .select("id")
-      .single();
-    if (error) throw error;
-    createdTeamIds.push(team.id);
-    await admin.from("team_members").insert([
-      { team_id: team.id, user_id: owner.id, role: "owner" },
-      { team_id: team.id, user_id: member.id, role: "member" },
-    ]);
+    const teamId = await createTeam(owner.id, [member.id]);
 
     // The member is on Free, but the team's live subscription gives Teams.
     const plan = (await (await api("/api/shares", "GET", member.key)).json()) as {
@@ -510,7 +553,7 @@ describe("edge routes", () => {
 
     const name = `acme-team-${ts % 100_000}`;
     expect(
-      (await api("/api/tunnel-names", "POST", owner.key, { body: { name, team: team.id } })).status
+      (await api("/api/tunnel-names", "POST", owner.key, { body: { name, team: teamId } })).status
     ).toBe(201);
     const shared = await open(member.key, { name });
     expect(shared.status).toBe(200);
@@ -557,17 +600,7 @@ describe("edge routes", () => {
     const { revokeConnectedAgent } = await import("@/lib/agent/claims");
     const owner = await createUser({ plan: "pro", request_limit: 100_000 });
     const member = await createUser();
-    const { data: team, error } = await admin
-      .from("teams")
-      .insert({ name: "Access team", created_by: owner.id, subscription_status: null, seats: 2 })
-      .select("id")
-      .single();
-    if (error) throw error;
-    createdTeamIds.push(team.id);
-    await admin.from("team_members").insert([
-      { team_id: team.id, user_id: owner.id, role: "owner" },
-      { team_id: team.id, user_id: member.id, role: "member" },
-    ]);
+    const teamId = await createTeam(owner.id, [member.id], false);
     const slug = `acc${ts % 1_000_000}`;
     const { data: endpoint, error: epError } = await admin
       .from("endpoints")
@@ -577,17 +610,17 @@ describe("edge routes", () => {
     if (epError) throw epError;
     await admin
       .from("team_endpoints")
-      .insert({ team_id: team.id, endpoint_id: endpoint.id, shared_by: owner.id });
+      .insert({ team_id: teamId, endpoint_id: endpoint.id, shared_by: owner.id });
 
     // A lapsed team gives its members none of its shared endpoints.
     expect((await open(member.key, { kind: "live", endpoint: slug })).status).toBe(404);
 
     // Subscribed again: the member may relay it, until the owner unshares it.
-    await admin.from("teams").update({ subscription_status: "active" }).eq("id", team.id);
+    await admin.from("teams").update({ subscription_status: "active" }).eq("id", teamId);
     const live = await open(member.key, { kind: "live", endpoint: slug });
     expect(live.status).toBe(200);
     edgeCalls = [];
-    expect(await unshareEndpointFromTeam(owner.id, team.id, endpoint.id)).toBe(true);
+    expect(await unshareEndpointFromTeam(owner.id, teamId, endpoint.id)).toBe(true);
     const { data: unshared } = await admin
       .from("tunnel_shares")
       .select("ended_at, end_reason")
@@ -607,11 +640,11 @@ describe("edge routes", () => {
     // gone, even when the removal never reached the edge itself.
     const name = `acme-crew-${ts % 100_000}`;
     expect(
-      (await api("/api/tunnel-names", "POST", owner.key, { body: { name, team: team.id } })).status
+      (await api("/api/tunnel-names", "POST", owner.key, { body: { name, team: teamId } })).status
     ).toBe(201);
     const preview = await open(member.key, { name });
     expect(preview.status).toBe(200);
-    await admin.from("team_members").delete().eq("team_id", team.id).eq("user_id", member.id);
+    await admin.from("team_members").delete().eq("team_id", teamId).eq("user_id", member.id);
     const synced = (await (
       await edge("sync", { shareIds: [preview.body.shareId], batches: [] })
     ).json()) as { close: { shareId: string; reason: string }[] };
@@ -622,36 +655,11 @@ describe("edge routes", () => {
 
     // An agent's run lives while its registration does, through token expiry,
     // and ends when the human disconnects the agent.
-    const { data: registration, error: regError } = await admin
-      .from("agent_registrations")
-      .insert({
-        kind: "service_auth",
-        user_id: member.id,
-        claimed_at: new Date().toISOString(),
-        expires_at: new Date(Date.now() + 86_400_000).toISOString(),
-      })
-      .select("id")
-      .single();
-    if (regError) throw regError;
-    const agentKey = `whcc_agent_access_${ts}_${Math.random().toString(36).slice(2, 10)}`;
-    const { data: keyRow, error: keyError } = await admin
-      .from("api_keys")
-      .insert({
-        user_id: member.id,
-        key_hash: hashApiKey(agentKey),
-        key_prefix: agentKey.slice(0, 12),
-        name: "agent access token",
-        is_agent_issued: true,
-        agent_registration_id: registration.id,
-        expires_at: new Date(Date.now() + 3_600_000).toISOString(),
-      })
-      .select("id")
-      .single();
-    if (keyError) throw keyError;
-    const agentRun = await open(agentKey);
+    const agent = await connectAgent(member.id);
+    const agentRun = await open(agent.key);
     expect(agentRun.status).toBe(200);
     // The access token expires and is cleaned up: the run carries on.
-    await admin.from("api_keys").delete().eq("id", keyRow.id);
+    await admin.from("api_keys").delete().eq("id", agent.keyId);
     await edge("sync", { shareIds: [agentRun.body.shareId], batches: [] });
     const { data: still } = await admin
       .from("tunnel_shares")
@@ -659,7 +667,7 @@ describe("edge routes", () => {
       .eq("id", agentRun.body.shareId as string)
       .single();
     expect(still?.ended_at).toBeNull();
-    expect(await revokeConnectedAgent(member.id, registration.id)).toBe(true);
+    expect(await revokeConnectedAgent(member.id, agent.registrationId)).toBe(true);
     const { data: revoked } = await admin
       .from("tunnel_shares")
       .select("end_reason")
@@ -674,35 +682,16 @@ describe("edge routes", () => {
       request_limit: 100_000,
       paid_since: new Date(Date.now() - 30 * 86_400_000).toISOString(),
     });
-    const { data: registration, error: regError } = await admin
-      .from("agent_registrations")
-      .insert({
-        kind: "service_auth",
-        user_id: user.id,
-        claimed_at: new Date().toISOString(),
-        expires_at: new Date(Date.now() + 86_400_000).toISOString(),
-      })
-      .select("id")
-      .single();
-    if (regError) throw regError;
-    const agentKey = `whcc_agent_access_${ts}_${Math.random().toString(36).slice(2, 10)}`;
-    const { error: keyError } = await admin.from("api_keys").insert({
-      user_id: user.id,
-      key_hash: hashApiKey(agentKey),
-      key_prefix: agentKey.slice(0, 12),
-      name: "agent access token",
-      is_agent_issued: true,
-      agent_registration_id: registration.id,
-      expires_at: new Date(Date.now() + 3_600_000).toISOString(),
-    });
-    if (keyError) throw keyError;
+    const agent = await connectAgent(user.id);
 
     const name = `agent-made-${ts % 100_000}`;
-    expect((await api("/api/tunnel-names", "POST", agentKey, { body: { name } })).status).toBe(201);
-    const opened = await open(agentKey, { name });
+    expect((await api("/api/tunnel-names", "POST", agent.key, { body: { name } })).status).toBe(
+      201
+    );
+    const opened = await open(agent.key, { name });
     expect(opened.status).toBe(200);
 
-    const listing = (await (await api("/api/shares", "GET", agentKey)).json()) as {
+    const listing = (await (await api("/api/shares", "GET", agent.key)).json()) as {
       shares: { id: string; notice: boolean }[];
       limits: { plan: string; label: string };
       usage: { message: string | null };
@@ -720,24 +709,24 @@ describe("edge routes", () => {
     expect(listing.hints.join("\n")).toMatch(/whk share <port>/);
     expect(listing.hints.join("\n")).toMatch(/whk tunnel <port> --live/);
 
-    const requests = await api("/api/shares/requests", "GET", agentKey, {
+    const requests = await api("/api/shares/requests", "GET", agent.key, {
       params: { id: opened.body.shareId as string },
     });
     expect(requests.status).toBe(200);
     expect(
       (
-        await api("/api/tunnel-names/password", "PUT", agentKey, {
+        await api("/api/tunnel-names/password", "PUT", agent.key, {
           params: { name },
           body: { password: "correct-horse-1" },
         })
       ).status
     ).toBe(200);
-    const stop = await api("/api/shares/stop", "POST", agentKey, {
+    const stop = await api("/api/shares/stop", "POST", agent.key, {
       params: { id: opened.body.shareId as string },
     });
     expect(stop.status).toBe(200);
     expect(
-      (await api("/api/tunnel-names/name", "DELETE", agentKey, { params: { name } })).status
+      (await api("/api/tunnel-names/name", "DELETE", agent.key, { params: { name } })).status
     ).toBe(200);
   });
 
@@ -848,7 +837,7 @@ describe("edge routes", () => {
   });
 });
 
-describe("round two: limits, names and access while runs are open", () => {
+describe("limits, names and access while runs are open", () => {
   async function endReason(id: unknown): Promise<string | null> {
     const { data } = await admin
       .from("tunnel_shares")
@@ -856,28 +845,6 @@ describe("round two: limits, names and access while runs are open", () => {
       .eq("id", id as string)
       .single();
     return data?.end_reason ?? null;
-  }
-
-  async function team(owner: string, members: string[], active = true) {
-    const { data, error } = await admin
-      .from("teams")
-      .insert({
-        name: "Round two team",
-        created_by: owner,
-        subscription_status: active ? "active" : null,
-        seats: 2,
-      })
-      .select("id")
-      .single();
-    if (error) throw error;
-    createdTeamIds.push(data.id);
-    await admin
-      .from("team_members")
-      .insert([
-        { team_id: data.id, user_id: owner, role: "owner" },
-        ...members.map((m) => ({ team_id: data.id, user_id: m, role: "member" })),
-      ]);
-    return data.id as string;
   }
 
   it("adds usage for a deleted account's run without failing the sync", async () => {
@@ -932,7 +899,7 @@ describe("round two: limits, names and access while runs are open", () => {
     const { removeTeamMember } = await import("@/lib/supabase/teams-members");
     const owner = await createUser({ plan: "pro", request_limit: 100_000 });
     const member = await createUser({ plan: "pro", request_limit: 100_000 });
-    const teamId = await team(owner.id, [member.id]);
+    const teamId = await createTeam(owner.id, [member.id]);
     const name = `crew-left-${ts % 100_000}`;
     expect(
       (await api("/api/tunnel-names", "POST", member.key, { body: { name, team: teamId } })).status
@@ -973,7 +940,7 @@ describe("round two: limits, names and access while runs are open", () => {
       paid_since: new Date(Date.now() - 30 * 86_400_000).toISOString(),
     });
     const member = await createUser({ plan: "pro", request_limit: 100_000 });
-    const teamId = await team(owner.id, [member.id]);
+    const teamId = await createTeam(owner.id, [member.id]);
     // The member keeps a team name first; then the owner keeps three own
     // names, all Pro covers.
     const teamName = `crew-early-${ts % 100_000}`;
@@ -1020,7 +987,7 @@ describe("round two: limits, names and access while runs are open", () => {
 
   it("holds a team to its names per seat", async () => {
     const owner = await createUser({ plan: "pro", request_limit: 100_000 });
-    const teamId = await team(owner.id, []);
+    const teamId = await createTeam(owner.id, []);
     // Teams covers 3 names a seat; the helper's team has 2 seats.
     for (let i = 1; i <= 6; i++)
       expect(
@@ -1068,7 +1035,7 @@ describe("round two: limits, names and access while runs are open", () => {
   it("ends previews under a lapsed team's names and refuses their passwords", async () => {
     const owner = await createUser({ plan: "pro", request_limit: 100_000 });
     const member = await createUser();
-    const teamId = await team(owner.id, [member.id]);
+    const teamId = await createTeam(owner.id, [member.id]);
     const name = `crew-lapse-${ts % 100_000}`;
     expect(
       (await api("/api/tunnel-names", "POST", owner.key, { body: { name, team: teamId } })).status
@@ -1163,7 +1130,7 @@ describe("round two: limits, names and access while runs are open", () => {
   it("lets an endpoint's owner see and stop a teammate's live tunnel on it", async () => {
     const owner = await createUser({ plan: "pro", request_limit: 100_000 });
     const member = await createUser();
-    const teamId = await team(owner.id, [member.id]);
+    const teamId = await createTeam(owner.id, [member.id]);
     const slug = `own${ts % 1_000_000}`;
     const { data: endpoint, error } = await admin
       .from("endpoints")
@@ -1287,7 +1254,7 @@ describe("round two: limits, names and access while runs are open", () => {
   });
 });
 
-describe("round four: lost closes, team names on deletion, errors and races", () => {
+describe("lost closes, team names on deletion, errors and races", () => {
   async function row(id: unknown) {
     const { data } = await admin
       .from("tunnel_shares")
@@ -1295,28 +1262,6 @@ describe("round four: lost closes, team names on deletion, errors and races", ()
       .eq("id", id as string)
       .single();
     return data;
-  }
-
-  async function team(owner: string, members: string[]) {
-    const { data, error } = await admin
-      .from("teams")
-      .insert({
-        name: "Round four team",
-        created_by: owner,
-        subscription_status: "active",
-        seats: 2,
-      })
-      .select("id")
-      .single();
-    if (error) throw error;
-    createdTeamIds.push(data.id);
-    await admin
-      .from("team_members")
-      .insert([
-        { team_id: data.id, user_id: owner, role: "owner" },
-        ...members.map((m) => ({ team_id: data.id, user_id: m, role: "member" })),
-      ]);
-    return data.id as string;
   }
 
   const age = (id: unknown, seconds: number) =>
@@ -1367,7 +1312,7 @@ describe("round four: lost closes, team names on deletion, errors and races", ()
   it("hands a deleted member's team names to the owner, and a deleted team's names go with it", async () => {
     const owner = await createUser({ plan: "pro" });
     const member = await createUser();
-    const teamId = await team(owner.id, [member.id]);
+    const teamId = await createTeam(owner.id, [member.id]);
     const name = `tn4-${ts % 1_000_000}`;
     const kept = await api("/api/tunnel-names", "POST", member.key, {
       body: { name, team: teamId },
@@ -1408,7 +1353,7 @@ describe("round four: lost closes, team names on deletion, errors and races", ()
     expect(((await unknown.json()) as { error: string }).error).toMatch(/whk names ls/);
 
     // Reserving one's own name with a team moves it into the team.
-    const teamId = await team(owner.id, []);
+    const teamId = await createTeam(owner.id, []);
     const name = `move-${ts % 1_000_000}`;
     expect((await api("/api/tunnel-names", "POST", owner.key, { body: { name } })).status).toBe(
       201
@@ -1449,7 +1394,7 @@ describe("round four: lost closes, team names on deletion, errors and races", ()
     await admin.from("tunnel_blocked_names").delete().eq("name", name);
 
     const { FINAL_ENDINGS } = await import("@/lib/tunnels/stops");
-    const { data, error } = await admin.rpc("tunnel_open_share", {
+    const args = {
       p_user_id: user.id,
       p_kind: "share",
       p_name: `other-${ts % 1_000_000}`,
@@ -1464,29 +1409,15 @@ describe("round four: lost closes, team names on deletion, errors and races", ()
       p_password_hash: null,
       p_password_version: null,
       p_final_endings: FINAL_ENDINGS,
-    });
+    };
+    const { data, error } = await admin.rpc("tunnel_open_share", args);
     if (error) throw error;
     expect((data as { shareId?: string }).shareId).toBeTruthy();
     await admin
       .from("tunnel_shares")
       .update({ ended_at: new Date().toISOString(), end_reason: "stopped" })
       .eq("id", (data as { shareId: string }).shareId);
-    const { data: again } = await admin.rpc("tunnel_open_share", {
-      p_user_id: user.id,
-      p_kind: "share",
-      p_name: `other-${ts % 1_000_000}`,
-      p_endpoint_id: null,
-      p_slots: 3,
-      p_session_minutes: null,
-      p_free: false,
-      p_client: "",
-      p_key_id: null,
-      p_instance: "stopped-run",
-      p_client_address: null,
-      p_password_hash: null,
-      p_password_version: null,
-      p_final_endings: FINAL_ENDINGS,
-    });
+    const { data: again } = await admin.rpc("tunnel_open_share", args);
     expect(again).toEqual({ error: "stopped", reason: "stopped" });
   });
 
@@ -1522,7 +1453,7 @@ describe("round four: lost closes, team names on deletion, errors and races", ()
   });
 });
 
-describe("pre-merge: sync input, refused shares and audit rows", () => {
+describe("sync input, refused shares and audit rows", () => {
   it("refuses a sync without a list of held runs instead of ending them all", async () => {
     const user = await createUser();
     const opened = await open(user.key);
@@ -1641,7 +1572,7 @@ describe("pre-merge: sync input, refused shares and audit rows", () => {
   });
 });
 
-describe("review: big syncs, plan refusals and reconnects", () => {
+describe("big syncs, plan refusals and reconnects", () => {
   it("answers a sync of 1,000 held runs, more than one PostgREST URL carries", async () => {
     const pro = await createUser({ plan: "pro", request_limit: 100_000 });
     const gated = await open(pro.key, { password: "a long run password" });
@@ -1650,7 +1581,7 @@ describe("review: big syncs, plan refusals and reconnects", () => {
     for (const r of [gated, expired, stopped]) expect(r.status).toBe(200);
     await admin
       .from("tunnel_shares")
-      .update({ expires_at: new Date(Date.now() - 60_000).toISOString() } as never)
+      .update({ expires_at: new Date(Date.now() - 60_000).toISOString() })
       .eq("id", expired.body.shareId as string);
     expect(
       (

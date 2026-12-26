@@ -81,15 +81,7 @@ async function shareEndpoint(
   if (error) throw error;
 }
 
-/**
- * Call the receiver's hot-path stored procedure.
- *
- * p_body_raw is passed explicitly (as null) because the dev database still
- * carries a legacy 9-argument capture_webhook overload from migration 00018.
- * Omitting p_body_raw makes PostgREST report "Could not choose the best
- * candidate function"; naming all 10 parameters resolves unambiguously to the
- * current 10-argument version the Rust receiver calls.
- */
+/** Calls the receiver's hot-path stored procedure. */
 async function capture(slug: string) {
   const { data, error } = await admin.rpc("capture_webhook", {
     p_slug: slug,
@@ -195,12 +187,7 @@ describe("capture_webhook team-pooled quota", () => {
     const result = await capture(endpoint.slug);
     expect(result.status).toBe("ok");
     expect(result).toMatchObject({ billing_key: `team:${teamId}` });
-    const { data: lookedUp } = await admin.rpc(
-      "capture_billing_key" as never,
-      {
-        p_slug: endpoint.slug,
-      } as never
-    );
+    const { data: lookedUp } = await admin.rpc("capture_billing_key", { p_slug: endpoint.slug });
     expect(lookedUp).toBe(`team:${teamId}`);
 
     const team = await getTeam(teamId);

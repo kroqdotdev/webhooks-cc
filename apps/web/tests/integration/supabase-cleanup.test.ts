@@ -19,17 +19,9 @@ if (!ANON_KEY) {
 const admin = createClient<Database>(SUPABASE_URL, SERVICE_ROLE_KEY, {
   auth: { autoRefreshToken: false, persistSession: false },
 });
-const anon = createClient<Database>(SUPABASE_URL, ANON_KEY, {
+const anon = createClient(SUPABASE_URL, ANON_KEY, {
   auth: { autoRefreshToken: false, persistSession: false },
 });
-
-async function callAnonRpc(functionName: string) {
-  const rpc = anon.rpc.bind(anon) as unknown as (
-    name: string
-  ) => Promise<{ data: unknown; error: { message: string } | null }>;
-
-  return rpc(functionName);
-}
 
 describe("Supabase Cleanup Integration", () => {
   const expiredEndpointId = randomUUID();
@@ -170,7 +162,7 @@ describe("Supabase Cleanup Integration", () => {
   });
 
   it("does not allow anonymous clients to invoke the cleanup rpc", async () => {
-    const { data, error } = await callAnonRpc("cleanup_expired_ephemeral_endpoints");
+    const { data, error } = await anon.rpc("cleanup_expired_ephemeral_endpoints");
 
     expect(data).toBeNull();
     expect(error).not.toBeNull();

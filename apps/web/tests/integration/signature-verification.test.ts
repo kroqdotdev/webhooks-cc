@@ -381,15 +381,13 @@ describe("Signature Verification Integration", () => {
 type ReceiverVerificationCase = {
   provider: string;
   secret: string;
-  /** Provider needs the request URL/method threaded by the receiver. */
-  requestContext?: "url" | "url+method";
   /** Provider has no signature header — signature lives in the body. */
   bodyEmbedded?: boolean;
 };
 
 const RECEIVER_VERIFICATION_CASES: ReceiverVerificationCase[] = [
-  { provider: "square", secret: "sq_signature_key", requestContext: "url" },
-  { provider: "hubspot", secret: "hs_app_client_secret", requestContext: "url+method" },
+  { provider: "square", secret: "sq_signature_key" },
+  { provider: "hubspot", secret: "hs_app_client_secret" },
   { provider: "mailgun", secret: "mg_signing_key", bodyEmbedded: true },
   { provider: "calendly", secret: "cal_signing_key" },
   { provider: "mux", secret: "mux_signing_secret" },

@@ -51,6 +51,43 @@ const ftp = (port: number): FileDropConfig => ({
   batch: false,
 });
 
+/** A new Business account's endpoint, and its owner's PATCH of a destination on it. */
+async function businessEndpoint(label: string) {
+  const email = `test-drop-${label}-${Date.now()}@webhooks-test.local`;
+  const { data, error } = await admin.auth.admin.createUser({
+    email,
+    password: "TestPassword123!",
+    email_confirm: true,
+  });
+  if (error) throw error;
+  userIds.push(data.user!.id);
+  await admin.from("users").update({ plan: "business" }).eq("id", data.user!.id);
+  const anon = createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL ?? process.env.SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? process.env.SUPABASE_ANON_KEY!,
+    { auth: { autoRefreshToken: false, persistSession: false } }
+  );
+  const { data: session, error: signInError } = await anon.auth.signInWithPassword({
+    email,
+    password: "TestPassword123!",
+  });
+  if (signInError) throw signInError;
+  const endpoint = await createEndpointForUser({ userId: data.user!.id, name: label });
+  const patch = (id: string, body: unknown) =>
+    PATCH(
+      new Request(`http://localhost/api/endpoints/${endpoint.slug}/destinations/${id}`, {
+        method: "PATCH",
+        headers: {
+          authorization: `Bearer ${session.session!.access_token}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(body),
+      }),
+      { params: Promise.resolve({ slug: endpoint.slug, id }) }
+    );
+  return { endpoint, patch };
+}
+
 describe("file drops to servers that misbehave", () => {
   it("end a connection that floods without a line break", async () => {
     const port = await fakeServer((socket) => {
@@ -76,15 +113,7 @@ describe("file drops to servers that misbehave", () => {
   });
 
   it("pin a host key only while the drop still goes to that server", async () => {
-    const { data, error } = await admin.auth.admin.createUser({
-      email: `test-drop-pin-${Date.now()}@webhooks-test.local`,
-      password: "TestPassword123!",
-      email_confirm: true,
-    });
-    if (error) throw error;
-    userIds.push(data.user!.id);
-    await admin.from("users").update({ plan: "business" }).eq("id", data.user!.id);
-    const endpoint = await createEndpointForUser({ userId: data.user!.id, name: "pin" });
+    const { endpoint } = await businessEndpoint("pin");
     const destination = await createDestination(endpoint.id, {
       url: "sftp://files.acme.example",
       format: "file_drop",
@@ -118,30 +147,17 @@ describe("file drops to servers that misbehave", () => {
     const first = "SHA256:" + "A".repeat(43);
     const second = "SHA256:" + "B".repeat(43);
 
+    const target = { host: "files.acme.example", port: 22, username: "acme" };
+
     // The connection went to a server the drop no longer names: nothing pinned.
-    await pinDropHostKey(
-      destination.id,
-      { host: "evil.example", port: 22, username: "acme" },
-      first
-    );
+    await pinDropHostKey(destination.id, { ...target, host: "evil.example" }, first);
     expect(await key()).toBeNull();
-    await pinDropHostKey(
-      destination.id,
-      { host: "files.acme.example", port: 22, username: "acme" },
-      first
-    );
+    await pinDropHostKey(destination.id, target, first);
     expect(await key()).toBe(first);
     // Pinned once; another key never replaces it this way.
-    expect(
-      await pinDropHostKey(
-        destination.id,
-        { host: "files.acme.example", port: 22, username: "acme" },
-        second
-      )
-    ).toBe(false);
+    expect(await pinDropHostKey(destination.id, target, second)).toBe(false);
     expect(await key()).toBe(first);
     // A first connection that saw the pinned key may write; one that saw another may not.
-    const target = { host: "files.acme.example", port: 22, username: "acme" };
     expect(await trustDropHostKey(destination.id, target, first)).toBe(true);
     expect(await trustDropHostKey(destination.id, target, second)).toBe(false);
     expect(
@@ -150,26 +166,7 @@ describe("file drops to servers that misbehave", () => {
   });
 
   it("keep a pinned host key unless a change names one, and ask for the secret to change a pin", async () => {
-    const email = `test-drop-patch-${Date.now()}@webhooks-test.local`;
-    const { data, error } = await admin.auth.admin.createUser({
-      email,
-      password: "TestPassword123!",
-      email_confirm: true,
-    });
-    if (error) throw error;
-    userIds.push(data.user!.id);
-    await admin.from("users").update({ plan: "business" }).eq("id", data.user!.id);
-    const anon = createClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL ?? process.env.SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? process.env.SUPABASE_ANON_KEY!,
-      { auth: { autoRefreshToken: false, persistSession: false } }
-    );
-    const { data: session, error: signInError } = await anon.auth.signInWithPassword({
-      email,
-      password: "TestPassword123!",
-    });
-    if (signInError) throw signInError;
-    const endpoint = await createEndpointForUser({ userId: data.user!.id, name: "patch" });
+    const { endpoint, patch } = await businessEndpoint("patch");
     const pinned = "SHA256:" + "C".repeat(43);
     const config = {
       protocol: "sftp",
@@ -191,73 +188,37 @@ describe("file drops to servers that misbehave", () => {
       config: { ...config, hostKey: pinned },
       dropSecret: { password: "x" },
     });
-    const patch = (body: unknown) =>
-      PATCH(
-        new Request(
-          `http://localhost/api/endpoints/${endpoint.slug}/destinations/${destination.id}`,
-          {
-            method: "PATCH",
-            headers: {
-              authorization: `Bearer ${session.session!.access_token}`,
-              "content-type": "application/json",
-            },
-            body: JSON.stringify(body),
-          }
-        ),
-        { params: Promise.resolve({ slug: endpoint.slug, id: destination.id }) }
-      );
     const stored = async () =>
       (await admin.from("endpoint_destinations").select("config").eq("id", destination.id).single())
         .data?.config as { hostKey: string | null; prefix: string };
 
     // A change that leaves the key out keeps it, and needs no secret.
-    expect((await patch({ config: { ...config, prefix: "orders-" } })).status).toBe(200);
+    expect((await patch(destination.id, { config: { ...config, prefix: "orders-" } })).status).toBe(
+      200
+    );
     expect(await stored()).toMatchObject({ hostKey: pinned, prefix: "orders-" });
     // Forgetting the key, or trusting another one, needs the secret again.
-    expect((await patch({ config: { ...config, hostKey: null } })).status).toBe(400);
+    expect((await patch(destination.id, { config: { ...config, hostKey: null } })).status).toBe(
+      400
+    );
     expect(
-      (await patch({ config: { ...config, hostKey: "SHA256:" + "D".repeat(43) } })).status
+      (await patch(destination.id, { config: { ...config, hostKey: "SHA256:" + "D".repeat(43) } }))
+        .status
     ).toBe(400);
     expect((await stored()).hostKey).toBe(pinned);
     expect(
-      (await patch({ config: { ...config, hostKey: null }, dropSecret: { password: "y" } })).status
+      (
+        await patch(destination.id, {
+          config: { ...config, hostKey: null },
+          dropSecret: { password: "y" },
+        })
+      ).status
     ).toBe(200);
     expect((await stored()).hostKey).toBeNull();
   });
 
   it("ask for the secret when the bucket changes, keep a key sent with a new host, and check the columns when the kinds change", async () => {
-    const email = `test-drop-recheck-${Date.now()}@webhooks-test.local`;
-    const { data, error } = await admin.auth.admin.createUser({
-      email,
-      password: "TestPassword123!",
-      email_confirm: true,
-    });
-    if (error) throw error;
-    userIds.push(data.user!.id);
-    await admin.from("users").update({ plan: "business" }).eq("id", data.user!.id);
-    const anon = createClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL ?? process.env.SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? process.env.SUPABASE_ANON_KEY!,
-      { auth: { autoRefreshToken: false, persistSession: false } }
-    );
-    const { data: session, error: signInError } = await anon.auth.signInWithPassword({
-      email,
-      password: "TestPassword123!",
-    });
-    if (signInError) throw signInError;
-    const endpoint = await createEndpointForUser({ userId: data.user!.id, name: "recheck" });
-    const patch = (id: string, body: unknown) =>
-      PATCH(
-        new Request(`http://localhost/api/endpoints/${endpoint.slug}/destinations/${id}`, {
-          method: "PATCH",
-          headers: {
-            authorization: `Bearer ${session.session!.access_token}`,
-            "content-type": "application/json",
-          },
-          body: JSON.stringify(body),
-        }),
-        { params: Promise.resolve({ slug: endpoint.slug, id }) }
-      );
+    const { patch, endpoint } = await businessEndpoint("recheck");
     const stored = async (id: string) =>
       (await admin.from("endpoint_destinations").select("config").eq("id", id).single()).data
         ?.config as Record<string, unknown>;
