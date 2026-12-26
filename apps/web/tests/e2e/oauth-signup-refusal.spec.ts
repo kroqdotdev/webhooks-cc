@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { LOGIN_ERROR_CODES, type LoginErrorCode } from "@/lib/auth-errors";
-import { admin } from "./helpers/auth";
+import { admin, deleteTestUser } from "./helpers/auth";
 
 /**
  * A Google or GitHub sign-up that GoTrue's before-user-created hook refuses
@@ -56,7 +56,7 @@ function gotrue(forwardedFor?: string) {
 async function refusal(email: string, forwardedFor?: string): Promise<string> {
   const { data, error } = await gotrue(forwardedFor).auth.signUp({ email, password: PASSWORD });
   if (data.user) {
-    await admin.auth.admin.deleteUser(data.user.id);
+    await deleteTestUser(data.user.id);
     throw new Error(`The sign-up for ${email} was not refused.`);
   }
   if (!error || error.status !== 403) {
@@ -115,23 +115,26 @@ test.beforeAll(async () => {
     email_confirm: true,
   });
   if (createError) throw createError;
-  const banned = await admin.rpc("ops_moderate_account", {
-    p_user_id: created.user!.id,
-    p_action: "ban",
-    p_until: null,
-    p_category: "spam",
-    p_reason: "e2e: OAuth sign-up refusal for a banned address.",
-    p_staff_id: null,
-  });
-  if (banned.error) throw banned.error;
-  const { data: ban, error: banError } = await admin
-    .from("banned_emails")
-    .select("id")
-    .eq("user_id", created.user!.id)
-    .single();
-  if (banError) throw banError;
-  banId = ban.id;
-  await admin.auth.admin.deleteUser(created.user!.id);
+  try {
+    const banned = await admin.rpc("ops_moderate_account", {
+      p_user_id: created.user!.id,
+      p_action: "ban",
+      p_until: null,
+      p_category: "spam",
+      p_reason: "e2e: OAuth sign-up refusal for a banned address.",
+      p_staff_id: null,
+    });
+    if (banned.error) throw banned.error;
+    const { data: ban, error: banError } = await admin
+      .from("banned_emails")
+      .select("id")
+      .eq("user_id", created.user!.id)
+      .single();
+    if (banError) throw banError;
+    banId = ban.id;
+  } finally {
+    await deleteTestUser(created.user!.id);
+  }
   messages.banned = await refusal(bannedEmail);
 
   // A network blocked for sign-ups (00120), as GoTrue sees it behind a proxy.

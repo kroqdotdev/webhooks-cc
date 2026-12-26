@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Browser } from "@playwright/test";
 import {
   admin,
   createTestUser,
@@ -64,6 +64,21 @@ test.describe("Authentication", () => {
   });
 });
 
+/** Signs in through the form in a browser that holds no session. */
+async function signInElsewhere(browser: Browser, email: string, password: string) {
+  const context = await browser.newContext({ baseURL: test.info().project.use.baseURL });
+  const fresh = await context.newPage();
+  try {
+    await fresh.goto("/login");
+    await fresh.getByLabel("Email", { exact: true }).fill(email);
+    await fresh.getByLabel("Password", { exact: true }).fill(password);
+    await fresh.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(fresh).toHaveURL(/\/dashboard/, { timeout: 20000 });
+  } finally {
+    await context.close();
+  }
+}
+
 test.describe("Email/password authentication", () => {
   test("signs in through the form with a wrong password error first", async ({ page }) => {
     await page.goto("/login");
@@ -127,17 +142,7 @@ test.describe("Email/password authentication", () => {
       await expect(page).toHaveURL(/\/dashboard/, { timeout: 20000 });
 
       // Fresh browser context: the new password signs in through the form.
-      const context = await browser.newContext({ baseURL: test.info().project.use.baseURL });
-      const fresh = await context.newPage();
-      try {
-        await fresh.goto("/login");
-        await fresh.getByLabel("Email", { exact: true }).fill(user.email);
-        await fresh.getByLabel("Password", { exact: true }).fill(newPassword);
-        await fresh.getByRole("button", { name: "Sign in", exact: true }).click();
-        await expect(fresh).toHaveURL(/\/dashboard/, { timeout: 20000 });
-      } finally {
-        await context.close();
-      }
+      await signInElsewhere(browser, user.email, newPassword);
     } finally {
       await deleteTestUser(user.id);
     }
@@ -219,17 +224,7 @@ test.describe("Email/password authentication", () => {
       await panel.getByRole("button", { name: "Change password" }).click();
       await expect(panel.getByRole("status")).toHaveText(/^Password changed\./);
 
-      const context = await browser.newContext({ baseURL: base });
-      const fresh = await context.newPage();
-      try {
-        await fresh.goto("/login");
-        await fresh.getByLabel("Email", { exact: true }).fill(email);
-        await fresh.getByLabel("Password", { exact: true }).fill(newPassword);
-        await fresh.getByRole("button", { name: "Sign in", exact: true }).click();
-        await expect(fresh).toHaveURL(/\/dashboard/, { timeout: 20000 });
-      } finally {
-        await context.close();
-      }
+      await signInElsewhere(browser, email, newPassword);
     } finally {
       await deleteTestUser(userId);
     }

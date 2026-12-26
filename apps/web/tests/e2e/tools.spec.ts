@@ -1,4 +1,5 @@
-import { test, expect, type Page, type Request, type Route } from "@playwright/test";
+import { test, expect } from "@playwright/test";
+import { CORS, expectNothingLeaked, ownHeaders, stub, watchRequests } from "./helpers/tools";
 
 /**
  * The free tools under /tools. Discord and Slack are always stubbed: no test
@@ -12,62 +13,12 @@ const DISCORD_URL = "https://discord.com/api/webhooks/123456789012345678/abcDEF1
 const SLACK_URL = "https://hooks.slack.com/services/T00000000/B00000000/XXXXXXXXXXXXXXXXXXXXXXXX";
 const SECRETS = ["abcDEF123_-xyzTOKEN", "XXXXXXXXXXXXXXXXXXXXXXXX", "It's a Secret to Everybody"];
 
-const CORS = { "access-control-allow-origin": "*" };
-
 // The backstop: any Discord or Slack request no test stubbed is aborted, so a
 // test written later cannot post for real. A page's own routes come first.
 const PROVIDER_HOSTS = /^https:\/\/([a-z0-9-]+\.)*(discord|discordapp|slack|slack-gov)\.com\//;
 test.beforeEach(async ({ context }) => {
   await context.route(PROVIDER_HOSTS, (route) => route.abort());
 });
-
-/** Every request the page makes, so a test can say where what was typed went. */
-function watchRequests(page: Page): Request[] {
-  const requests: Request[] = [];
-  page.on("request", (request) => requests.push(request));
-  return requests;
-}
-
-/**
- * Nothing typed into a tool may reach webhooks.cc: no request to the app's
- * own origin (or anywhere but the provider) carries a secret, in its URL or
- * its body.
- */
-function expectNothingLeaked(requests: Request[], providerOrigin: string | null) {
-  for (const request of requests) {
-    const url = request.url();
-    if (providerOrigin && url.startsWith(providerOrigin)) continue;
-    const sent = `${url}\n${request.postData() ?? ""}`;
-    for (const secret of SECRETS) {
-      expect(sent, `${request.method()} ${url}`).not.toContain(secret);
-    }
-  }
-}
-
-async function stub(
-  page: Page,
-  pattern: string,
-  answer: (route: Route, request: Request) => Promise<void>
-): Promise<Request[]> {
-  const seen: Request[] = [];
-  await page.route(pattern, async (route) => {
-    const request = route.request();
-    if (request.method() === "OPTIONS") {
-      await route.fulfill({
-        status: 204,
-        headers: {
-          ...CORS,
-          "access-control-allow-methods": "POST, GET",
-          "access-control-allow-headers": "content-type",
-        },
-      });
-      return;
-    }
-    seen.push(request);
-    await answer(route, request);
-  });
-  return seen;
-}
 
 test.describe("Discord webhook tester", () => {
   test("posts the message straight to Discord and explains the answer", async ({ page }) => {
@@ -128,7 +79,7 @@ test.describe("Discord webhook tester", () => {
 
     // The address never carries what was typed, and nothing went to our server.
     expect(new URL(page.url()).search).toBe("");
-    expectNothingLeaked(requests, "https://discord.com");
+    expectNothingLeaked(requests, SECRETS, "https://discord.com");
   });
 
   test("says what 404 and 429 mean", async ({ page }) => {
@@ -230,7 +181,7 @@ test.describe("Discord webhook tester", () => {
       tool: "discord-webhook-tester",
     });
     // Saved in this browser, never sent: nothing reached our server with it.
-    expectNothingLeaked(requests, "https://discord.com");
+    expectNothingLeaked(requests, SECRETS, "https://discord.com");
   });
 
   test("sends a new thread's name, an avatar and pasted JSON", async ({ page }) => {
@@ -379,10 +330,6 @@ test.describe("Discord webhook tester", () => {
 test.describe("Slack webhook tester", () => {
   test("posts the message as a form field and explains the answer", async ({ page }) => {
     const requests = watchRequests(page);
-    const preflights: Request[] = [];
-    page.on("request", (request) => {
-      if (request.method() === "OPTIONS") preflights.push(request);
-    });
     const sent = await stub(page, "https://hooks.slack.com/**", (route) =>
       route.fulfill({ status: 200, contentType: "text/html", headers: CORS, body: "ok" })
     );
@@ -411,13 +358,13 @@ test.describe("Slack webhook tester", () => {
     expect(sent[0].method()).toBe("POST");
     expect(sent[0].url()).toBe(SLACK_URL);
     // A form body: the one kind a page may send Slack without a preflight.
+    expect(ownHeaders(sent[0])).toEqual(["content-type"]);
     expect(sent[0].headers()["content-type"]).toMatch(/^application\/x-www-form-urlencoded/);
     const form = new URLSearchParams(sent[0].postData() ?? "");
     expect(JSON.parse(form.get("payload") ?? "")).toEqual({ text: "Deploy *finished* & live" });
-    expect(preflights).toHaveLength(0);
 
     expect(new URL(page.url()).search).toBe("");
-    expectNothingLeaked(requests, "https://hooks.slack.com");
+    expectNothingLeaked(requests, SECRETS, "https://hooks.slack.com");
   });
 
   test("explains Slack's error words, and sends JSON as written", async ({ page }) => {
@@ -554,7 +501,7 @@ test.describe("Webhook signature checker", () => {
 
     // The secret never left the page: whatever was requested meanwhile
     // (analytics, the dev server's own chatter) carries none of it.
-    expectNothingLeaked(requests, null);
+    expectNothingLeaked(requests, SECRETS, null);
     for (const request of requests) {
       expect(`${request.url()}${request.postData() ?? ""}`).not.toContain(SIGNATURE);
     }

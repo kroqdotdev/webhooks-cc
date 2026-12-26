@@ -1,4 +1,5 @@
-import { test, expect, type Page, type Request, type Route } from "@playwright/test";
+import { test, expect, type Page, type Request } from "@playwright/test";
+import { CORS, expectNothingLeaked, ownHeaders, stub, watchRequests } from "./helpers/tools";
 
 /**
  * The Telegram webhook checker. api.telegram.org is always stubbed: no test
@@ -11,7 +12,6 @@ import { test, expect, type Page, type Request, type Route } from "@playwright/t
 const TOKEN = "110201543:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw";
 const SECRET_PART = "AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw";
 const API = `https://api.telegram.org/bot${TOKEN}`;
-const CORS = { "access-control-allow-origin": "*" };
 
 // The backstop: any Telegram request no test stubbed is aborted, so a test
 // written later cannot reach a real bot. A page's own routes come first.
@@ -22,31 +22,20 @@ test.beforeEach(async ({ context }) => {
 type Answers = Record<string, { status?: number; body: object }>;
 
 /** Answers each Bot API method from `answers`, and records every request. */
-async function stubTelegram(
-  page: Page,
-  answers: Answers
-): Promise<{ sent: Request[]; preflights: Request[] }> {
-  const sent: Request[] = [];
-  const preflights: Request[] = [];
-  page.on("request", (request) => {
-    if (request.method() === "OPTIONS") preflights.push(request);
-  });
-  await page.route("https://api.telegram.org/**", async (route: Route) => {
-    const request = route.request();
-    sent.push(request);
+function stubTelegram(page: Page, answers: Answers): Promise<Request[]> {
+  return stub(page, "https://api.telegram.org/**", (route, request) => {
     const method = new URL(request.url()).pathname.split("/").pop() ?? "";
     const answer = answers[method] ?? {
       status: 404,
       body: { ok: false, error_code: 404, description: "Not Found" },
     };
-    await route.fulfill({
+    return route.fulfill({
       status: answer.status ?? 200,
       contentType: "application/json",
       headers: CORS,
       body: JSON.stringify(answer.body),
     });
   });
-  return { sent, preflights };
 }
 
 const BOT = {
@@ -54,25 +43,10 @@ const BOT = {
   result: { id: 110201543, is_bot: true, first_name: "Deploy", username: "deploy_bot" },
 };
 
-/** Nothing typed may reach webhooks.cc: no request but Telegram's carries the token. */
-function expectNothingLeaked(requests: Request[]) {
-  for (const request of requests) {
-    const url = request.url();
-    if (url.startsWith("https://api.telegram.org/")) continue;
-    expect(`${url}\n${request.postData() ?? ""}`, url).not.toContain(SECRET_PART);
-  }
-}
-
-function watchRequests(page: Page): Request[] {
-  const requests: Request[] = [];
-  page.on("request", (request) => requests.push(request));
-  return requests;
-}
-
 test.describe("Telegram webhook checker", () => {
   test("checks the webhook with GET requests and explains the last error", async ({ page }) => {
     const requests = watchRequests(page);
-    const { sent, preflights } = await stubTelegram(page, {
+    const sent = await stubTelegram(page, {
       getMe: { body: BOT },
       getWebhookInfo: {
         body: {
@@ -133,10 +107,10 @@ test.describe("Telegram webhook checker", () => {
       `GET ${API}/getMe`,
       `GET ${API}/getWebhookInfo`,
     ]);
-    // A simple GET: no preflight, no custom headers.
-    expect(preflights).toHaveLength(0);
+    // Telegram refuses a preflight, so the page may set no header of its own.
+    expect(sent.flatMap(ownHeaders)).toEqual([]);
     expect(new URL(page.url()).search).toBe("");
-    expectNothingLeaked(requests);
+    expectNothingLeaked(requests, [SECRET_PART], "https://api.telegram.org");
   });
 
   test("says when the bot has no webhook, and when the token is refused", async ({ page }) => {
@@ -176,7 +150,7 @@ test.describe("Telegram webhook checker", () => {
   });
 
   test("sets the webhook with a generated secret, only after confirming", async ({ page }) => {
-    const { sent, preflights } = await stubTelegram(page, {
+    const sent = await stubTelegram(page, {
       setWebhook: { body: { ok: true, result: true, description: "Webhook was set" } },
     });
     await page.goto("/tools/telegram-webhook-checker");
@@ -216,7 +190,7 @@ test.describe("Telegram webhook checker", () => {
       allowed_updates: '["message","callback_query"]',
       drop_pending_updates: "true",
     });
-    expect(preflights).toHaveLength(0);
+    expect(ownHeaders(sent[0])).toEqual([]);
 
     // The command names the secret by a variable until revealed.
     const curl = page.getByTestId("tool-curl");
@@ -274,7 +248,7 @@ test.describe("Telegram webhook checker", () => {
   });
 
   test("refuses a bad token or URL before sending anything", async ({ page }) => {
-    const { sent } = await stubTelegram(page, {});
+    const sent = await stubTelegram(page, {});
     await page.goto("/tools/telegram-webhook-checker");
     const token = page.getByRole("textbox", { name: "Bot token" });
     const check = page.getByRole("button", { name: "Check webhook", exact: true });

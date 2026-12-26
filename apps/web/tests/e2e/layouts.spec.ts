@@ -1,4 +1,4 @@
-import { test, expect, type Locator, type Page } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import {
   createTestUser,
   deleteTestUser,
@@ -6,6 +6,8 @@ import {
   admin,
   type TestUser,
 } from "./helpers/auth";
+import { captureEmail, createEndpoint, daysFromNow, makePro } from "./helpers/seed";
+import { openEndpoint, openSettings, shown } from "./helpers/dashboard";
 
 /**
  * Layouts end to end: one built in Settings and tried on a captured email
@@ -22,78 +24,26 @@ let endpointId: string;
 
 test.beforeAll(async () => {
   testUser = await createTestUser();
-  await admin
-    .from("users")
-    .update({
-      plan: "pro",
-      request_limit: 10000,
-      requests_used: 0,
-      period_start: new Date(Date.now() - 86400000).toISOString(),
-      period_end: new Date(Date.now() + 86400000).toISOString(),
-    })
-    .eq("id", testUser.id);
-  const { data, error } = await admin
-    .from("endpoints")
-    .insert({ slug: `e2e-layouts-${Date.now()}`, name: "Layouts E2E", user_id: testUser.id })
-    .select("id, slug")
-    .single();
-  if (error) throw error;
-  endpointSlug = data.slug;
-  endpointId = data.id;
+  await makePro(testUser.id, { period_start: daysFromNow(-1) });
+  ({ id: endpointId, slug: endpointSlug } = await createEndpoint(
+    testUser.id,
+    "e2e-layouts",
+    "Layouts E2E"
+  ));
 });
 
 test.afterAll(async () => {
-  if (endpointId) {
-    await admin.from("requests").delete().eq("endpoint_id", endpointId);
-    await admin.from("endpoints").delete().eq("id", endpointId);
-  }
   if (testUser) await deleteTestUser(testUser.id);
 });
 
-function shown(locator: Locator) {
-  return locator.filter({ visible: true });
-}
-
-async function captureOrder(order: number) {
-  const subject = `Order ${order} confirmed`;
+function captureOrder(order: number) {
   const text = `Thanks for your order.\nItems:\nA-1 x2\nB-22 x10\nThanks, Acme\n`;
-  const { error } = await admin.rpc("capture_webhook", {
-    p_slug: endpointSlug,
-    p_method: "EMAIL",
-    p_path: `${endpointSlug}@mailhooks.cc`,
-    p_headers: { subject, from: "Acme <orders@acme.example>" },
-    p_body: `Subject: ${subject}\r\n\r\n${text.replace(/\n/g, "\r\n")}`,
-    p_query_params: {},
-    p_content_type: "message/rfc822",
-    p_ip: "192.0.2.10",
-    p_received_at: new Date().toISOString(),
-    p_body_raw: null,
-    p_kind: "email",
-    p_email: {
-      subject,
-      from: [{ name: "Acme", address: "orders@acme.example" }],
-      to: [{ name: null, address: `${endpointSlug}@mailhooks.cc` }],
-      text,
-    },
-    p_dedupe_key: null,
-    p_retry: false,
-    p_size: null,
-  });
-  if (error) throw error;
+  return captureEmail(endpointSlug, `Order ${order} confirmed`, text);
 }
 
 async function openLayouts(page: Page) {
-  await signInTestUser(page, testUser, `/dashboard?endpoint=${endpointSlug}`);
-  await expect(page.getByRole("heading", { level: 1, name: "Layouts E2E" })).toBeVisible({
-    timeout: 15000,
-  });
-  await page
-    .getByRole("navigation", { name: "Endpoint" })
-    .getByRole("button", { name: "Settings" })
-    .click();
-  const region = page.getByRole("region", { name: "Layouts" });
-  await expect(region).toBeVisible();
-  return region;
+  await openEndpoint(page, testUser, endpointSlug, "Layouts E2E");
+  return openSettings(page, "Layouts");
 }
 
 test("a layout is tried on a captured email as it is built, then saved", async ({ page }) => {

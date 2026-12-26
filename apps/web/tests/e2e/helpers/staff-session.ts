@@ -1,8 +1,7 @@
 import { createHmac } from "node:crypto";
 import { createClient, type Session } from "@supabase/supabase-js";
 import type { Page } from "@playwright/test";
-import { sessionCookieName } from "@/lib/supabase/session-cookie";
-import { admin, createTestUser, deleteTestUser, type TestUser } from "./auth";
+import { admin, createTestUser, deleteTestUser, openWithSession, type TestUser } from "./auth";
 
 /**
  * A staff member with a real two-factor session: the account is listed in
@@ -42,7 +41,9 @@ export async function createStaffUser(): Promise<StaffUser> {
     return { ...user, session: await becomeStaff(user) };
   } catch (error) {
     // The caller never gets the user to clean up: remove what was made.
-    await deleteStaffUser(user).catch(() => {});
+    await deleteTestUser(user.id).catch((refused: Error) => {
+      throw new Error(`${(error as Error).message}\n${refused.message}`, { cause: error });
+    });
     throw error;
   }
 }
@@ -77,35 +78,7 @@ export async function enrollAuthenticator(user: TestUser): Promise<Session> {
   return data.session;
 }
 
-export async function deleteStaffUser(user: TestUser): Promise<void> {
-  await admin.from("staff").delete().eq("user_id", user.id);
-  await deleteTestUser(user.id);
-}
-
 /** Puts the staff member's two-factor session in the browser and opens `path`. */
-export async function signInStaff(page: Page, user: StaffUser, path = "/ops"): Promise<void> {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL ?? process.env.SUPABASE_URL!;
-  await page.goto("/login");
-  await page.waitForLoadState("domcontentloaded");
-  const { session } = user;
-  const payload = JSON.stringify({
-    access_token: session.access_token,
-    refresh_token: session.refresh_token,
-    expires_in: session.expires_in,
-    expires_at: session.expires_at,
-    token_type: session.token_type,
-    user: session.user,
-  });
-  await page.context().addCookies([
-    {
-      name: `${sessionCookieName(supabaseUrl)}.0`,
-      value: `base64-${Buffer.from(payload).toString("base64")}`,
-      domain: new URL(page.url()).hostname,
-      path: "/",
-      httpOnly: false,
-      secure: false,
-      sameSite: "Lax",
-    },
-  ]);
-  await page.goto(path);
+export function signInStaff(page: Page, user: StaffUser, path = "/ops"): Promise<void> {
+  return openWithSession(page, user.session, path);
 }

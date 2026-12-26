@@ -2,7 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import {
   admin,
   createTestUser,
-  deleteTestUser,
+  deleteTestUsers,
   signInTestUser,
   type TestUser,
 } from "./helpers/auth";
@@ -98,10 +98,7 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  await admin.from("teams").delete().eq("created_by", owner.id);
-  await admin.from("endpoints").delete().in("id", [ownerEndpointId, memberEndpointId]);
-  await deleteTestUser(owner.id);
-  await deleteTestUser(member.id);
+  await deleteTestUsers(owner, member);
 });
 
 // ── Account ──────────────────────────────────────────────────────────

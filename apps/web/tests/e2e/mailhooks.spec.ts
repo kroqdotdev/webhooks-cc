@@ -8,6 +8,7 @@ import {
   signInTestUser,
   type TestUser,
 } from "./helpers/auth";
+import { captureEmail, createEndpoint } from "./helpers/seed";
 
 /**
  * mailhooks.cc, the second site the app serves (lib/site.ts): its own pages,
@@ -28,18 +29,10 @@ let endpointSlug: string;
 
 test.beforeAll(async () => {
   user = await createTestUser();
-  const { data, error } = await admin
-    .from("endpoints")
-    .insert({ slug: `e2e-mail-${Date.now()}`, name: "Orders", user_id: user.id })
-    .select("id, slug")
-    .single();
-  if (error) throw error;
-  endpointId = data.id;
-  endpointSlug = data.slug;
+  ({ id: endpointId, slug: endpointSlug } = await createEndpoint(user.id, "e2e-mail", "Orders"));
 });
 
 test.afterAll(async () => {
-  if (endpointId) await admin.from("endpoints").delete().eq("id", endpointId);
   if (user) await deleteTestUser(user.id);
 });
 
@@ -133,33 +126,6 @@ test("an unknown sender page is a 404 that is neither rendered nor cached", asyn
   expect(known.status()).toBe(200);
 });
 
-async function captureEmail(subject: string) {
-  const text = "Thanks for your order.";
-  const { error } = await admin.rpc("capture_webhook", {
-    p_slug: endpointSlug,
-    p_method: "EMAIL",
-    p_path: `${endpointSlug}@mailhooks.cc`,
-    p_headers: { subject, from: "Acme <orders@acme.example>" },
-    p_body: `Subject: ${subject}\r\n\r\n${text}`,
-    p_query_params: {},
-    p_content_type: "message/rfc822",
-    p_ip: "192.0.2.10",
-    p_received_at: new Date().toISOString(),
-    p_body_raw: null,
-    p_kind: "email",
-    p_email: {
-      subject,
-      from: [{ name: "Acme", address: "orders@acme.example" }],
-      to: [{ name: null, address: `${endpointSlug}@mailhooks.cc` }],
-      text,
-    },
-    p_dedupe_key: null,
-    p_retry: false,
-    p_size: null,
-  });
-  if (error) throw error;
-}
-
 test("the dashboard on mailhooks.cc is under its name and opens on emails", async ({ page }) => {
   // An empty endpoint leads with its address.
   await signInTestUser(page, user, "/pricing", MAIL);
@@ -168,7 +134,7 @@ test("the dashboard on mailhooks.cc is under its name and opens on emails", asyn
   await expect(page.getByText("Teams: share endpoints with your team.")).toHaveCount(0);
 
   // With mail in it, the list opens on emails.
-  await captureEmail("Order 1 confirmed");
+  await captureEmail(endpointSlug, "Order 1 confirmed", "Thanks for your order.");
   // The dashboard's live connection keeps the network busy: no networkidle here.
   await page.goto(`${MAIL}/dashboard?endpoint=${endpointSlug}`);
   // Titled after the open endpoint (or "Dashboard" before there is one), then the site.
@@ -200,12 +166,7 @@ test("a sender page's layout is added to an endpoint", async ({ page }) => {
 });
 
 test("a layout added to another endpoint opens that endpoint's Layouts", async ({ page }) => {
-  const { data: other, error } = await admin
-    .from("endpoints")
-    .insert({ slug: `e2e-mail-other-${Date.now()}`, name: "Receipts", user_id: user.id })
-    .select("id, slug")
-    .single();
-  if (error) throw error;
+  const other = await createEndpoint(user.id, "e2e-mail-other", "Receipts");
   try {
     // Open the dashboard on the first endpoint, then import into the other one.
     await signInTestUser(
