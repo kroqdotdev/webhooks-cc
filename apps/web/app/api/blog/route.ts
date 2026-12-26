@@ -1,5 +1,5 @@
 import { after } from "next/server";
-import { createBlogPostSchema } from "@/lib/blog-api-schema";
+import { createBlogPostSchema, MAX_POST_BYTES } from "@/lib/blog-api-schema";
 import { verifyBlogSecret } from "@/lib/blog-api-auth";
 import { revalidateBlogPost } from "@/lib/blog-revalidate";
 import {
@@ -9,9 +9,6 @@ import {
 } from "@/lib/supabase/blog-posts";
 import { reportError } from "@/lib/observability";
 import { parseJsonBodyWith } from "@/lib/request-validation";
-
-// A post's content is long: well past the default body limit.
-const MAX_POST_BYTES = 2 * 1024 * 1024;
 
 function isSlugExistsError(error: unknown): boolean {
   if (error instanceof Error && error.message === "slug_exists") {

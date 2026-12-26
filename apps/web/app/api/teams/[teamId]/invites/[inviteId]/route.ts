@@ -1,6 +1,6 @@
 import { auditUserAction } from "@/lib/audit";
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
-import { checkRateLimitByKeyWithInfo, applyRateLimitHeaders } from "@/lib/rate-limit";
+import { checkRateLimitByKeyWithInfo, rateLimitedJson } from "@/lib/rate-limit";
 import { revokeInvite } from "@/lib/supabase/teams";
 import { reportError } from "@/lib/observability";
 import { isUuid } from "@/lib/uuid";
@@ -24,15 +24,13 @@ export async function DELETE(
     INVITE_RATE_LIMIT_WINDOW_MS
   );
   if (rateLimit.response) return rateLimit.response;
+  const reply = rateLimitedJson(rateLimit);
 
   const { teamId, inviteId } = await params;
   // A malformed id cannot name an invite, and as a uuid column value it would
   // also break the audit insert, so it ends here without one.
   if (!isUuid(teamId) || !isUuid(inviteId)) {
-    return applyRateLimitHeaders(
-      Response.json({ error: "Invite not found" }, { status: 404 }),
-      rateLimit
-    );
+    return reply({ error: "Invite not found" }, 404);
   }
 
   try {
@@ -44,12 +42,9 @@ export async function DELETE(
       targetId: inviteId,
     });
     if (!revoked) {
-      return applyRateLimitHeaders(
-        Response.json({ error: "Invite not found" }, { status: 404 }),
-        rateLimit
-      );
+      return reply({ error: "Invite not found" }, 404);
     }
-    return applyRateLimitHeaders(Response.json({ revoked: true }), rateLimit);
+    return reply({ revoked: true });
   } catch (error) {
     reportError("Failed to revoke invite", error);
     await auditUserAction(request, auth.userId, {
@@ -58,9 +53,6 @@ export async function DELETE(
       teamId,
       targetId: inviteId,
     });
-    return applyRateLimitHeaders(
-      Response.json({ error: "Internal server error" }, { status: 500 }),
-      rateLimit
-    );
+    return reply({ error: "Internal server error" }, 500);
   }
 }

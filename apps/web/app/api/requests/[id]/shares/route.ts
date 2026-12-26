@@ -6,7 +6,6 @@ import { checkAccountRateLimitResponse } from "@/lib/rate-limit-overrides";
 import { MAX_ACTIVE_SHARES, SHARE_EXPIRY_DAYS, type ShareExpiryDays } from "@/lib/request-share";
 import { createRequestShare, listRequestShares } from "@/lib/supabase/request-shares";
 import { TURNED_OFF_ERROR } from "@/lib/supabase/teams-endpoints";
-import { isUuid } from "@/lib/uuid";
 
 // Share links publish a request to anyone holding the link: a session makes
 // one at once, an API key or agent token asks the account's owner first (an
@@ -28,7 +27,6 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   if (!auth.success) return auth.response;
 
   const { id } = await params;
-  if (!isUuid(id)) return Response.json([]);
 
   try {
     return Response.json(await listRequestShares(auth.userId, id));
@@ -69,10 +67,6 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     );
   }
   const hideSensitive = body.hideSensitive !== false;
-
-  if (!isUuid(id)) {
-    return Response.json({ error: "not_found", message: "Request not found" }, { status: 404 });
-  }
 
   // An API key or agent token: the account's owner approves the link first.
   if (auth.keyId) {

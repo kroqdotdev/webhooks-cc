@@ -1,7 +1,7 @@
 import { auditUserAction } from "@/lib/audit";
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
 import { parseJsonBody } from "@/lib/request-validation";
-import { applyRateLimitHeaders, checkRateLimitWithInfo } from "@/lib/rate-limit";
+import { checkRateLimitWithInfo, rateLimitedJson } from "@/lib/rate-limit";
 import { MAX_REPLAY, replayRequests, requestsInRange } from "@/lib/replay";
 import { resolveEndpointAccess, TURNED_OFF_ERROR } from "@/lib/supabase/teams-endpoints";
 import { reportError } from "@/lib/observability";
@@ -20,8 +20,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
 
   const rateLimit = await checkRateLimitWithInfo(request, "replay", 10);
   if (rateLimit.response) return rateLimit.response;
-  const reply = (body: unknown, status = 200) =>
-    applyRateLimitHeaders(Response.json(body, { status }), rateLimit);
+  const reply = rateLimitedJson(rateLimit);
 
   const parsed = await parseJsonBody(request);
   if ("error" in parsed) return parsed.error;

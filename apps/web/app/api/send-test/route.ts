@@ -80,7 +80,6 @@ export async function POST(request: Request) {
     Object.entries(headers ?? {}).filter(([name]) => !IP_HEADERS.has(name.toLowerCase()))
   );
 
-  // Forward to the receiver
   const fetchHeaders: Record<string, string> = {
     ...forwardedHeaders,
     "X-Webhooks-CC-Test-Send": "1",

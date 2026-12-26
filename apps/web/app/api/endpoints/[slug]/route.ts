@@ -134,7 +134,6 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ sl
   if ("error" in parsed) return parsed.error;
   const body = parsed.data as Record<string, unknown>;
 
-  // Validate name type and length if provided
   if (body.name !== undefined && (typeof body.name !== "string" || body.name.length > 100)) {
     return Response.json({ error: "Invalid name" }, { status: 400 });
   }
@@ -238,21 +237,9 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ sl
   const rulesCheck = validateResponseRules(body.responseRules);
   if (!rulesCheck.valid) return rulesCheck.response;
 
-  // Validate signing config if provided
   if (body.signingProvider !== undefined && body.signingProvider !== null) {
     if (!isValidSigningProvider(body.signingProvider)) {
       return Response.json({ error: "Invalid signing provider" }, { status: 400 });
-    }
-  }
-  // Validate signingHeader for generic-hmac — check both explicit provider and existing endpoint config
-  const effectiveProvider = body.signingProvider ?? undefined;
-  if (body.signingHeader !== undefined) {
-    // We need to validate if the effective provider is generic-hmac
-    // If body.signingProvider is set, use that; otherwise we'll validate after loading the endpoint
-    if (effectiveProvider === "generic-hmac") {
-      if (!isValidSigningHeaderName(body.signingHeader)) {
-        return Response.json({ error: "Invalid signing header name" }, { status: 400 });
-      }
     }
   }
   if (body.signingSecret !== undefined && body.signingSecret !== null) {
@@ -336,8 +323,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ sl
     }
 
     if (signingConfigTouched && existing) {
-      const requestedProvider =
-        body.signingProvider === undefined ? undefined : (body.signingProvider as string | null);
+      const requestedProvider = body.signingProvider as string | null | undefined;
       const nextProvider =
         requestedProvider === undefined ? (existing.signingProvider ?? null) : requestedProvider;
       const providerChanged =
@@ -416,24 +402,17 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ sl
       userId: access.ownerId,
       slug,
       name: body.name as string | undefined,
-      mockResponse:
-        body.mockResponse === undefined
-          ? undefined
-          : (body.mockResponse as Record<string, unknown> | null),
-      responseRules:
-        body.responseRules === undefined ? undefined : (body.responseRules as unknown[] | null),
+      mockResponse: body.mockResponse as Record<string, unknown> | null | undefined,
+      responseRules: body.responseRules as unknown[] | null | undefined,
       notificationUrl:
         body.notificationUrl === undefined
           ? undefined
           : body.notificationUrl === null || body.notificationUrl === ""
             ? null
             : (body.notificationUrl as string),
-      signingProvider:
-        body.signingProvider === undefined ? undefined : (body.signingProvider as string | null),
-      signingSecret:
-        body.signingSecret === undefined ? undefined : (body.signingSecret as string | null),
-      signingHeader:
-        body.signingHeader === undefined ? undefined : (body.signingHeader as string | null),
+      signingProvider: body.signingProvider as string | null | undefined,
+      signingSecret: body.signingSecret as string | null | undefined,
+      signingHeader: body.signingHeader as string | null | undefined,
       showEmailExtracts: body.showEmailExtracts as boolean | undefined,
       site: body.site as EndpointSite | undefined,
       emailFields:

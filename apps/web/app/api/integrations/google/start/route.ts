@@ -12,7 +12,7 @@ import {
 import { randomBase64Url } from "@/lib/ids";
 import { parseJsonBody } from "@/lib/request-validation";
 import { SITE_HEADER, parseSite, webhooksOrigin } from "@/lib/site";
-import { applyRateLimitHeaders, checkRateLimitWithInfo } from "@/lib/rate-limit";
+import { checkRateLimitWithInfo, rateLimitedJson } from "@/lib/rate-limit";
 
 /**
  * POST /api/integrations/google/start {returnTo}: the Google consent URL to
@@ -34,8 +34,7 @@ export async function POST(request: Request) {
   }
   const rateLimit = await checkRateLimitWithInfo(request, "google-connect", 20);
   if (rateLimit.response) return rateLimit.response;
-  const reply = (body: unknown, status = 200) =>
-    applyRateLimitHeaders(Response.json(body, { status }), rateLimit);
+  const reply = rateLimitedJson(rateLimit);
 
   const config = googleConfig();
   if (!config) return reply({ error: "Google Sheets is not set up on this server." }, 503);

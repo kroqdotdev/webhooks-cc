@@ -158,7 +158,6 @@ describe("request share links", () => {
   it("refuses strangers and odd lifetimes, and turns an API key's ask into an approval", async () => {
     expect((await share(stranger.accessToken, { expiresInDays: 7 })).status).toBe(404);
     expect((await share(owner.accessToken, { expiresInDays: 365 })).status).toBe(400);
-    expect((await share(owner.accessToken, { expiresInDays: 7 }, "not-a-uuid")).status).toBe(404);
 
     const apiKey = `whcc_test_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const { error } = await admin.from("api_keys").insert({

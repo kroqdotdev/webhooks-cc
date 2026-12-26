@@ -1,7 +1,7 @@
 import { auditUserAction } from "@/lib/audit";
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
 import { parseJsonBody } from "@/lib/request-validation";
-import { applyRateLimitHeaders, checkRateLimitWithInfo } from "@/lib/rate-limit";
+import { checkRateLimitWithInfo, rateLimitedJson } from "@/lib/rate-limit";
 import {
   getAlertSettings,
   listAlertEvents,
@@ -41,14 +41,10 @@ export async function PUT(request: Request, { params }: { params: Promise<{ slug
 
   const rateLimit = await checkRateLimitWithInfo(request, "alerts", 60);
   if (rateLimit.response) return rateLimit.response;
-  const reply = (body: unknown, status = 200) =>
-    applyRateLimitHeaders(Response.json(body, { status }), rateLimit);
+  const reply = rateLimitedJson(rateLimit);
 
   const parsed = await parseJsonBody(request);
   if ("error" in parsed) return parsed.error;
-  if (!parsed.data || typeof parsed.data !== "object" || Array.isArray(parsed.data)) {
-    return reply({ error: "Send the settings as a JSON object." }, 400);
-  }
 
   const access = await resolveEndpointAccess(auth.userId, slug);
   if (!access?.isOwner) return reply({ error: "Endpoint not found" }, 404);

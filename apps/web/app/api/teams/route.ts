@@ -1,6 +1,6 @@
 import { auditUserAction } from "@/lib/audit";
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
-import { applyRateLimitHeaders } from "@/lib/rate-limit";
+import { rateLimitedJson } from "@/lib/rate-limit";
 import { checkAccountRateLimit } from "@/lib/rate-limit-overrides";
 import { createTeam, listTeamsForUser } from "@/lib/supabase/teams";
 import { reportError } from "@/lib/observability";
@@ -37,6 +37,7 @@ export async function POST(request: Request) {
     TEAM_CREATE_RATE_LIMIT_WINDOW_MS
   );
   if (rateLimit.response) return rateLimit.response;
+  const reply = rateLimitedJson(rateLimit);
 
   const parsed = await parseJsonBodyWith(request, createTeamBody, { message: "Invalid JSON body" });
   if ("error" in parsed) return parsed.error;
@@ -56,10 +57,7 @@ export async function POST(request: Request) {
         reason: result.error,
         metadata: { name },
       });
-      return applyRateLimitHeaders(
-        Response.json({ error: result.error }, { status: 400 }),
-        rateLimit
-      );
+      return reply({ error: result.error }, 400);
     }
     await auditUserAction(request, auth.userId, {
       action: "team.created",
@@ -67,7 +65,7 @@ export async function POST(request: Request) {
       teamId: result.id,
       metadata: { name },
     });
-    return applyRateLimitHeaders(Response.json(result), rateLimit);
+    return reply(result);
   } catch (error) {
     reportError("Failed to create team", error);
     await auditUserAction(request, auth.userId, {
@@ -75,9 +73,6 @@ export async function POST(request: Request) {
       status: 500,
       metadata: { name },
     });
-    return applyRateLimitHeaders(
-      Response.json({ error: "Internal server error" }, { status: 500 }),
-      rateLimit
-    );
+    return reply({ error: "Internal server error" }, 500);
   }
 }
