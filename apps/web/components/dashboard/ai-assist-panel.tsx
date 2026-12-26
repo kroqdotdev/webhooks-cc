@@ -5,7 +5,7 @@ import { Sparkles } from "lucide-react";
 import type { Condition } from "@webhooks-cc/sdk";
 import type { EmailField } from "@webhooks-cc/sdk/email";
 import { useAuth } from "@/components/providers/supabase-auth-provider";
-import { assistsLeftText } from "@/lib/ai-assists-left";
+import { assistsLeftText, FIELD_NAME, MAX_SAMPLES } from "@/lib/ai-assists-left";
 import {
   askAiAssist,
   fetchAiAssists,
@@ -15,9 +15,6 @@ import {
 import { FieldControl } from "@/components/ui/field";
 import { Button } from "@/components/ui/button";
 import { CodeBox } from "@/components/ui/code";
-
-/** At most this many emails go to the model in one ask. */
-const MAX_SAMPLES = 5;
 
 export type AiAssistMode =
   { kind: "field" } | { kind: "layout" } | { kind: "repair"; field: EmailField };
@@ -108,7 +105,7 @@ export function AiAssistPanel({
     setError(null);
     setResult(null);
     setAdded(new Set());
-    if (mode.kind === "field" && !/^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(name)) {
+    if (mode.kind === "field" && !FIELD_NAME.test(name)) {
       return setError("Name the field: letters, digits and _, starting with a letter.");
     }
     if (mode.kind === "field" && !description.trim()) {

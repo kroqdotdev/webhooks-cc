@@ -2,11 +2,8 @@
 
 import { useState } from "react";
 import type { AccountProfile } from "@/lib/account-profile";
-import {
-  cancelBillingSubscription,
-  planName,
-  resubscribeBillingSubscription,
-} from "@/lib/billing-api";
+import { cancelBillingSubscription, resubscribeBillingSubscription } from "@/lib/billing-api";
+import { planName } from "@/lib/entitlements";
 import {
   Dialog,
   DialogContent,

@@ -38,6 +38,7 @@ import {
 } from "@/lib/ai/endpoint-assist";
 import { accessToken, googleConfig, GoogleError, sheetTitles } from "@/lib/integrations/google";
 import { spreadsheetUrl } from "@/lib/integrations/google-return";
+import { SPREADSHEET_ID } from "@/lib/integrations/sheets";
 import { googleRefreshToken, listGoogleConnections } from "@/lib/supabase/google-connections";
 import {
   BILLING_OUTCOME_UNKNOWN,
@@ -627,8 +628,6 @@ const connectGoogle: ActionSpec<Record<string, never>> = {
 // ---------------------------------------------------------------------------
 // Choosing an existing spreadsheet from Drive
 // ---------------------------------------------------------------------------
-
-const SPREADSHEET_ID = /^[A-Za-z0-9_-]{20,100}$/;
 
 interface PickParams {
   connectionId: string;

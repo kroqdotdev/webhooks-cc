@@ -46,7 +46,6 @@ const EMAILS_PER_CHECK = 200;
 
 type EndpointRow = {
   id: string;
-  slug: string;
   user_id: string | null;
   email_fields: Json;
   last_email_at: string | null;
@@ -395,7 +394,7 @@ export async function checkEndpointAlerts(alert: AlertRow): Promise<void> {
   try {
     const { data: endpoint, error } = await admin
       .from("endpoints")
-      .select("id, slug, user_id, email_fields, last_email_at, layouts")
+      .select("id, user_id, email_fields, last_email_at, layouts")
       .eq("id", alert.endpoint_id)
       .maybeSingle<EndpointRow>();
     if (error) throw error;

@@ -305,17 +305,6 @@ describe("hold", () => {
     expect(e.listeners.size).toBe(0);
   });
 
-  it("gives back an answer nobody takes any more", async () => {
-    const e = endpoint();
-    const answer = track(e.wait(now()));
-    await vi.advanceTimersByTimeAsync(1_000);
-    e.state.denied = new Error("no longer yours");
-    e.capture();
-    await vi.advanceTimersByTimeAsync(1);
-    expect(answer.error).toBe(e.state.denied);
-    expect(e.state.dropped).toBe(1);
-  });
-
   it("answers a steady stream no more often than polling asks, losing none", async () => {
     const e = endpoint();
     const got: string[] = [];
@@ -393,6 +382,8 @@ describe("hold", () => {
     e.capture();
     await vi.advanceTimersByTimeAsync(1);
     expect(answer.error).toBe(e.state.denied);
+    // The answer already read gives its room back.
+    expect(e.state.dropped).toBe(1);
 
     const idle = track(endpointWithDenial());
     await vi.advanceTimersByTimeAsync(11_001);

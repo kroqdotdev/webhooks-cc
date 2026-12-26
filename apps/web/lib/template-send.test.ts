@@ -35,9 +35,6 @@ async function hmacSha1Base64(secret: string, payload: string): Promise<string> 
   return Buffer.from(new Uint8Array(signature)).toString("base64");
 }
 
-// ---------------------------------------------------------------------------
-// Error handling
-// ---------------------------------------------------------------------------
 describe("template-send error handling", () => {
   test("throws for unsupported template id", async () => {
     await expect(
@@ -71,13 +68,11 @@ describe("template-send provider coverage", () => {
       expect(presets.length, `expected presets for "${provider}"`).toBeGreaterThan(0);
 
       const defaultId = getDefaultTemplateId(provider);
-      const supported = TEMPLATE_METADATA[provider].templates;
-      if (supported.length > 0) {
+      const metadata = TEMPLATE_METADATA[provider];
+      if ("defaultTemplate" in metadata) {
         // "custom" is only valid for standard-webhooks (which has no named
-        // templates); every other provider must default to a real template id.
-        expect(supported, `default "${defaultId}" must be a real "${provider}" template`).toContain(
-          defaultId
-        );
+        // templates); every other provider must default to the SDK's own default.
+        expect(defaultId, `default "${provider}" template`).toBe(metadata.defaultTemplate);
       } else {
         expect(defaultId).toBe("custom");
       }
@@ -97,18 +92,25 @@ describe("template-send provider coverage", () => {
       ).resolves.toMatchObject({ method: "POST" });
     }
   });
+
+  // Defaults the SDK's own tests do not name.
+  test.each([
+    ["slack", '"type":"event_callback"'],
+    ["twilio", "MessageSid="],
+    ["typeform", '"event_type":"form_response"'],
+  ] as const)("%s without a template sends its usual event", async (provider, part) => {
+    const req = await buildTemplateRequest({ provider, secret: SECRET, targetUrl: TARGET_URL });
+    expect(req.body).toContain(part);
+  });
 });
 
-// ---------------------------------------------------------------------------
-// Provider signing coverage — every provider gets a test
-// ---------------------------------------------------------------------------
-describe("template-send provider signing", () => {
+describe("template-send string body override", () => {
   test("twilio: signs string body override using URL + sorted params", async () => {
     const bodyOverride =
       "MessageStatus=delivered&To=%2B14155559876&From=%2B14155550123&MessageSid=SM123";
     const req = await buildTemplateRequest({
       provider: "twilio",
-      secret: "twilio_auth_token",
+      secret: "whsec_twilio_auth_token",
       targetUrl: TARGET_URL,
       bodyOverride,
     });
@@ -117,63 +119,13 @@ describe("template-send provider signing", () => {
       a.localeCompare(b)
     );
     const signaturePayload = `${TARGET_URL}${sorted.map(([k, v]) => `${k}${v}`).join("")}`;
-    const expectedSignature = await hmacSha1Base64("twilio_auth_token", signaturePayload);
+    const expectedSignature = await hmacSha1Base64("whsec_twilio_auth_token", signaturePayload);
 
     expect(req.body).toBe(bodyOverride);
     expect(req.headers["x-twilio-signature"]).toBe(expectedSignature);
   });
-
-  test("slack: v0=hex signature with x-slack-request-timestamp", async () => {
-    const req = await buildTemplateRequest({
-      provider: "slack",
-      secret: SECRET,
-      targetUrl: TARGET_URL,
-    });
-    expect(req.headers["x-slack-signature"]).toMatch(/^v0=[a-f0-9]+$/);
-    expect(req.headers["x-slack-request-timestamp"]).toMatch(/^\d+$/);
-  });
-
-  test("paddle: ts=N;h1=hex signature", async () => {
-    const req = await buildTemplateRequest({
-      provider: "paddle",
-      secret: SECRET,
-      targetUrl: TARGET_URL,
-    });
-    expect(req.headers["paddle-signature"]).toMatch(/^ts=\d+;h1=[a-f0-9]+$/);
-  });
-
-  test("linear: bare hex signature, as Linear sends it", async () => {
-    const req = await buildTemplateRequest({
-      provider: "linear",
-      secret: SECRET,
-      targetUrl: TARGET_URL,
-    });
-    expect(req.headers["linear-signature"]).toMatch(/^[a-f0-9]{64}$/);
-    expect(req.body).toContain('"action"');
-  });
-
-  test("vercel: x-vercel-signature hex", async () => {
-    const req = await buildTemplateRequest({
-      provider: "vercel",
-      secret: SECRET,
-      targetUrl: TARGET_URL,
-    });
-    expect(req.headers["x-vercel-signature"]).toMatch(/^[a-f0-9]+$/);
-  });
-
-  test("typeform: a completed form_response body", async () => {
-    const req = await buildTemplateRequest({
-      provider: "typeform",
-      secret: SECRET,
-      targetUrl: TARGET_URL,
-    });
-    expect(req.body).toContain('"event_type":"form_response"');
-  });
 });
 
-// ---------------------------------------------------------------------------
-// Template selection
-// ---------------------------------------------------------------------------
 describe("template-send template selection", () => {
   test("selects non-default template by id", async () => {
     const req = await buildTemplateRequest({
@@ -204,38 +156,8 @@ describe("template-send template selection", () => {
       bodyOverride: customBody,
     });
     expect(JSON.parse(req.body)).toEqual(customBody);
+    expect(req.headers["content-type"]).toBe("application/json; charset=utf-8");
     // Still gets signed
     expect(req.headers["stripe-signature"]).toMatch(/^t=\d+,v1=[a-f0-9]+$/);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// All providers produce valid JSON or form body
-// ---------------------------------------------------------------------------
-describe("template-send body format", () => {
-  const jsonProviders = TEMPLATE_PROVIDERS.filter(
-    (provider): provider is Exclude<TemplateProvider, "twilio"> => provider !== "twilio"
-  );
-
-  for (const provider of jsonProviders) {
-    test(`${provider}: body is valid JSON`, async () => {
-      const req = await buildTemplateRequest({
-        provider,
-        secret: providerSecret(provider),
-        targetUrl: TARGET_URL,
-      });
-      expect(() => JSON.parse(req.body)).not.toThrow();
-    });
-  }
-
-  test("twilio: body is valid form-encoded", async () => {
-    const req = await buildTemplateRequest({
-      provider: "twilio",
-      secret: SECRET,
-      targetUrl: TARGET_URL,
-    });
-    expect(() => new URLSearchParams(req.body)).not.toThrow();
-    const params = new URLSearchParams(req.body);
-    expect(params.has("MessageSid")).toBe(true);
   });
 });

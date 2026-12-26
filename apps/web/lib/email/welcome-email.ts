@@ -1,6 +1,7 @@
 import { SITES, type SiteKey } from "@/lib/site";
 import type { EmailMessage } from "./mailer";
 import { GITHUB_REPO_URL } from "@/lib/github";
+import { escapeHtml } from "@/lib/escape-html";
 
 /** No reply is read at the sending address, so auto-responders stay quiet. */
 const AUTOMATIC = { "Auto-Submitted": "auto-generated", "X-Auto-Response-Suppress": "All" };
@@ -14,15 +15,6 @@ const CLI_INSTALL = "curl -fsSL https://webhooks.cc/install.sh | sh";
 const CLAUDE_CODE_MCP = `claude mcp add -s user --transport http webhooks-cc ${MCP_URL}`;
 const CURSOR_MCP = `{ "mcpServers": { "webhooks-cc": { "url": "${MCP_URL}" } } }`;
 const SDK_INSTALL = "npm install @webhooks-cc/sdk";
-
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
 
 function pre(lines: string[]): string {
   return (

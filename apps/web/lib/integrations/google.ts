@@ -67,11 +67,7 @@ export function callbackUrl(appUrl = publicEnv().NEXT_PUBLIC_APP_URL): string {
   return `${appUrl.replace(/\/+$/, "")}/api/integrations/google/callback`;
 }
 
-function stateKey(): Buffer {
-  const raw = process.env.SIGNING_SECRET_KEY;
-  if (!raw) throw new GoogleError("SIGNING_SECRET_KEY is not configured");
-  return purposeKey(Buffer.from(raw, "base64"), "google oauth state");
-}
+const STATE = "google oauth state";
 
 export interface OAuthState {
   userId: string;
@@ -106,16 +102,11 @@ export function browserHash(nonce: string): string {
 }
 
 export function sealState(state: OAuthState): string {
-  return sealJson(stateKey(), state);
+  return sealWith(STATE, state);
 }
 
 export function openState(sealed: string, now = Date.now()): OAuthState | null {
-  let state: OAuthState | null;
-  try {
-    state = openJson(stateKey(), sealed) as OAuthState | null;
-  } catch {
-    return null;
-  }
+  const state = openWith(STATE, sealed) as OAuthState | null;
   if (
     !state ||
     typeof state.userId !== "string" ||
@@ -438,8 +429,6 @@ export interface ConnectedAccount {
   sub: string;
   email: string | null;
   refreshToken: string;
-  accessToken: string;
-  expiresAt: number;
   scopes: string;
 }
 
@@ -477,8 +466,6 @@ export async function exchangeCode(
     sub: claims.sub,
     email: claims.email ?? null,
     refreshToken: tokens.refresh_token,
-    accessToken: tokens.access_token,
-    expiresAt: Date.now() + tokens.expires_in * 1000,
     scopes,
   };
 }
@@ -654,11 +641,4 @@ export async function appendRows(
       `?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
     { method: "POST", body }
   );
-}
-
-/** The spreadsheet id in a Google Sheets URL, or null. */
-export function spreadsheetIdOf(url: string): string | null {
-  const match =
-    /^https:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]{20,100})(?:[/?#]|$)/.exec(url);
-  return match ? match[1] : null;
 }

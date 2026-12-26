@@ -3,6 +3,7 @@
 import { cn } from "@/lib/utils";
 import { Avatar } from "./avatar";
 import { Meter } from "@/components/ui/meter";
+import { plural } from "@/lib/plural";
 
 /** Who holds a seat in a team's rail. */
 export type SeatSlot =
@@ -21,10 +22,6 @@ function overlap(start: number, end: number, from: number, to: number): number {
   const size = end - start;
   if (size <= 0) return 0;
   return Math.max(0, Math.min(end, to) - Math.max(start, from)) / size;
-}
-
-function plural(count: number, one: string, many: string): string {
-  return `${count.toLocaleString()} ${count === 1 ? one : many}`;
 }
 
 /**
@@ -72,11 +69,11 @@ export function QuotaMeter({
 
   const summary = seats
     ? [
-        plural(seats.filter((s) => s.kind === "member").length, "member", "members"),
+        plural(seats.filter((s) => s.kind === "member").length, "member"),
         seats.some((s) => s.kind === "invite")
           ? plural(seats.filter((s) => s.kind === "invite").length, "invited", "invited")
           : null,
-        plural(seats.filter((s) => s.kind === "open").length, "open seat", "open seats"),
+        plural(seats.filter((s) => s.kind === "open").length, "open seat"),
       ]
         .filter(Boolean)
         .join(", ")

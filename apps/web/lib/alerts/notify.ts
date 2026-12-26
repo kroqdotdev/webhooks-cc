@@ -12,6 +12,7 @@ import { isChatUrl } from "@/lib/forwarding/format";
 import { isDelivered, jsonForward, sendForward } from "@/lib/forwarding/send";
 import { forwardHeaders, FORWARD_USER_AGENT } from "@/lib/forwarding/sign";
 import { buildFixPrompt, isAgentRepo, t3CodeLink, takesFixPrompt } from "@/lib/fix-prompt";
+import { plural } from "@/lib/plural";
 
 /**
  * Tells the owner when an alert opens or resolves: an email from
@@ -54,10 +55,6 @@ interface AlertContext {
   deleteAfterDelivery: boolean;
 }
 
-function plural(count: number, one: string, many: string): string {
-  return `${count} ${count === 1 ? one : many}`;
-}
-
 /** One-line summary and a few lines of explanation, for email and chat alike. */
 export function describeAlert(
   event: Pick<AlertEventRow, "kind" | "subject" | "details" | "resolved_at">,
@@ -87,9 +84,7 @@ export function describeAlert(
     return {
       summary,
       lines: [
-        streak > 0
-          ? `${plural(streak, "email", "emails")} in a row ${missed}.`
-          : `Recent emails ${missed}.`,
+        streak > 0 ? `${plural(streak, "email")} in a row ${missed}.` : `Recent emails ${missed}.`,
         ...(typeof details.missedPercent === "number"
           ? [`${details.missedPercent}% of the last 20 emails missed a field.`]
           : []),
@@ -104,7 +99,7 @@ export function describeAlert(
     return resolved
       ? { summary: `${endpointLabel}: email is arriving again`, lines: ["A new email arrived."] }
       : {
-          summary: `${endpointLabel}: no email${hours ? ` for ${plural(hours, "hour", "hours")}` : ""}`,
+          summary: `${endpointLabel}: no email${hours ? ` for ${plural(hours, "hour")}` : ""}`,
           lines: [
             typeof details.lastEmailAt === "string"
               ? `The last email arrived at ${details.lastEmailAt}.`
@@ -375,11 +370,10 @@ async function notifyOne(event: AlertEventRow, reached: Set<string>): Promise<bo
 }
 
 /** Sends what opened or resolved since the last pass; notices are leased, so each goes once. */
-export async function notifyAlerts(): Promise<number> {
+export async function notifyAlerts(): Promise<void> {
   const admin = createAdminClient();
   const { data, error } = await admin.rpc("claim_alert_notices", { p_limit: BATCH });
   if (error) throw error;
-  let sent = 0;
   for (const event of (data ?? []) as AlertEventRow[]) {
     const now = new Date().toISOString();
     const key = `${event.id}${event.notified_open_at === null ? "o" : "r"}`;
@@ -429,7 +423,5 @@ export async function notifyAlerts(): Promise<number> {
       .eq("id", event.id);
     if (updateError) throw updateError;
     if (settled) reachedBy.delete(key);
-    if (ok) sent++;
   }
-  return sent;
 }

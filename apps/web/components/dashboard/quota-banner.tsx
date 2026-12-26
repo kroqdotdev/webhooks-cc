@@ -10,10 +10,7 @@ import { isQuotaExhausted } from "@/lib/quota";
 import { createClient } from "@/lib/supabase/client";
 import type { QuotaRejections } from "@/lib/supabase/quota-rejections";
 import { subscribeToUserProfileChanges } from "@/lib/supabase/realtime";
-
-function plural(count: number, one: string, many: string): string {
-  return `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`;
-}
+import { plural } from "@/lib/plural";
 
 /**
  * What the receiver has turned away this period, per endpoint. Renders nothing
@@ -27,7 +24,7 @@ export function QuotaRejectionDetail({ rejections }: { rejections: QuotaRejectio
   return (
     <p className="text-sm">
       <span className="font-medium">
-        {plural(rejections.total, "webhook", "webhooks")} rejected this period
+        {plural(rejections.total, "webhook")} rejected this period
       </span>{" "}
       on{" "}
       {rejections.endpoints.map((endpoint, index) => (
@@ -37,7 +34,7 @@ export function QuotaRejectionDetail({ rejections }: { rejections: QuotaRejectio
           {endpoint.rejected.toLocaleString("en-US")})
         </Fragment>
       ))}
-      {more > 0 && ` and ${plural(more, "more endpoint", "more endpoints")}`}.
+      {more > 0 && ` and ${plural(more, "more endpoint")}`}.
     </p>
   );
 }

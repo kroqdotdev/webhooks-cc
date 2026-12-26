@@ -1,4 +1,5 @@
 import { emailAnchors, htmlToText, type EmailCapture } from "@webhooks-cc/sdk/email";
+import { plural } from "@/lib/plural";
 
 /**
  * The deliverability report on a captured email: what a mailbox provider
@@ -124,10 +125,6 @@ function list(items: string[]): string {
   const shown = items.slice(0, MAX_EXAMPLES);
   const more = items.length - shown.length;
   return shown.join(", ") + (more > 0 ? ` and ${more} more` : "");
-}
-
-function plural(count: number, one: string, many = `${one}s`): string {
-  return `${count} ${count === 1 ? one : many}`;
 }
 
 // ------------------------------------------------------------ authentication
@@ -652,26 +649,9 @@ function header(headers: Record<string, string>, name: string): string | null {
   return typeof value === "string" && value.trim() !== "" ? value : null;
 }
 
-/**
- * Second-level labels under which country domains register names
- * (example.co.uk, example.com.au): a partial public suffix list, the same as
- * the MX host's for BIMI (sender_setup.rs).
- */
-const SECOND_LEVEL_SUFFIXES = new Set(["co", "com", "org", "net", "ac", "gov", "edu", "ne"]);
-
-/**
- * "www." dropped; the registrable domain, roughly: the last two labels, or
- * three under a country's second-level suffix, so paypal.co.uk and
- * attacker.co.uk stay apart without the full public suffix list.
- */
+/** The site a host belongs to; paypal.co.uk and attacker.co.uk stay apart. */
 function site(host: string): string {
-  const labels = host
-    .toLowerCase()
-    .replace(/^www\./, "")
-    .split(".");
-  const n = labels.length;
-  const country = n >= 3 && labels[n - 1].length === 2 && SECOND_LEVEL_SUFFIXES.has(labels[n - 2]);
-  return labels.slice(country ? -3 : -2).join(".");
+  return organizational(host.replace(/^www\./, ""));
 }
 
 /**
