@@ -1,6 +1,6 @@
 import { INBOUND_EMAIL_FORMAT_NAMES, isInboundEmailFormat } from "@webhooks-cc/sdk/email";
 import type { ForwardFormat } from "./format";
-import { isDiscordUrl } from "./chat";
+import { isDiscordUrl, isSlackUrl } from "./chat";
 import { formatDuration, type SenderTime } from "./timing";
 
 /**
@@ -78,7 +78,7 @@ export function formatCount(n: number): string {
 }
 
 /** The summary's counts stop here; a count at the cap reads "100,000+". */
-export const COUNT_CAP = 100_000;
+const COUNT_CAP = 100_000;
 
 /** "1,284", or "100,000+" for a count the summary stopped counting at. */
 export function formatCappedCount(n: number): string {
@@ -205,11 +205,14 @@ export function destinationLabel(destination: { name: string | null; url: string
   return destination.name || hostOf(destination.url);
 }
 
-/** The host and path of a URL as the lead line names it; host only for chat webhooks. */
+/**
+ * The host and path of where a delivery goes, never the query or credentials;
+ * only the host of a Slack or Discord webhook, whose path is its secret.
+ */
 export function targetOfUrl(url: string, format: ForwardFormat): string | null {
   try {
     const parsed = new URL(url);
-    if (format === "chat") return parsed.host;
+    if (format === "chat" || isSlackUrl(url) || isDiscordUrl(url)) return parsed.host;
     return `${parsed.host}${parsed.pathname === "/" ? "" : parsed.pathname}`;
   } catch {
     return null;

@@ -4,7 +4,7 @@ import { PROXY_CONTROL_HEADERS } from "./proxy-headers";
  * The rules for the headers an endpoint's owner adds to forwarded requests:
  * how many, how long, which names are refused. Pure and free of server
  * imports, so the dashboard checks a row as it is typed with the same rules
- * the route applies (owner-headers.ts, which imports and re-exports them).
+ * the route applies (owner-headers.ts, which imports them).
  */
 
 export const MAX_OWNER_HEADERS = 10;
@@ -12,10 +12,10 @@ export const MAX_HEADER_NAME_CHARS = 64;
 export const MAX_HEADER_VALUE_CHARS = 1024;
 
 /** RFC 9110 token characters. */
-export const HEADER_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+const HEADER_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 
 /** Set by the delivery itself, or hop-by-hop: never taken from the owner. */
-export const DELIVERY_SET_HEADERS = new Set([
+const DELIVERY_SET_HEADERS = new Set([
   "host",
   "content-length",
   "content-type",

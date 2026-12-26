@@ -4,6 +4,7 @@
  * will store.
  */
 
+import { clipText } from "@/lib/clip-text";
 import type { Request } from "@/types/request";
 
 export const SHARE_EXPIRY_DAYS = [1, 7, 30] as const;
@@ -111,13 +112,6 @@ export interface ShareSnapshot {
   signingProvider: string | null;
 }
 
-/** The first SHARE_BODY_LIMIT characters, never ending on half a surrogate pair. */
-function cutBody(body: string): string {
-  const end = SHARE_BODY_LIMIT;
-  const last = body.charCodeAt(end - 1);
-  return body.slice(0, last >= 0xd800 && last <= 0xdbff ? end - 1 : end);
-}
-
 export function buildShareSnapshot(
   source: ShareSource,
   options: { hideSensitive: boolean }
@@ -135,7 +129,7 @@ export function buildShareSnapshot(
     redactedHeaders: headers.redacted,
     redactedQuery: query.redacted,
     contentType: source.contentType ?? null,
-    body: bodyTruncated ? cutBody(body) : body,
+    body: bodyTruncated ? clipText(body, SHARE_BODY_LIMIT) : body,
     bodyTruncated,
     bodyNotUtf8: Boolean(source.bodyRaw),
     size: source.size,

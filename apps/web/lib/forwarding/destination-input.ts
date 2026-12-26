@@ -64,8 +64,11 @@ function seconds(body: Record<string, unknown>, key: string): number | undefined
 }
 
 /** The headers as submitted; a null value keeps what is stored under that name. */
-export function checkHeadersInput(input: unknown): DestinationHeaderInput[] | string {
-  if (!Array.isArray(input)) return "headers must be a list.";
+export function checkHeadersInput(
+  input: unknown,
+  field = "headers"
+): DestinationHeaderInput[] | string {
+  if (!Array.isArray(input)) return `${field} must be a list.`;
   const named = input.map((item) => ({
     name: typeof item?.name === "string" ? item.name.trim() : "",
     // A placeholder stands in for values that stay as they are.
@@ -323,10 +326,7 @@ export function parseDestinationInput(
 
   if (body.config !== undefined && drop) {
     if (body.config === null) return fail("A file drop needs its config.");
-    const config = parseFileDropConfig(body.config, {
-      http: changes.http ?? options.current?.http ?? true,
-      email: changes.email ?? options.current?.email ?? true,
-    });
+    const config = parseFileDropConfig(body.config, { http, email });
     if (typeof config === "string") return fail(config);
     changes.config = config as unknown as Json;
     changes.url = dropUrl(config);
@@ -335,10 +335,7 @@ export function parseDestinationInput(
       if (nextFormat === "sheets") return fail("A Google Sheets destination needs its config.");
       changes.config = null;
     } else {
-      const config = parseSheetsConfig(body.config, {
-        http: changes.http ?? options.current?.http ?? true,
-        email: changes.email ?? options.current?.email ?? true,
-      });
+      const config = parseSheetsConfig(body.config, { http, email });
       if (typeof config === "string") return fail(config);
       changes.config = config as unknown as Json;
       // The row's URL is the spreadsheet's, whatever was sent.

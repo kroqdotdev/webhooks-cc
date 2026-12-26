@@ -64,7 +64,7 @@ export interface SendOptions {
 }
 
 /** The most a caller may ask `answer` to read; the notify proxy holds the same cap. */
-export const ANSWER_MAX_BYTES = 64 * 1024;
+const ANSWER_MAX_BYTES = 64 * 1024;
 
 /** Response headers never handed back: they set cookies for the target's own site. */
 const ANSWER_DROPPED_HEADERS = new Set(["set-cookie", "set-cookie2"]);

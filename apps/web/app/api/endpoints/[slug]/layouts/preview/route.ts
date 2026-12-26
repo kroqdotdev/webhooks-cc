@@ -1,6 +1,7 @@
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
 import { jsonObject, ownedEndpoint } from "@/lib/forwarding/destination-routes";
-import { layoutsProblems, storedLayouts } from "@/lib/parsing/layouts";
+import { layoutsProblems } from "@/lib/parsing/layouts";
+import { storedLayouts } from "@/lib/parsing/stored";
 import { accountOf, parseEmail } from "@/lib/parsing/worker";
 import { applyRateLimitHeaders, rateLimitedJson } from "@/lib/rate-limit";
 import { checkAccountRateLimit } from "@/lib/rate-limit-overrides";

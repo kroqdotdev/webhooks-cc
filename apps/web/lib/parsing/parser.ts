@@ -84,7 +84,7 @@ export function parserFormatFor(filename: string | null, contentType: string): P
 }
 
 /** The output, as JSON, for a file that could not be parsed. */
-export function failedParse(
+function failedParse(
   format: ParserFormat,
   code: string,
   message: string,

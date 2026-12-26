@@ -4,7 +4,8 @@ import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { RequestRecord } from "@/lib/supabase/requests";
 import { resolveFormat } from "./format";
-import { checkOwnerHeaders, maskOwnerHeaders, refusedHeaderName } from "./owner-headers";
+import { refusedHeaderName } from "./header-rules";
+import { checkOwnerHeaders, maskOwnerHeaders } from "./owner-headers";
 import { buildRelay, destinationUrl, relaySignature, RELAY_HEADER } from "./relay";
 import { isDelivered, sendForward } from "./send";
 

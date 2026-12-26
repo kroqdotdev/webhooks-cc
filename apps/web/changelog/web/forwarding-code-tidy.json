@@ -1,0 +1,7 @@
+{
+  "title": "Slack and Discord URLs hidden before the first try",
+  "items": [
+    "The delivery log shows only the host of a Slack or Discord webhook URL also before the first try, as it already did after it, since the URL's path is its secret",
+    "The forwarding code was tidied; what is sent and how it is retried work as before"
+  ]
+}

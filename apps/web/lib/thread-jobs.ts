@@ -1,7 +1,8 @@
 import { parentPort, workerData } from "node:worker_threads";
 import { RE2JS } from "re2js";
 import type { LineItemsSpec, ParsedAttachment } from "@webhooks-cc/sdk/email";
-import { clipText, fitAttachment, fitRows } from "./parsing/fit.ts";
+import { clipText } from "./clip-text.ts";
+import { fitAttachment, fitRows } from "./parsing/fit.ts";
 import { lineItemsFromSheets, type LineItems } from "./parsing/sheet-items.ts";
 import type { ParserOutput } from "./parsing/parser.ts";
 

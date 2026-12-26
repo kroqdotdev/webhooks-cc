@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { EmailCapture, EmailSenderSetup } from "@webhooks-cc/sdk/email";
 import { deliverabilityReport, type Finding } from "./deliverability";
+import { toEmailCapture } from "./email-capture";
 
 const receivedAt = Date.parse("2026-11-03T10:00:00Z");
 
@@ -58,20 +59,14 @@ function setup(overrides: Partial<EmailSenderSetup> = {}): EmailSenderSetup {
 /** A well set up transactional email. */
 function email(overrides: Partial<EmailCapture> = {}): EmailCapture {
   return {
+    ...toEmailCapture({})!,
     subject: "Your receipt",
     from: [{ name: "Acme", address: "billing@acme.example" }],
     to: [{ name: null, address: "a@mailhooks.cc" }],
-    cc: [],
-    replyTo: [],
-    sender: [],
     date: "2026-11-03T09:59:58Z",
     messageId: "abc@acme.example",
-    inReplyTo: [],
-    tag: null,
     text: "Thanks for your order. ".repeat(20),
     html: `<p>${"Thanks for your order. ".repeat(20)}</p><img src="https://acme.example/logo.png"><a href="https://acme.example/orders/1">View your order</a>`,
-    textFromHtml: false,
-    attachments: [],
     auth: {
       spf: { result: "pass", domain: "acme.example" },
       dkim: [{ result: "pass", domain: "acme.example", selector: "s1" }],
@@ -89,7 +84,6 @@ function email(overrides: Partial<EmailCapture> = {}): EmailCapture {
       setup: setup(),
       error: null,
     },
-    spam: null,
     smtp: {
       clientIp: "192.0.2.1",
       clientRdns: "mail.acme.example",
@@ -99,15 +93,6 @@ function email(overrides: Partial<EmailCapture> = {}): EmailCapture {
       envelopeTo: ["a@mailhooks.cc"],
       size: 2048,
       test: false,
-    },
-    parseError: false,
-    truncated: {
-      raw: false,
-      text: false,
-      html: false,
-      headers: false,
-      addresses: false,
-      attachments: false,
     },
     ...overrides,
   };

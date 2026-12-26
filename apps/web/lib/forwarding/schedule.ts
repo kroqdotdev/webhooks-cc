@@ -3,10 +3,7 @@
  * timeout or no connection) is retried after each of these delays, about a
  * day in total, and then marked failed. Documented at /docs/forwarding.
  */
-export const RETRY_DELAYS_SECONDS = [30, 120, 600, 1800, 3600, 10_800, 21_600, 43_200] as const;
-
-/** The first try plus one per delay. */
-export const MAX_ATTEMPTS = RETRY_DELAYS_SECONDS.length + 1;
+const RETRY_DELAYS_SECONDS = [30, 120, 600, 1800, 3600, 10_800, 21_600, 43_200] as const;
 
 /** Seconds until the next try after try number `attempt` (1-based) failed; null after the last. */
 export function retryDelaySeconds(attempt: number): number | null {

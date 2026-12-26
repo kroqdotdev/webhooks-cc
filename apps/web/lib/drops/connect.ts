@@ -1,7 +1,7 @@
 import net from "node:net";
 import { Readable } from "node:stream";
 import { allowPrivateTargets } from "@/lib/forwarding/config";
-import { BLOCKED_PORTS, isBlockedAddress, resolveForwardTarget } from "@/lib/forwarding/target";
+import { BLOCKED_PORTS, isLocalName, resolveForwardTarget } from "@/lib/forwarding/target";
 
 /**
  * Connections for file drops (SFTP, FTP, S3). They never leave from the web
@@ -60,11 +60,6 @@ function proxyConfig(): ProxyConfig | null {
 export function dropsOffered(): boolean {
   if (process.env.FILE_DROP_PROXY_URL) return true;
   return process.env.NODE_ENV !== "production";
-}
-
-function isLocalName(host: string): boolean {
-  const name = host.toLowerCase().replace(/\.$/, "");
-  return name === "localhost" || name.endsWith(".localhost");
 }
 
 /** Our own hosts never take drops (anyone can make one point anywhere). */
@@ -326,9 +321,6 @@ async function direct(host: string, port: number): Promise<DropSocket> {
   // does not answer (IPv6 on a host without it) leaves the next to try.
   let lastError: DropError | null = null;
   for (const target of addresses.slice(0, 4)) {
-    if (!allowPrivate && isBlockedAddress(target.address)) {
-      throw new DropError("The host name points at a private or reserved address.", false);
-    }
     const socket = net.connect({ host: target.address, port, family: target.family });
     socket.setNoDelay(true);
     try {

@@ -3,13 +3,9 @@ import { describeSenderLag, type SenderTime } from "./timing";
 /**
  * The chat message a forwarded request becomes when the destination is a
  * Slack or Discord incoming webhook, or the destination asks for a chat
- * message. Notifications used to be sent by the receiver with the same JSON;
- * they are chat destinations now (migration 00063), and chat-vectors.json,
- * which pinned the two builders together, pins this one.
- *
- * A forwarded message may also say how long after the sender's own
- * timestamp the request arrived (`sent`, timing.ts); notifications never
- * carry one, so the shared vectors leave it out.
+ * message. chat-vectors.json pins it, without the sender's time: a message
+ * may also say how long after the sender's own timestamp the request arrived
+ * (`sent`, timing.ts).
  *
  * Slack needs a top-level `text` and reads `&`, `<` and `>` as control
  * characters, so `text` escapes them; Discord reads `content`, unescaped and
@@ -54,7 +50,7 @@ function chars(s: string): string[] {
   return Array.from(s);
 }
 
-/** At most `max` characters ending in "..." when cut (the receiver's truncate_preview). */
+/** At most `max` characters ending in "..." when cut. */
 export function truncatePreview(s: string, max: number): string {
   const all = chars(s);
   if (all.length <= max) return s;

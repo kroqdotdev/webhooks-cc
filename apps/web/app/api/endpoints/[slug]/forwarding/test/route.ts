@@ -1,17 +1,10 @@
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
-import { pickRequest, prepareDelivery, sendPrepared } from "@/lib/forwarding/destination-delivery";
+import { sendTestDelivery } from "@/lib/forwarding/destination-delivery";
 import { ownedEndpoint } from "@/lib/forwarding/destination-routes";
 import { checkRateLimitWithInfo, rateLimitedJson } from "@/lib/rate-limit";
-import {
-  getDestinationHeaders,
-  getDestinationMailgunKey,
-  getDestinationSecret,
-  listDestinations,
-  primaryDestination,
-} from "@/lib/supabase/destinations";
+import { listDestinations, primaryDestination } from "@/lib/supabase/destinations";
 import { reportError } from "@/lib/observability";
 import { isTurnedOff, TURNED_OFF_ERROR } from "@/lib/supabase/teams-endpoints";
-import { forAccount } from "@/lib/thread";
 
 /**
  * Sends one delivery to the primary destination (what the endpoint's old
@@ -47,38 +40,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
     if (await isTurnedOff(endpoint.id)) return reply({ error: TURNED_OFF_ERROR }, 409);
     const destination = primaryDestination(await listDestinations(endpoint.id));
     if (!destination) return reply({ error: "Save a forwarding URL first." }, 400);
-    const picked = await pickRequest(endpoint, {
-      kind: (requested as "http" | "email" | undefined) ?? null,
-      destination,
+    const test = await sendTestDelivery(auth.userId, endpoint, destination, {
+      kind: requested as "http" | "email" | undefined,
     });
-    if ("error" in picked) return reply({ error: picked.error }, picked.status);
-    const prepared = await forAccount(auth.userId, async () =>
-      prepareDelivery(
-        endpoint,
-        destination,
-        picked.request,
-        (await getDestinationSecret(endpoint.id, destination.id)) ?? "",
-        await getDestinationHeaders(endpoint.id, destination.id),
-        await getDestinationMailgunKey(endpoint.id, destination.id)
-      )
-    );
-    const sent = await sendPrepared(prepared);
-    if (!sent.sent) return reply({ error: sent.reason }, 400);
-    return reply({
-      ...sent.result,
-      sample: picked.sample,
-      kind: picked.request.kind,
-      format: prepared.format,
-      target: prepared.facts.target,
-      // What was sent, for the result sentence.
-      request: {
-        method: picked.request.method,
-        path: picked.request.path,
-        subject: picked.request.email?.subject ?? null,
-        receivedAt: picked.request.receivedAt,
-      },
-      sender: prepared.facts.sent,
-    });
+    if ("error" in test) return reply({ error: test.error }, test.status);
+    return reply(test.answer);
   } catch (error) {
     reportError("Test delivery failed", error);
     return reply({ error: "Internal server error" }, 500);
