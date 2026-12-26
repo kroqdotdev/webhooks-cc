@@ -9,11 +9,8 @@ import {
   SLIDER_MAX_REQUESTS,
   parseRequestAmount,
 } from "@/lib/capacity";
+import { formatCount } from "@/lib/format";
 import { formatCents } from "@/lib/team-pricing";
-
-function requests(count: number): string {
-  return count.toLocaleString("en-US");
-}
 
 /**
  * Picks a number of 25,000-request blocks: a slider up to 500,000 requests,
@@ -42,22 +39,22 @@ export function BlockAmountPicker({
   children?: React.ReactNode;
 }) {
   const inputId = useId();
-  const [text, setText] = useState(() => requests(blocks * BLOCK_REQUESTS));
+  const [text, setText] = useState(() => formatCount(blocks * BLOCK_REQUESTS));
   /** Why a typed amount was changed, shown under the field. */
   const [note, setNote] = useState<string | null>(null);
 
   // Follows the slider and outside changes; typing keeps its own text until
   // it is committed.
   useEffect(() => {
-    setText(requests(blocks * BLOCK_REQUESTS));
+    setText(formatCount(blocks * BLOCK_REQUESTS));
   }, [blocks]);
 
   const commit = () => {
     // Leaving the field after Enter commits the same text again; keep the note.
-    if (text === requests(blocks * BLOCK_REQUESTS)) return;
+    if (text === formatCount(blocks * BLOCK_REQUESTS)) return;
     const parsed = parseRequestAmount(text, { minBlocks });
     if (!parsed) {
-      setText(requests(blocks * BLOCK_REQUESTS));
+      setText(formatCount(blocks * BLOCK_REQUESTS));
       setNote("Type a number of requests, such as 75,000.");
       return;
     }
@@ -65,12 +62,12 @@ export function BlockAmountPicker({
       !parsed.adjusted
         ? null
         : parsed.blocks === MAX_BLOCKS
-          ? `The most at once is ${requests(MAX_BLOCKS * BLOCK_REQUESTS)} requests.`
+          ? `The most at once is ${formatCount(MAX_BLOCKS * BLOCK_REQUESTS)} requests.`
           : parsed.blocks === minBlocks && minBlocks > 0
-            ? `The least is ${requests(minBlocks * BLOCK_REQUESTS)} requests.`
+            ? `The least is ${formatCount(minBlocks * BLOCK_REQUESTS)} requests.`
             : "Rounded up to whole blocks of 25,000 requests."
     );
-    setText(requests(parsed.blocks * BLOCK_REQUESTS));
+    setText(formatCount(parsed.blocks * BLOCK_REQUESTS));
     if (parsed.blocks !== blocks) onBlocksChange(parsed.blocks);
   };
 
@@ -93,8 +90,8 @@ export function BlockAmountPicker({
         className="max-w-sm py-1"
       />
       <div className="flex max-w-sm justify-between text-xs text-muted-foreground tabular-nums">
-        <span>{requests(minBlocks * BLOCK_REQUESTS)}</span>
-        <span>{requests(SLIDER_MAX_REQUESTS)}</span>
+        <span>{formatCount(minBlocks * BLOCK_REQUESTS)}</span>
+        <span>{formatCount(SLIDER_MAX_REQUESTS)}</span>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <label htmlFor={inputId} className="sr-only">

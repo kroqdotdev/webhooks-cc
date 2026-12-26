@@ -165,10 +165,7 @@ function orderLine(order: PolarOrder): RefundOrderLine {
 /** Network trouble, a timeout, rate limiting or a 5xx: worth trying again. */
 export function isTransientPolarError(error: unknown): boolean {
   if (error instanceof PolarNetworkError) return true;
-  const status =
-    error instanceof PolarError && "statusCode" in error
-      ? (error as { statusCode?: unknown }).statusCode
-      : (error as { statusCode?: unknown } | null)?.statusCode;
+  const status = (error as { statusCode?: unknown } | null)?.statusCode;
   if (typeof status !== "number") return !(error instanceof PolarError);
   return status >= 500 || status === 429 || status === 408;
 }

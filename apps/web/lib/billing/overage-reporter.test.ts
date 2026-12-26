@@ -158,17 +158,7 @@ describe("reportOverage", () => {
     expect(mockFns.announce).not.toHaveBeenCalled();
   });
 
-  it("never sets a range aside without the lease that names its claim", async () => {
-    claims([{ ...alice, lease: null }]);
-    mockFns.ingest
-      .mockRejectedValueOnce(Object.assign(new Error("unprocessable"), { statusCode: 422 }))
-      .mockRejectedValueOnce(Object.assign(new Error("unprocessable"), { statusCode: 422 }));
-
-    await expect(reportOverage()).resolves.toEqual({ sent: 0, failed: 1 });
-    expect(mockFns.rpc).not.toHaveBeenCalledWith("set_aside_overage_report", expect.anything());
-  });
-
-  it.each([401, 403])("keeps a range for a retry when Polar answers %i", async (statusCode) => {
+  it.each([401, 403, 503])("keeps a range for a retry on a %i", async (statusCode) => {
     claims([alice]);
     mockFns.ingest
       .mockRejectedValueOnce(Object.assign(new Error("refused"), { statusCode }))

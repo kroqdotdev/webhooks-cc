@@ -203,7 +203,7 @@ export async function accountModeration(userId: string): Promise<AccountModerati
         : "suspended";
 
   // Without a recorded row (a suspension from before it was kept), the
-  // newest row of its kind since the suspension began, as before.
+  // newest row of its kind since the suspension began.
   const current = currentRow
     ? toEntry(currentRow, staff)
     : suspendedAt && !logId

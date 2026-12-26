@@ -5,15 +5,12 @@ import type { AllowanceUsage } from "@/lib/supabase/allowance-usage";
 import { cn } from "@/lib/utils";
 import { formatBytes } from "@/types/request";
 import { longDate } from "@/lib/dates";
+import { formatCount } from "@/lib/format";
 import { settingsLink } from "./panel";
 import { Meter } from "@/components/ui/meter";
 
 /** At or above this share of an allowance, the bar and its count turn to the warning colour. */
 const NEAR = 0.8;
-
-function count(value: number): string {
-  return value.toLocaleString("en-US");
-}
 
 /**
  * One allowance: its name and when it frees up on the left, a slim bar and
@@ -116,14 +113,17 @@ export function AllowanceMeters({
           }
           used={parsedPages.used}
           limit={parsedPages.limit}
-          amount={{ used: count(parsedPages.used), of: `${count(parsedPages.limit)} pages` }}
+          amount={{
+            used: formatCount(parsedPages.used),
+            of: `${formatCount(parsedPages.limit)} pages`,
+          }}
           extra={
             [
               parsedPages.creditPages > 0
-                ? `plus ${count(parsedPages.creditPages)} one-time pages`
+                ? `plus ${formatCount(parsedPages.creditPages)} one-time pages`
                 : null,
               parsedPages.overage.active && parsedPages.overage.used > 0
-                ? `${count(parsedPages.overage.used)} in overage`
+                ? `${formatCount(parsedPages.overage.used)} in overage`
                 : null,
             ]
               .filter(Boolean)
@@ -161,7 +161,7 @@ export function AllowanceMeters({
           }
           used={aiAssists.used}
           limit={aiAssists.allowed}
-          amount={{ used: count(aiAssists.used), of: count(aiAssists.allowed) }}
+          amount={{ used: formatCount(aiAssists.used), of: formatCount(aiAssists.allowed) }}
         />
       )}
     </ul>

@@ -422,9 +422,9 @@ describe("riseCounted (whether the renewal's rise counts on top)", () => {
     expect(riseCounted(at("2026-11-30T12:00:00.000Z"), facts(true))).toBe(true);
     expect(budgetCostCents(at("2026-11-30T12:00:00.000Z"), facts(true))).toBe(18_000);
     expect(riseCounted(at("2026-12-14T12:00:00.000Z"), facts(false))).toBe(true);
-    // A month of 31 days, quoted on its first: 31 days away, still both.
-    expect(riseCounted(at("2026-12-15T12:00:00.000Z"), facts(false))).toBe(true);
-    expect(budgetCostCents(at("2026-12-15T12:00:00.000Z"), facts(false))).toBe(18_000);
+    // Exactly 31 days away: still both.
+    expect(riseCounted(at("2026-12-15T12:00:00.000Z"), facts(true))).toBe(true);
+    expect(budgetCostCents(at("2026-12-15T12:00:00.000Z"), facts(true))).toBe(18_000);
   });
 
   it("counts the larger of the two only on an annual plan whose renewal is further than 31 days", () => {

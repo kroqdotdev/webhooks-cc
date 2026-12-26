@@ -50,13 +50,6 @@ export function polarAppUrl(): string {
   return publicEnv().NEXT_PUBLIC_APP_URL;
 }
 
-export function getPolarCheckoutConfig() {
-  return {
-    appUrl: publicEnv().NEXT_PUBLIC_APP_URL,
-    proProductId: requireEnv("POLAR_PRO_PRODUCT_ID"),
-  };
-}
-
 /** Polar products for extra request capacity (lib/capacity.ts). */
 export interface CapacityProductIds {
   /** One-time blocks, unit-priced. */

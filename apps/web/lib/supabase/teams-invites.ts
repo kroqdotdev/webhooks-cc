@@ -5,6 +5,7 @@ import { publicEnv } from "@/lib/env";
 import { returnOrigin } from "@/lib/site-server";
 import { polarErrorCode } from "@/lib/polar";
 import { createAdminClient } from "./admin";
+import { accountContact } from "./home-site";
 import { assignTeamSeat, revokeTeamSeat } from "./team-billing";
 import { requireActiveTeam, TEAM_INACTIVE_MESSAGE } from "./teams-gating";
 import type { TeamInvite, TeamInviteRow } from "./teams-types";
@@ -87,13 +88,7 @@ export async function createInvite(
 
   // Inviter email and team name are needed for the self-invite check, the
   // invite email, and the response, so fetch them before the invitee lookup.
-  const { data: inviterUser, error: inviterError } = await admin
-    .from("users")
-    .select("email")
-    .eq("id", userId)
-    .maybeSingle();
-
-  if (inviterError) throw inviterError;
+  const inviterUser = await accountContact(userId);
 
   const { data: teamData, error: teamError } = await admin
     .from("teams")
@@ -264,13 +259,7 @@ export async function listPendingInvitesForUser(userId: string): Promise<TeamInv
   // got linked (a signup raced the invite insert, or the post-insert reconcile
   // failed) are surfaced and claimed here, making every listing a durable
   // retry of the linking rather than leaving such invites invisible forever.
-  const { data: userRow, error: userError } = await admin
-    .from("users")
-    .select("email")
-    .eq("id", userId)
-    .maybeSingle();
-
-  if (userError) throw userError;
+  const userRow = await accountContact(userId);
 
   let unlinked: TeamInviteRow[] = [];
   if (userRow?.email) {
@@ -451,13 +440,7 @@ export async function acceptInvite(
     // requires invited_user_id = caller.
     if (invite.invited_user_id !== null) return { accepted: false, teamId: invite.team_id };
 
-    const { data: caller, error: callerError } = await admin
-      .from("users")
-      .select("email")
-      .eq("id", userId)
-      .maybeSingle();
-
-    if (callerError) throw callerError;
+    const caller = await accountContact(userId);
     if (!caller?.email || caller.email.toLowerCase() !== invite.invited_email.toLowerCase()) {
       return { accepted: false, teamId: invite.team_id };
     }

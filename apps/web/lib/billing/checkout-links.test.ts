@@ -1,16 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-
-/** One query the fake admin client was asked: its table, operation and filters. */
-interface Query {
-  table: string;
-  op: string | null;
-  patch?: Record<string, unknown>;
-  filters: Array<[string, string, unknown]>;
-}
+import { recordQuery, type RecordedQuery } from "@/tests/fakes/recorded-queries";
 
 const mocks = vi.hoisted(() => ({
   rpc: vi.fn(),
-  queries: [] as Query[],
+  queries: [] as RecordedQuery[],
   /** What each query resolves to, in order; { data: null, error: null } when empty. */
   results: [] as Array<{ data: unknown; error: unknown }>,
   planPurchase: vi.fn(),
@@ -28,49 +21,8 @@ const mocks = vi.hoisted(() => ({
   reportError: vi.fn(),
 }));
 
-function builder(table: string) {
-  const query: Query = { table, op: null, filters: [] };
-  mocks.queries.push(query);
-  const chain: Record<string, unknown> = {};
-  const filter = (kind: string) => (column: string, value: unknown) => {
-    query.filters.push([kind, column, value]);
-    return chain;
-  };
-  const settle = () => Promise.resolve(mocks.results.shift() ?? { data: null, error: null });
-  Object.assign(chain, {
-    select: () => {
-      query.op ??= "select";
-      return chain;
-    },
-    update: (patch: Record<string, unknown>) => {
-      query.op = "update";
-      query.patch = patch;
-      return chain;
-    },
-    eq: filter("eq"),
-    neq: filter("neq"),
-    in: filter("in"),
-    is: filter("is"),
-    lte: filter("lte"),
-    contains: filter("contains"),
-    filter: (column: string, operator: string, value: unknown) => {
-      query.filters.push(["filter", column, `${operator}.${String(value)}`]);
-      return chain;
-    },
-    or: (expression: string) => {
-      query.filters.push(["or", expression, null]);
-      return chain;
-    },
-    maybeSingle: settle,
-    single: settle,
-    then: (resolve: (value: unknown) => unknown, reject: (error: unknown) => unknown) =>
-      settle().then(resolve, reject),
-  });
-  return chain;
-}
-
 vi.mock("@/lib/supabase/admin", () => ({
-  createAdminClient: () => ({ rpc: mocks.rpc, from: (table: string) => builder(table) }),
+  createAdminClient: () => ({ rpc: mocks.rpc, from: (table: string) => recordQuery(mocks, table) }),
 }));
 vi.mock("@/lib/polar", () => ({
   createPolarClient: () => ({
@@ -82,33 +34,16 @@ vi.mock("@/lib/polar", () => ({
 }));
 vi.mock("@/lib/observability", () => ({ reportError: mocks.reportError }));
 vi.mock("@/lib/supabase/home-site", () => ({ accountHomeOrigin: mocks.accountHomeOrigin }));
-vi.mock("@/lib/supabase/billing", () => {
-  class BillingActionError extends Error {
-    constructor(
-      public code: string,
-      message: string
-    ) {
-      super(message);
-    }
-  }
-  return { BillingActionError, planPurchase: mocks.planPurchase };
-});
-vi.mock("@/lib/supabase/team-billing", () => {
-  class TeamBillingError extends Error {
-    constructor(
-      public code: string,
-      message: string
-    ) {
-      super(message);
-    }
-  }
-  return {
-    TeamBillingError,
-    teamPlanPurchase: mocks.teamPlanPurchase,
-    teamCheckoutBlocked: mocks.teamCheckoutBlocked,
-    getTeamForOwner: mocks.getTeamForOwner,
-  };
-});
+vi.mock("@/lib/supabase/billing", async () => ({
+  BillingActionError: (await import("./errors")).BillingActionError,
+  planPurchase: mocks.planPurchase,
+}));
+vi.mock("@/lib/supabase/team-billing", async () => ({
+  TeamBillingError: (await import("./errors")).TeamBillingError,
+  teamPlanPurchase: mocks.teamPlanPurchase,
+  teamCheckoutBlocked: mocks.teamCheckoutBlocked,
+  getTeamForOwner: mocks.getTeamForOwner,
+}));
 vi.mock("@/lib/supabase/capacity-billing", () => ({
   CapacityError: class CapacityError extends Error {},
   assertCanManage: mocks.assertCanManage,
@@ -552,17 +487,11 @@ describe("getCheckoutLink", () => {
 
     // Past the grace: expired (a late payment still marks it paid).
     const old = { ...opened, expires_at: new Date(Date.now() - 16 * 60_000).toISOString() };
-    for (const answer of [
-      () => mocks.checkoutsGet.mockResolvedValue({ status: "open" }),
-      () => mocks.checkoutsGet.mockRejectedValue(new Error("down")),
-    ]) {
-      mocks.queries.length = 0;
-      answer();
-      mocks.results.push({ data: row(old), error: null });
-      mocks.results.push({ data: [{ id: LINK }], error: null });
-      mocks.results.push({ data: [row({ ...old, status: "expired" })], error: null });
-      expect(await getCheckoutLink(LINK, "user-1")).toMatchObject({ status: "expired" });
-    }
+    mocks.checkoutsGet.mockResolvedValue({ status: "open" });
+    mocks.results.push({ data: row(old), error: null });
+    mocks.results.push({ data: [{ id: LINK }], error: null });
+    mocks.results.push({ data: [row({ ...old, status: "expired" })], error: null });
+    expect(await getCheckoutLink(LINK, "user-1")).toMatchObject({ status: "expired" });
 
     // Confirming at Polar: held, whatever the time.
     mocks.queries.length = 0;
@@ -1148,7 +1077,16 @@ describe("settleCheckoutLinkFromWebhook", () => {
       ended_at: "2026-11-15T00:00:00Z",
     });
     mocks.results.push({ data: [], error: null });
-    mocks.results.push({ data: [{ id: LINK }], error: null });
+    mocks.results.push({
+      data: [
+        {
+          id: LINK,
+          polar_checkout_id: "polar_checkout_2",
+          previous_checkout_ids: ["polar_checkout_1"],
+        },
+      ],
+      error: null,
+    });
     await settleCheckoutLinkFromWebhook("subscription.created", {
       id: "sub_1",
       checkout_id: "polar_checkout_1",

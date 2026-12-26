@@ -15,6 +15,7 @@ import { loggablePolarError } from "@/lib/polar";
 import { authenticateStaffRequest, opsJson } from "@/lib/staff";
 import { AccountDeletionBillingError } from "@/lib/supabase/account";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { accountContact } from "@/lib/supabase/home-site";
 import { opsBody } from "@/lib/tunnels/ops-request";
 import { isUuid } from "@/lib/uuid";
 import { plural } from "@/lib/plural";
@@ -100,12 +101,7 @@ export async function POST(request: Request, { params }: Params) {
     }
 
     if (action === "delete") {
-      const { data: user, error } = await createAdminClient()
-        .from("users")
-        .select("email")
-        .eq("id", id)
-        .maybeSingle();
-      if (error) throw error;
+      const user = await accountContact(id);
       if (!user) return opsJson({ error: "That account is gone." }, { status: 404 });
       if (!confirmsEmail(body.confirmEmail, user.email))
         return opsJson(
@@ -179,12 +175,7 @@ export async function POST(request: Request, { params }: Params) {
     }
     const deleteAccount = action === "ban" && body.deleteAccount === true;
     if (deleteAccount) {
-      const { data: user, error } = await createAdminClient()
-        .from("users")
-        .select("email")
-        .eq("id", id)
-        .maybeSingle();
-      if (error) throw error;
+      const user = await accountContact(id);
       if (!user || !confirmsEmail(body.confirmEmail, user.email))
         return opsJson(
           { error: "Type the account's email address to confirm deleting it." },

@@ -169,6 +169,43 @@ function loadedQuote(currency = "usd") {
   };
 }
 
+const FEWER_BLOCKS = {
+  kind: "capacity",
+  capacity: { action: "set_monthly_blocks", blocks: 1 },
+} as const;
+
+/** What FEWER_BLOCKS costs: nothing now, one block of two from the renewal. */
+function fewerBlocksQuote(currency = "usd") {
+  const loaded = loadedQuote(currency);
+  return {
+    ...loaded,
+    at: (nowMs: number) => ({
+      ...loaded.at(nowMs),
+      change: "Renew 1 monthly block instead of 2.",
+      applies: "renewal" as const,
+      dueNowCents: 0,
+      basis: {
+        periodEnd: PERIOD_END,
+        blocks: { units: 2, pendingUnits: null, cancelAtPeriodEnd: false },
+      },
+    }),
+  };
+}
+
+/** A take that finds the same change's earlier spend, its outcome not known. */
+const UNSETTLED_TAKE = {
+  status: "existing",
+  id: "spend-1",
+  spend_status: "unsettled",
+  outcome: null,
+  age_seconds: 60,
+  quoted_cents: 3000,
+  amount_cents: 3000,
+  period_end: PERIOD_END,
+  budget: 10_000,
+  others: 0,
+};
+
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-11-15T12:00:00.000Z"));
@@ -274,18 +311,7 @@ describe("trySpendFromBudget", () => {
   });
 
   it("never gives back a resent spend whose first try may have charged", async () => {
-    db.rpc.take_agent_budget = () => ({
-      status: "existing",
-      id: "spend-1",
-      spend_status: "unsettled",
-      outcome: null,
-      age_seconds: 60,
-      quoted_cents: 3000,
-      amount_cents: 3000,
-      period_end: PERIOD_END,
-      budget: 10_000,
-      others: 0,
-    });
+    db.rpc.take_agent_budget = () => UNSETTLED_TAKE;
     db.rpc.claim_agent_budget_retry = () => ({ amount: 3000, resend: true });
     db.rpc.settle_agent_budget_spend = (args) => args.p_status;
     mocks.makeBillingChange.mockRejectedValue(
@@ -299,18 +325,7 @@ describe("trySpendFromBudget", () => {
   });
 
   it("only looks at a resend the claim finds the budget no longer covers", async () => {
-    db.rpc.take_agent_budget = () => ({
-      status: "existing",
-      id: "spend-1",
-      spend_status: "unsettled",
-      outcome: null,
-      age_seconds: 60,
-      quoted_cents: 3000,
-      amount_cents: 3000,
-      period_end: PERIOD_END,
-      budget: 10_000,
-      others: 0,
-    });
+    db.rpc.take_agent_budget = () => UNSETTLED_TAKE;
     // The owner lowered the budget after the take was read: the claim,
     // under the account's lock, makes it a look.
     db.rpc.claim_agent_budget_retry = () => ({ amount: 3000, resend: false });
@@ -326,18 +341,7 @@ describe("trySpendFromBudget", () => {
   });
 
   it("says what is left from a fresh read when the claim finds the budget lowered", async () => {
-    db.rpc.take_agent_budget = () => ({
-      status: "existing",
-      id: "spend-1",
-      spend_status: "unsettled",
-      outcome: null,
-      age_seconds: 60,
-      quoted_cents: 3000,
-      amount_cents: 3000,
-      period_end: PERIOD_END,
-      budget: 10_000,
-      others: 0,
-    });
+    db.rpc.take_agent_budget = () => UNSETTLED_TAKE;
     // Lowered to $40 since the take: the take's $100 would say $70 left.
     db.rpc.claim_agent_budget_retry = () => ({ amount: 3000, resend: false });
     db.rpc.agent_budget_state = () => ({
@@ -448,22 +452,9 @@ describe("trySpendFromBudget", () => {
   });
 
   it("asks the owner for a reduction while a spend's outcome is not known", async () => {
-    const blocks = { kind: "capacity", capacity: { action: "set_monthly_blocks", blocks: 1 } };
-    mocks.loadBillingQuote.mockImplementation(async () => ({
-      teamName: null,
-      at: (nowMs: number) => ({
-        ...loadedQuote().at(nowMs),
-        change: "Renew 1 monthly block instead of 2.",
-        applies: "renewal" as const,
-        dueNowCents: 0,
-        basis: {
-          periodEnd: PERIOD_END,
-          blocks: { units: 2, pendingUnits: null, cancelAtPeriodEnd: false },
-        },
-      }),
-    }));
+    mocks.loadBillingQuote.mockImplementation(async () => fewerBlocksQuote());
     db.rpc.agent_budget_decrease_check = () => "busy";
-    const attempt = await trySpendFromBudget(request(), CALLER, null, blocks as never);
+    const attempt = await trySpendFromBudget(request(), CALLER, null, FEWER_BLOCKS);
     expect(attempt).toMatchObject({ kind: "fallback", budget: { reason: "change_running" } });
     expect(mocks.makeBillingChange).not.toHaveBeenCalled();
     const check = db.rpcCalls.find((call) => call.name === "agent_budget_decrease_check")!;
@@ -471,23 +462,10 @@ describe("trySpendFromBudget", () => {
   });
 
   it("makes a decrease whatever the currency, since it counts nothing", async () => {
-    const blocks = { kind: "capacity", capacity: { action: "set_monthly_blocks", blocks: 1 } };
-    mocks.loadBillingQuote.mockImplementation(async () => ({
-      teamName: null,
-      at: (nowMs: number) => ({
-        ...loadedQuote("eur").at(nowMs),
-        change: "Renew 1 monthly block instead of 2.",
-        applies: "renewal" as const,
-        dueNowCents: 0,
-        basis: {
-          periodEnd: PERIOD_END,
-          blocks: { units: 2, pendingUnits: null, cancelAtPeriodEnd: false },
-        },
-      }),
-    }));
+    mocks.loadBillingQuote.mockImplementation(async () => fewerBlocksQuote("eur"));
     db.rpc.agent_budget_state = () => ({ status: "ok", budget: 10_000, spent: 0, left: 10_000 });
     mocks.makeBillingChange.mockResolvedValue({ outcome: { executed: true, applied: "renewal" } });
-    const attempt = await trySpendFromBudget(request(), CALLER, null, blocks as never);
+    const attempt = await trySpendFromBudget(request(), CALLER, null, FEWER_BLOCKS);
     const response = (attempt as { response: Response }).response;
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ viaBudget: true, chargedCents: 0 });

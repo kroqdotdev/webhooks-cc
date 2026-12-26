@@ -1,6 +1,5 @@
 import {
   createPolarClient,
-  getPolarCheckoutConfig,
   planForProduct,
   planProductId,
   polarAppUrl,
@@ -9,6 +8,7 @@ import {
 } from "@/lib/polar";
 import { errors, type Polar } from "@polar-sh/sdk/2026-10";
 import { planEntitlements } from "@/lib/entitlements";
+import { BillingActionError } from "@/lib/billing/errors";
 import { recordRefund, refundTargetKey } from "@/lib/billing/refunds";
 import {
   creditBalanceFromOrders,
@@ -47,16 +47,6 @@ type SubscriptionListStatus = Exclude<
   NonNullable<NonNullable<Parameters<Polar["subscriptions"]["list"]>[0]>["status"]>,
   readonly unknown[]
 >;
-
-class BillingActionError extends Error {
-  code: string;
-
-  constructor(code: string, message?: string) {
-    super(message ?? code);
-    this.name = "BillingActionError";
-    this.code = code;
-  }
-}
 
 export type BillingUser = Pick<
   UserRow,
@@ -218,10 +208,9 @@ export async function createCheckoutForUser(
   interval: BillingInterval = "month"
 ): Promise<string> {
   const { user, productId } = await checkPlanPurchase(userId, plan, interval);
-  const { appUrl } = getPolarCheckoutConfig();
   const checkout = await createPolarClient().checkouts.create({
     products: [productId],
-    success_url: `${await returnOrigin(appUrl)}/account/plan?upgraded=${plan}`,
+    success_url: `${await returnOrigin(polarAppUrl())}/account/plan?upgraded=${plan}`,
     customer_id: await ensurePolarCustomerId(user),
   });
   return checkout.url;

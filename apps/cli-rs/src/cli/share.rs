@@ -39,7 +39,7 @@ pub async fn run(client: &ApiClient, options: ShareOptions) -> Result<()> {
     }
     if json && let Err(e) = &result {
         let c = crate::error::classify(e);
-        // The message keeps the hint too, as before: the SDK's share helper
+        // The message keeps the hint too: the SDK's share helper
         // (and so the MCP server) shows only the message.
         let message = match &c.hint {
             Some(hint) => format!("{e:#} {hint}"),

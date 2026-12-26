@@ -4,7 +4,6 @@ const mockFns = vi.hoisted(() => ({
   createAdminClient: vi.fn(),
   reportError: vi.fn(),
   createPolarClient: vi.fn(),
-  getPolarCheckoutConfig: vi.fn(),
   reconcileAddonsWithPlan: vi.fn(),
   recordRefund: vi.fn(),
   supersedeCheckoutLinks: vi.fn(),
@@ -28,9 +27,7 @@ vi.mock("@/lib/polar", async (importOriginal) => ({
   planForProduct: (await importOriginal<typeof import("@/lib/polar")>()).planForProduct,
   planProductId: (await importOriginal<typeof import("@/lib/polar")>()).planProductId,
   createPolarClient: mockFns.createPolarClient,
-  getPolarCheckoutConfig: mockFns.getPolarCheckoutConfig,
   polarAppUrl: () => "https://webhooks.cc",
-  unwrapPolarResult: <T>(result: T) => result,
 }));
 
 vi.mock("./capacity-billing", () => ({

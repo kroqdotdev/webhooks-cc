@@ -1,8 +1,6 @@
 import { requestApproval } from "@/lib/approvals/request";
-import { reportError } from "@/lib/observability";
-import { loggablePolarError } from "@/lib/polar";
 import { checkRateLimit } from "@/lib/rate-limit";
-import { trySpendFromBudget, type BudgetAttempt } from "./agent-budget";
+import { trySpendFromBudget } from "./agent-budget";
 import type { BillingChange } from "./change";
 
 /** An authenticated caller of a billing route: a session, or an API key or agent token. */
@@ -30,16 +28,8 @@ export async function askForBillingChange(
   // Each ask reads Polar to quote it, like the quote routes.
   const rateLimited = await checkRateLimit(request, "billing-change-ask", 20);
   if (rateLimited) return rateLimited;
-  let attempt: BudgetAttempt;
-  try {
-    attempt = await trySpendFromBudget(request, caller, teamId, change);
-  } catch (error) {
-    // trySpendFromBudget answers every failure after a take itself
-    // (outcome_unknown), so nothing was taken: the approval path, which
-    // needs no budget, answers the change.
-    reportError("[agent-budget] a billing change on the budget failed", loggablePolarError(error));
-    attempt = { kind: "none" };
-  }
+  // Never throws: it answers its own failures, or leaves them to the approval.
+  const attempt = await trySpendFromBudget(request, caller, teamId, change);
   if (attempt.kind === "done") return attempt.response;
   const asked = await requestApproval(request, caller, "billing.change", { teamId, change });
   if (attempt.kind !== "fallback" || asked.status !== 202) return asked;

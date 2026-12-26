@@ -22,7 +22,10 @@ const db = vi.hoisted(() => ({
 
 vi.mock("@/lib/email/mailer", () => ({ sendEmail }));
 vi.mock("@/lib/forwarding/config", () => ({ sendOptions: () => ({}) }));
-vi.mock("@/lib/supabase/home-site", () => ({ homeOrigin: () => "https://webhooks.cc" }));
+vi.mock("@/lib/supabase/home-site", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/supabase/home-site")>()),
+  homeOrigin: () => "https://webhooks.cc",
+}));
 vi.mock("@/lib/forwarding/send", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/forwarding/send")>()),
   sendForward,

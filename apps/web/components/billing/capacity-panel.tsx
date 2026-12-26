@@ -26,7 +26,6 @@ import {
 import {
   BLOCK_REQUESTS,
   DEFAULT_OVERAGE_MAX_REQUESTS,
-  MAX_BLOCKS,
   MONTHLY_BLOCK_CENTS,
   ONE_TIME_BLOCK_CENTS,
   OVERAGE_BLOCK_CENTS,
@@ -35,15 +34,12 @@ import {
 import { changeCapacity, fetchCapacity } from "@/lib/capacity-api";
 import type { CapacityAction } from "@/lib/capacity-route";
 import type { CapacityState } from "@/lib/supabase/capacity-billing";
+import { formatCount } from "@/lib/format";
 import { formatCents } from "@/lib/team-pricing";
 import { BillingPortalLink } from "@/components/billing/billing-portal";
 
 /** Overage maximums offered, in blocks of 25,000 ($4 each). */
 const OVERAGE_MAX_OPTIONS = [5, 10, 25, 50, 100, 250];
-
-function requests(count: number): string {
-  return count.toLocaleString("en-US");
-}
 
 function blocksLabel(blocks: number): string {
   return `${blocks} ${blocks === 1 ? "block" : "blocks"}`;
@@ -197,10 +193,6 @@ export function CapacityPanel({
 
   const proposeMonthly = () => {
     const target = monthlyBlocks;
-    if (!Number.isInteger(target) || target < 0 || target > MAX_BLOCKS) {
-      setActionError(`Choose up to ${requests(MAX_BLOCKS * BLOCK_REQUESTS)} requests.`);
-      return;
-    }
     const action: CapacityAction = { action: "set_monthly_blocks", blocks: target };
     if (!blocks) {
       if (target === 0) return;
@@ -208,7 +200,7 @@ export function CapacityPanel({
         title: `Add ${blocksLabel(target)} a month`,
         body: (
           <>
-            {requests(target * BLOCK_REQUESTS)} more requests every period, starting now. You pay{" "}
+            {formatCount(target * BLOCK_REQUESTS)} more requests every period, starting now. You pay{" "}
             {formatCents(target * MONTHLY_BLOCK_CENTS)} today for the rest of this period, and the
             blocks then renew with your plan on {renewal} at{" "}
             {formatCents(target * MONTHLY_BLOCK_CENTS)} a month.
@@ -223,8 +215,8 @@ export function CapacityPanel({
         title: `Add ${blocksLabel(added)} a month`,
         body: (
           <>
-            {requests(added * BLOCK_REQUESTS)} more requests now. You pay the full monthly price for
-            them today ({formatCents(added * MONTHLY_BLOCK_CENTS)}), and from {renewal} your{" "}
+            {formatCount(added * BLOCK_REQUESTS)} more requests now. You pay the full monthly price
+            for them today ({formatCents(added * MONTHLY_BLOCK_CENTS)}), and from {renewal} your{" "}
             {blocksLabel(target)} renew at {formatCents(target * MONTHLY_BLOCK_CENTS)} a month.
             {blocks.pendingUnits !== null &&
               blocks.pendingUnits < currentUnits &&
@@ -286,17 +278,11 @@ export function CapacityPanel({
 
   const proposeOneTime = () => {
     const count = oneTimeBlocks;
-    if (!Number.isInteger(count) || count < 1 || count > MAX_BLOCKS) {
-      setActionError(
-        `Choose between 25,000 and ${requests(MAX_BLOCKS * BLOCK_REQUESTS)} requests.`
-      );
-      return;
-    }
     setPending({
       title: `Buy ${blocksLabel(count)}`,
       body: (
         <>
-          {requests(count * BLOCK_REQUESTS)} requests for{" "}
+          {formatCount(count * BLOCK_REQUESTS)} requests for{" "}
           {formatCents(count * ONE_TIME_BLOCK_CENTS)}, used after your plan&apos;s requests and
           monthly blocks run out. They never expire.
         </>
@@ -353,7 +339,7 @@ export function CapacityPanel({
                 {currentUnits > 0 ? (
                   <>
                     <span className="font-medium">{blocksLabel(currentUnits)}</span>:{" "}
-                    {requests(currentUnits * BLOCK_REQUESTS)} more requests this period
+                    {formatCount(currentUnits * BLOCK_REQUESTS)} more requests this period
                   </>
                 ) : (
                   <span className="text-muted-foreground">None</span>
@@ -403,8 +389,8 @@ export function CapacityPanel({
               <p>
                 {state.creditRequests > 0 ? (
                   <>
-                    <span className="font-medium">{requests(state.creditRequests)}</span> requests
-                    left
+                    <span className="font-medium">{formatCount(state.creditRequests)}</span>{" "}
+                    requests left
                   </>
                 ) : (
                   <span className="text-muted-foreground">None left</span>
@@ -440,8 +426,9 @@ export function CapacityPanel({
                     <span className="font-medium">
                       On{overage.cancelAtPeriodEnd && ` until ${renewal}`}
                     </span>
-                    : {requests(overage.usedRequests)} of up to {requests(overage.maxRequests)} this
-                    period ({formatCents(overageCents(overage.usedRequests))} so far, at most{" "}
+                    : {formatCount(overage.usedRequests)} of up to{" "}
+                    {formatCount(overage.maxRequests)} this period (
+                    {formatCents(overageCents(overage.usedRequests))} so far, at most{" "}
                     {formatCents(overageCents(overage.maxRequests))})
                   </p>
                 ) : overage.subscribed && overage.cancelAtPeriodEnd ? (
@@ -449,8 +436,9 @@ export function CapacityPanel({
                     <span className="font-medium">Off</span>
                     {overage.usedRequests > 0 && (
                       <span className="text-muted-foreground">
-                        . The {requests(overage.usedRequests)} requests used this period are still
-                        billed on {renewal} ({formatCents(overageCents(overage.usedRequests))}).
+                        . The {formatCount(overage.usedRequests)} requests used this period are
+                        still billed on {renewal} ({formatCents(overageCents(overage.usedRequests))}
+                        ).
                       </span>
                     )}
                   </p>
@@ -484,7 +472,7 @@ export function CapacityPanel({
                               .map((option) => (
                                 <SelectItem key={option} value={String(option)}>
                                   Up to {formatCents(option * OVERAGE_BLOCK_CENTS)} (
-                                  {requests(option * BLOCK_REQUESTS)})
+                                  {formatCount(option * BLOCK_REQUESTS)})
                                 </SelectItem>
                               ))}
                           </SelectContent>
@@ -501,7 +489,7 @@ export function CapacityPanel({
                                   body: (
                                     <>
                                       Once everything else is used up, up to{" "}
-                                      {requests(maxBlocks * BLOCK_REQUESTS)} more requests each
+                                      {formatCount(maxBlocks * BLOCK_REQUESTS)} more requests each
                                       period at {formatCents(OVERAGE_BLOCK_CENTS)} per 25,000,
                                       billed with the plan at the end of the period: at most{" "}
                                       {formatCents(maxBlocks * OVERAGE_BLOCK_CENTS)}. Nothing is

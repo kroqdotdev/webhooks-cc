@@ -148,12 +148,6 @@ function TeamDetailContent() {
     }
   }, [accessToken, teamId, authHeader]);
 
-  // Clear the table only for another team: loadDetails also changes when the
-  // session token refreshes, and that re-read should not flash a loading state.
-  useEffect(() => {
-    setMembers(null);
-  }, [teamId]);
-
   useEffect(() => {
     void loadDetails();
   }, [loadDetails]);

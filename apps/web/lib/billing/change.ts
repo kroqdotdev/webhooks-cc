@@ -16,6 +16,7 @@ import {
   parseCapacityAction,
   type CapacityAction,
 } from "@/lib/capacity-route";
+import { longDateUtc } from "@/lib/dates";
 import type { Json } from "@/lib/supabase/database";
 import type { AuditAction } from "@/lib/audit";
 import {
@@ -49,6 +50,7 @@ import {
 } from "@/lib/supabase/team-billing";
 import { reportError } from "@/lib/observability";
 import { createPolarClient, loggablePolarError } from "@/lib/polar";
+import { stableStringify } from "@/lib/stable-json";
 import { POLAR_CALL_MS, withPolarMutationGuard, type PolarMutationGuard } from "./polar-guard";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { withSupabaseCallTimeout } from "@/lib/supabase/call-timeout";
@@ -347,12 +349,7 @@ export interface TeamIdentity {
 
 /** The Account row for a team: its cleaned name and the facts the asker cannot set. */
 export function teamAccountLine(identity: TeamIdentity): string {
-  const created = new Date(identity.createdAt).toLocaleDateString("en-US", {
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-    timeZone: "UTC",
-  });
+  const created = longDateUtc(identity.createdAt);
   const members = `${identity.members} ${identity.members === 1 ? "member" : "members"}`;
   const seats = `${identity.seats} ${identity.seats === 1 ? "seat" : "seats"}`;
   const plan = identity.plan ? `on ${identity.plan} with ${seats}` : "with no subscription";
@@ -464,16 +461,6 @@ async function verifiedDomainsOf(account: CapacityAccount): Promise<string[]> {
 
 function iso(ms: number): string {
   return new Date(ms).toISOString();
-}
-
-function longDay(isoTime: string | null | undefined): string {
-  if (!isoTime) return "the end of the period";
-  return new Date(isoTime).toLocaleDateString("en-US", {
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-    timeZone: "UTC",
-  });
 }
 
 /**
@@ -607,14 +594,14 @@ async function loadPersonalQuote(
   const notes =
     change.kind === "cancel"
       ? [
-          `The plan, monthly blocks and overage stay until ${longDay(facts.periodEnd)}, then end with it.`,
+          `The plan, monthly blocks and overage stay until ${longDateUtc(facts.periodEnd)}, then end with it.`,
         ]
       : renewal === null
         ? [
-            `It renews on ${longDay(facts.periodEnd)} on the plan change waiting for the renewal, at that plan's price.`,
+            `It renews on ${longDateUtc(facts.periodEnd)} on the plan change waiting for the renewal, at that plan's price.`,
           ]
         : [
-            `It renews on ${longDay(facts.periodEnd)} at ${formatCents(renewal)}, then every ${user.billing_interval === "year" ? "year" : "month"}.`,
+            `It renews on ${longDateUtc(facts.periodEnd)} at ${formatCents(renewal)}, then every ${user.billing_interval === "year" ? "year" : "month"}.`,
           ];
   return {
     teamName: null,
@@ -811,13 +798,13 @@ async function loadTeamQuote(
         : `Keep the team's ${current} subscription: undo the cancellation, so it renews.`;
   const notes =
     change.kind === "cancel"
-      ? [`Members keep the team's endpoints and pool until ${longDay(facts.periodEnd)}.`]
+      ? [`Members keep the team's endpoints and pool until ${longDateUtc(facts.periodEnd)}.`]
       : renewal === null
         ? [
-            `It renews on ${longDay(facts.periodEnd)} on the plan change waiting for the renewal, at that plan's price.`,
+            `It renews on ${longDateUtc(facts.periodEnd)} on the plan change waiting for the renewal, at that plan's price.`,
           ]
         : [
-            `It renews on ${longDay(facts.periodEnd)} at ${formatCents(renewal)} for ${renewSeats} ${renewSeats === 1 ? "seat" : "seats"}, then every ${interval}.`,
+            `It renews on ${longDateUtc(facts.periodEnd)} at ${formatCents(renewal)} for ${renewSeats} ${renewSeats === 1 ? "seat" : "seats"}, then every ${interval}.`,
           ];
   return {
     teamName: cleanTeamName(team.name),
@@ -1124,19 +1111,7 @@ export function capacityQuote(
 
 /** A quote as one canonical string, to compare two. */
 export function quoteFingerprint(quote: BillingQuote): string {
-  return canonicalJson(quote);
-}
-
-/** A value as one canonical JSON string: object keys sorted, undefined left out. */
-export function canonicalJson(value: unknown): string {
-  if (value === null || typeof value !== "object") return JSON.stringify(value ?? null);
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  const record = value as Record<string, unknown>;
-  return `{${Object.keys(record)
-    .filter((key) => record[key] !== undefined)
-    .sort()
-    .map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`)
-    .join(",")}}`;
+  return stableStringify(quote);
 }
 
 /**

@@ -4,7 +4,6 @@ import type { Database } from "@/lib/supabase/database";
 
 const polarMocks = vi.hoisted(() => ({
   createPolarClient: vi.fn(),
-  getPolarCheckoutConfig: vi.fn(),
   getPolarWebhookSecret: vi.fn(),
   validateEvent: vi.fn(),
 }));
@@ -14,7 +13,7 @@ vi.mock("@/lib/polar", async (importOriginal) => {
   return {
     ...actual,
     createPolarClient: polarMocks.createPolarClient,
-    getPolarCheckoutConfig: polarMocks.getPolarCheckoutConfig,
+    polarAppUrl: () => "https://webhooks.cc",
     getPolarWebhookSecret: polarMocks.getPolarWebhookSecret,
     loggablePolarError: (error: unknown) => error,
   };
@@ -101,14 +100,9 @@ describe("Supabase Billing Integration", () => {
         list: vi.fn(async () => ({ items: [] })),
       },
     });
-    polarMocks.getPolarCheckoutConfig.mockReset();
     polarMocks.getPolarWebhookSecret.mockReset();
     polarMocks.validateEvent.mockReset();
 
-    polarMocks.getPolarCheckoutConfig.mockReturnValue({
-      appUrl: "https://webhooks.cc",
-      proProductId: "prod_test_123",
-    });
     polarMocks.getPolarWebhookSecret.mockReturnValue("whsec_test_123");
 
     const email = `test-billing-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@webhooks-test.local`;

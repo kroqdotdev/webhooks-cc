@@ -1,0 +1,6 @@
+{
+  "title": "Plan prices in the cancel dialog",
+  "items": [
+    "The cancel dialog writes prices the way the rest of the site does, such as \"$29 a month\""
+  ]
+}

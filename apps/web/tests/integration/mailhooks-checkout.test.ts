@@ -16,14 +16,13 @@ vi.mock("next/headers", () => ({
 
 const polarMocks = vi.hoisted(() => ({
   createPolarClient: vi.fn(),
-  getPolarCheckoutConfig: vi.fn(),
 }));
 vi.mock("@/lib/polar", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/polar")>();
   return {
     ...actual,
     createPolarClient: polarMocks.createPolarClient,
-    getPolarCheckoutConfig: polarMocks.getPolarCheckoutConfig,
+    polarAppUrl: () => "https://webhooks.example",
     loggablePolarError: (error: unknown) => error,
   };
 });
@@ -68,10 +67,6 @@ beforeEach(() => {
     customers: { create: vi.fn(async () => ({ id: `polar_cust_mail_${Math.random()}` })) },
     checkouts: { create: checkoutCreate },
     subscriptions: { update: vi.fn(), get: vi.fn() },
-  });
-  polarMocks.getPolarCheckoutConfig.mockReturnValue({
-    appUrl: "https://webhooks.example",
-    proProductId: "prod_pro_test",
   });
 });
 

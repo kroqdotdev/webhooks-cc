@@ -6,6 +6,7 @@ import { isBannedAddress } from "@/lib/moderation/signup";
 import { isInboundDomainAddress } from "@/lib/supabase/inbound-domains";
 import { isPlainEmailAddress } from "@/lib/request-validation";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { accountContact } from "@/lib/supabase/home-site";
 import { signAssertion } from "./assertion";
 import {
   ACCESS_TOKEN_TTL_SECONDS,
@@ -300,10 +301,7 @@ export async function createServiceAuthRegistration(input: {
 // ---------------------------------------------------------------------------
 
 export async function accountEmail(userId: string): Promise<string | null> {
-  const admin = createAdminClient();
-  const { data, error } = await admin.from("users").select("email").eq("id", userId).maybeSingle();
-  if (error) throw error;
-  return data?.email?.toLowerCase() ?? null;
+  return (await accountContact(userId))?.email.toLowerCase() ?? null;
 }
 
 export type AttemptState = "pending" | "expired" | "denied" | "locked";

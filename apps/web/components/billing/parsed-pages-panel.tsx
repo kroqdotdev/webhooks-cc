@@ -17,16 +17,13 @@ import {
 import { changeCapacity, fetchCapacity } from "@/lib/capacity-api";
 import type { CapacityAction } from "@/lib/capacity-route";
 import type { CapacityState } from "@/lib/supabase/capacity-billing";
+import { formatCount } from "@/lib/format";
 import { plural } from "@/lib/plural";
 import { formatCents } from "@/lib/team-pricing";
 import { FieldControl } from "@/components/ui/field";
 
 /** Page overage maximums offered, in thousands of pages ($10 each). */
 const OVERAGE_MAX_OPTIONS = [2, 5, 10, 25, 50, 100];
-
-function pages(count: number): string {
-  return count.toLocaleString("en-US");
-}
 
 /**
  * Parsed attachment pages: what the plan includes this month and what is
@@ -149,12 +146,12 @@ export function ParsedPagesPanel({
           hint={state.periodEnd ? `Until ${longDate(state.periodEnd)}` : undefined}
         >
           <p className="text-sm">
-            <span className="font-medium">{pages(state.used)}</span> of {pages(allowance)} pages
-            used
+            <span className="font-medium">{formatCount(state.used)}</span> of{" "}
+            {formatCount(allowance)} pages used
             {state.blockRequests > 0 && (
               <span className="text-muted-foreground">
                 {" "}
-                ({pages(state.blockRequests)} from monthly blocks)
+                ({formatCount(state.blockRequests)} from monthly blocks)
               </span>
             )}
           </p>
@@ -167,7 +164,7 @@ export function ParsedPagesPanel({
             <p className="text-xs text-muted-foreground mt-1">
               Overage: {/* 0 once turned off, while it still bills what was used. */}
               {state.overage.maxRequests > 0
-                ? `${pages(state.overage.usedRequests)} of up to ${plural(state.overage.maxRequests, "page")}`
+                ? `${formatCount(state.overage.usedRequests)} of up to ${plural(state.overage.maxRequests, "page")}`
                 : plural(state.overage.usedRequests, "page")}{" "}
               this period, at {formatCents(PAGE_OVERAGE_CENTS * 100)} per 100 pages.
             </p>
@@ -232,7 +229,7 @@ export function ParsedPagesPanel({
             </div>
             {state.blocks?.cancelAtPeriodEnd && (
               <p className="text-xs text-muted-foreground mt-1">
-                {pages(state.blocks.units * BLOCK_PAGES)} pages a month until {renewal}, not
+                {formatCount(state.blocks.units * BLOCK_PAGES)} pages a month until {renewal}, not
                 renewed.
               </p>
             )}
@@ -240,7 +237,7 @@ export function ParsedPagesPanel({
               state.blocks?.pendingUnits !== undefined &&
               state.blocks.pendingUnits !== state.blocks.units && (
                 <p className="text-xs text-muted-foreground mt-1">
-                  {pages(state.blocks.pendingUnits * BLOCK_PAGES)} pages from the renewal.
+                  {formatCount(state.blocks.pendingUnits * BLOCK_PAGES)} pages from the renewal.
                 </p>
               )}
           </PanelRow>
@@ -300,7 +297,7 @@ export function ParsedPagesPanel({
                     .sort((a, b) => a - b)
                     .map((thousands) => (
                       <option key={thousands} value={String(thousands)}>
-                        Up to {pages(thousands * BLOCK_PAGES)} pages (
+                        Up to {formatCount(thousands * BLOCK_PAGES)} pages (
                         {formatCents(thousands * BLOCK_PAGES * PAGE_OVERAGE_CENTS)})
                       </option>
                     ))}
@@ -322,7 +319,7 @@ export function ParsedPagesPanel({
               </>
             ) : (
               <span className="text-sm text-muted-foreground">
-                Up to {pages(overage.maxRequests)} pages (
+                Up to {formatCount(overage.maxRequests)} pages (
                 {formatCents(overage.maxRequests * PAGE_OVERAGE_CENTS)})
               </span>
             )}

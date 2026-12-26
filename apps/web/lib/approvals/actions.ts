@@ -1,4 +1,5 @@
 import { createAdminClient } from "@/lib/supabase/admin";
+import { longDateUtc } from "@/lib/dates";
 import { recordBillingAttention } from "@/lib/billing/attention";
 import type { Json } from "@/lib/supabase/database";
 import {
@@ -793,13 +794,7 @@ interface BillingParams extends BillingChangeRequest {
 }
 
 function longDay(isoTime: string | null | undefined): string {
-  if (!isoTime) return "the end of the period";
-  return new Date(isoTime).toLocaleDateString("en-US", {
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-    timeZone: "UTC",
-  });
+  return isoTime ? longDateUtc(isoTime) : "the end of the period";
 }
 
 function chargeWords(quote: BillingQuote): string {

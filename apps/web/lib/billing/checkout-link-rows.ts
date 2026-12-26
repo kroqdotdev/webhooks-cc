@@ -201,7 +201,7 @@ async function forgetUndoneSession(checkoutId: string): Promise<void> {
     .eq("status", "superseded");
   if (error) throw error;
   for (const row of rows ?? []) {
-    const previous = row.previous_checkout_ids ?? [];
+    const previous = row.previous_checkout_ids;
     const { error: writeError } = await admin
       .from("billing_checkouts")
       .update({ previous_checkout_ids: previous.filter((id) => id !== checkoutId) })

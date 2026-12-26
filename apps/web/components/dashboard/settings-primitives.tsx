@@ -370,7 +370,7 @@ export function Segmented<T extends string>({
           <Radio
             key={option.value}
             value={option.value}
-            // Picking the option already picked still reports it, as before
+            // Picking the option already picked still reports it
             // (a template choice refills an emptied body).
             onClick={checked ? () => onChange(option.value) : undefined}
             className={cn(
