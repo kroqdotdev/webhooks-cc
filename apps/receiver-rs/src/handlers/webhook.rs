@@ -982,7 +982,10 @@ async fn capture(
     };
     let (body, place) = match state.bodies.read(account, head, &mut body).await {
         Ok((body, place)) => (body, std::sync::Arc::new(place)),
-        Err(Unread::Refused(response)) => return response,
+        Err(Unread::Refused(response)) => {
+            state.bodies.discard(body, (uri, headers)).await;
+            return response;
+        }
         Err(Unread::Later(kind)) => {
             state.bodies.discard(body, (uri, headers)).await;
             return busy_response(&slug, &limit_key, kind);
@@ -2210,8 +2213,8 @@ mod tests {
         state.pool = sqlx::PgPool::connect_lazy(&database).unwrap();
         state.capture_limiter.remember("known", "user:1");
         let routes = axum::routing::any(handle_webhook_no_path);
-        let app = capture_routes(routes.clone(), routes)
-            .layer(tower_http::limit::RequestBodyLimitLayer::new(1 << 20))
+        let app = capture_routes(routes.clone(), routes);
+        let app = crate::handlers::bodies::limited(app, state.bodies.clone(), 1 << 20)
             .with_state(state.clone());
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -2661,16 +2664,23 @@ mod tests {
     #[tokio::test]
     async fn a_body_over_the_limit_gets_a_413_however_it_is_sent() {
         let (address, state, _silent) = served().await;
-        let chunk = format!("{:x}\r\n{}\r\n", 1 << 19, "a".repeat(1 << 19));
-        let post = "POST /w/known HTTP/1.1\r\n";
+        let body = "a".repeat(3 << 20);
+        let post = "POST /w/known HTTP/1.1\r\nhost: a\r\n";
+        let chunked = "transfer-encoding: chunked";
         for request in [
-            format!("{post}content-length: 1048577\r\n\r\n"),
-            format!("{post}transfer-encoding: chunked\r\n\r\n{chunk}{chunk}{chunk}"),
+            format!("{post}content-length: {}\r\n\r\n{body}", body.len()),
+            format!(
+                "{post}{chunked}\r\n\r\n{:x}\r\n{body}\r\n0\r\n\r\n",
+                body.len()
+            ),
         ] {
-            let mut sender = send(address, &request).await;
-            let mut start = [0; 12];
-            sender.read_exact(&mut start).await.unwrap();
-            assert_eq!(&start, b"HTTP/1.1 413");
+            // The second is only answered when all of the first was read.
+            let mut sender = send(address, &request.repeat(2)).await;
+            sender
+                .write_all(b"GET /w/not.a.slug HTTP/1.1\r\nconnection: close\r\n\r\n")
+                .await
+                .unwrap();
+            assert_eq!(answer(&mut sender).await.matches("http/1.1 413").count(), 2);
         }
         assert_eq!(state.bodies.arrived(), 0);
     }

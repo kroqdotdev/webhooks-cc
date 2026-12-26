@@ -9,12 +9,16 @@ use std::net::Ipv6Addr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::body::{BodyDataStream, Bytes};
+use axum::Router;
+use axum::body::{BodyDataStream, Bytes, HttpBody};
+use axum::extract::{Request, State};
 use axum::http::StatusCode;
+use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use futures_util::StreamExt;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::{Instant, timeout};
+use tower_http::limit::RequestBodyLimitLayer;
 
 use super::capture_limiter::{CaptureLimiter, CapturePermit};
 use super::room::{Place, Room};
@@ -213,10 +217,35 @@ impl Bodies {
     pub async fn discard(&self, mut body: BodyDataStream, kept: impl Sized) {
         drop(kept);
         if let Ok(_turn) = self.discards.try_acquire() {
-            let rest = async { while let Some(Ok(_)) = body.next().await {} };
+            // Past the size limit every piece that arrives is an error.
+            let rest = async { while body.next().await.is_some() {} };
             let _ = timeout(DISCARD_TIME, rest).await;
         }
     }
+}
+
+/// Answers a body over `most` bytes with a 413, and one that says it is that
+/// long before any of it is kept.
+pub fn limited<S>(routes: Router<S>, bodies: Arc<Bodies>, most: usize) -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    routes
+        .layer(RequestBodyLimitLayer::new(most))
+        .layer(from_fn_with_state((bodies, most as u64), refuse_over))
+}
+
+async fn refuse_over(
+    State((bodies, most)): State<(Arc<Bodies>, u64)>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if request.body().size_hint().lower() <= most {
+        return next.run(request).await;
+    }
+    let (head, body) = request.into_parts();
+    bodies.discard(body.into_data_stream(), head).await;
+    (StatusCode::PAYLOAD_TOO_LARGE, "length limit exceeded").into_response()
 }
 
 /// Who an address counts as. One sender can have a whole /64 of IPv6.
