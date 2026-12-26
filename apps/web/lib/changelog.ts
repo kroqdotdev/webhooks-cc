@@ -30,11 +30,11 @@ export const TRACK_LABELS: Record<ChangelogTrack, string> = {
 const RELEASE = release as { version: string | null; entries: ChangelogEntry[] };
 
 export const APP_VERSION: string = RELEASE.version ?? "dev";
-export const CLI_VERSION = "1.23.0";
-export const SDK_VERSION = "1.37.0";
-export const PYTHON_SDK_VERSION = "0.14.1";
-export const GO_SDK_VERSION = "0.14.0";
-export const MCP_VERSION = "2.8.1";
+export const CLI_VERSION = "1.24.0";
+export const SDK_VERSION = "1.38.0";
+export const PYTHON_SDK_VERSION = "0.15.0";
+export const GO_SDK_VERSION = "0.15.0";
+export const MCP_VERSION = "2.9.0";
 
 export const CHANGELOG: ChangelogEntry[] = [
   ...RELEASE.entries,
@@ -2145,6 +2145,31 @@ export const CHANGELOG: ChangelogEntry[] = [
 
   // ─── CLI ────────────────────────────────────────────────────────────
   {
+    version: "1.24.0",
+    date: "2026-12-26",
+    title: "whk reports failures it hid, and keeps the query string",
+    track: "cli",
+    items: [
+      "`whk create` exits with 1 when the endpoint was created but its signature settings were not saved. It names the endpoint and says how to finish, and never says to run it again",
+      "`--signing-header` sets the header that `--signing-provider generic-hmac` needs. `WHK_SIGNING_SECRET` is read only with `--signing-provider`, so a plain `whk create` works while it is set",
+      "`whk replay` and `whk requests export` keep the query string. Exports leave captured emails out, because neither format can hold one",
+      "A captured path with `#`, `?` or a space is replayed, tunneled and exported to the right address, and `..` parts are dropped, so a path cannot leave the address given with `--to`",
+      "An exported curl command quotes the method and turns off curl's URL ranges, so pasting it runs only the request",
+      "`whk send-to` sends the method in capitals, refuses one that is not an HTTP method, and prints the status code once",
+      "`--timeout` without a unit is refused before anything is sent, also in the sandbox commands, where `30` meant 30 milliseconds",
+      "`whk sandbox wait` uses the server's clock, so a computer clock that runs ahead no longer misses captures",
+      "`whk requests get` shows a JSON body exactly as it was sent, long numbers included, and a path with an encoded line break stays on one line",
+      "A folder shared with `whk share` keeps the query on a redirect, and a folder with more than 1,000 entries is sorted before it is cut",
+      "When an approval or a checkout is not answered in time, the hint no longer says to run the command again, which would ask a second time",
+      "`whk listen` no longer misses a Ctrl+C that comes while it prints, and stops with status 0 on `SIGTERM`, as `whk tunnel` does",
+      "When your local server does not answer, `whk replay` and `whk send-to` name that server instead of webhooks.cc",
+      "`whk setup` no longer crashes when an environment variable is not valid Unicode",
+      "`whk fields preview` says when every field given has a problem, and `whk teams quote` points to `whk billing seats` and `whk billing plan` for the change",
+      "Sizes of 1 GB and more are shown in GB",
+      '`whk keys create --no-wait` ends its hint with "to see the result", as other commands that ask for approval do',
+    ],
+  },
+  {
     version: "1.23.0",
     date: "2026-12-25",
     title: "Share a Folder or a File",
@@ -2634,6 +2659,29 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
 
   // ─── SDK ────────────────────────────────────────────────────────────
+  {
+    version: "1.38.0",
+    date: "2026-12-26",
+    title: "Steadier waits and sandboxes, and exports that keep the query",
+    track: "sdk",
+    items: [
+      "Requests carry `queryRaw`, the query string as it was sent (up to 8,192 characters), also from a live stream. cURL and HAR exports use it, so `?id=1&id=2` keeps both values",
+      "A cURL command from `requests.export()` sends a body that starts with `@` as it is, instead of making curl read a file",
+      "`captureDuring` starts its timeout after your action, so a slow action no longer leaves it without time to look",
+      "`WebhooksCC.sandbox()` returns the new sandbox, with its claim token, even when its first token could not be had. The first call asks for the token again and throws the server's error if it still fails",
+      "A wait in a sandbox ends at once with an `AgentAuthError` (`invalid_grant`) when the sandbox was claimed or revoked, instead of waiting out its timeout",
+      "`sandbox.waitForClaim()` repeats a poll that fails on the network or with a 5xx, up to five times in a row, and waits out a 429 as Retry-After asks",
+      "When the server is too busy to renew an agent's token, the call throws a `RateLimitError`, or keeps the 5xx status, instead of an `UnauthorizedError`; waits and streams go on",
+      "Live request streams and file downloads renew an expired agent token",
+      "A wait that ends after 10,000 checks says so, instead of saying it waited its full timeout",
+      "A call with its own time limit is no longer retried after a network error, so it ends within that limit",
+      "In the CommonJS build, `createTestEndpoint` waits out a rate limit, as the ES module build does",
+      "The `timestamp` option sets the dates inside every signed sample and SendGrid's, reaches the Mailgun, Linear and SendGrid samples, and PayPal takes a timestamp of 0",
+      "Unsubscribe, preferences and help links left out of an email's HTML because of their label are left out of its plain text part too",
+      "SendGrid and Mailgun forms given as text keep a file's byte order mark, a form field named `constructor` or `toString` reads as text, and a stream event name without data no longer carries over to the next event",
+      "The types' comments for waits, `queryRaw` and `waitForClaim` say how they behave",
+    ],
+  },
   {
     version: "1.37.0",
     date: "2026-12-26",
@@ -3246,6 +3294,33 @@ export const CHANGELOG: ChangelogEntry[] = [
 
   // ─── Python SDK ─────────────────────────────────────────────────────
   {
+    version: "0.15.0",
+    date: "2026-12-26",
+    title: "Steadier waits, a faster pytest start and the raw query",
+    track: "python",
+    items: [
+      "Can change your code: when the token endpoint limits a sandbox's requests, `RateLimitError` is raised instead of `AgentAuthError`, so code that catches only the second needs the first too",
+      "Can change your code: `webhooks_cc.pytest_plugin` no longer has the SDK names it happened to import (`WebhooksCC`, `RateLimitError`, `Endpoint`, `temporary_endpoint`). Import them from `webhooks_cc`",
+      "With the package installed, a pytest run whose tests do not use the SDK starts 0.1 to 0.2 seconds sooner, because the fixtures load the SDK only when a test asks for them",
+      "Requests carry `query_raw`, the query string as it was sent (up to 8,192 characters), with repeated parameters and their encoding, also from a stream",
+      "`create_sandbox()` returns the new sandbox, with its claim token, even when its first token could not be had. The first call asks for the token again and raises the server's error if it still fails",
+      "Agent calls, sandbox calls and streams never follow a redirect, also with an `http_client` that would, so the agent's credentials never go to another address",
+      "Waits and streams of a connected agent go on through a short failure of the token endpoint; a refused token still ends them at once",
+      "`subscribe()` raises an error when the server answers with a redirect, instead of ending quietly",
+      "`capture_during` starts its timeout after your action, so a slow action no longer leaves it without time to look",
+      "`wait_for_claim` repeats a poll that fails on the network or with a 5xx, up to five times in a row, and waits out a 429 as Retry-After asks",
+      "A wait that ends after 10,000 checks reports the time it really waited",
+      "Half an emoji, a number with hundreds of digits or a very deeply nested body no longer raises an error in signing, signature checks or the body matchers",
+      "`Request.json()` gives `None` for `NaN` and `Infinity`, which are not JSON",
+      "On Python 3.10, every checkout link's expiry time can be read",
+      "The `timestamp` option sets the dates inside every signed sample and SendGrid's, and PayPal takes a timestamp of 0",
+      "`endpoints.send()` raises `ValueError` for a `webhook_url` that is not http or https, and an empty method means POST, as in the Go SDK",
+      "The docs say an email field's pattern can be 300 characters, and that preview data counts both ways",
+      "pytest-webhooks-cc 0.2.0 works with this SDK and older ones. pytest-webhooks-cc 0.1.0 works with SDK 0.15.0 too, but no longer prints its line saying tests were skipped for want of an API key, so update both together",
+      "pytest-webhooks-cc 0.2.0: when `WHK_API_KEY` holds only spaces, the run says that this is why the tests were skipped",
+    ],
+  },
+  {
     version: "0.14.1",
     date: "2026-12-26",
     title: "Earlier API Key Checks",
@@ -3483,6 +3558,23 @@ export const CHANGELOG: ChangelogEntry[] = [
 
   // ─── Go SDK ─────────────────────────────────────────────────────────
   {
+    version: "0.15.0",
+    date: "2026-12-26",
+    title: "Deep bodies, steadier sandboxes and the raw query",
+    track: "go",
+    items: [
+      "A webhook body with millions of nested brackets no longer ends the program when its Mailgun or Adyen signature is checked",
+      "Requests carry `QueryRaw`, the query string as it was sent (up to 8,192 characters), with repeated parameters and their encoding, also from a stream",
+      "`NewSandbox` returns the new sandbox, with its claim token, even when its first token could not be had. The first call asks for the token again and returns the server's error if it still fails",
+      "A sandbox wait's retries end with the wait, so a 300 ms wait no longer takes seconds",
+      "`CaptureDuring` starts its timeout after your action, so a slow action no longer leaves it without time to look",
+      "A wait that ends after 10,000 checks reports the time it really waited",
+      "Form text without a percent sign no longer keeps bytes that are not valid UTF-8",
+      "The `Timestamp` option sets the dates inside every signed sample and SendGrid's",
+      "The docs say an email field's pattern can be 300 characters, and that preview data counts both ways",
+    ],
+  },
+  {
     version: "0.14.0",
     date: "2026-12-26",
     title: "Waits Without Polling and Signature Age Limits",
@@ -3683,6 +3775,28 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
 
   // ─── MCP ────────────────────────────────────────────────────────────
+  {
+    version: "2.9.0",
+    date: "2026-12-26",
+    title: "Readable long answers and sandbox connections that hold",
+    track: "mcp",
+    items: [
+      "No tool returns broken JSON when its answer is too long: the longest texts are cut first and marked, and lists lose their last entries only when that is not enough",
+      "`get_request`, `wait_for_request` and `search_requests` show a large body as far as there is room; in the sandbox, a cut request says where to get all of it",
+      "`wait_for_requests` keeps its first request when that one alone is too long",
+      "Without an API key, a sandbox that ended early, because a person connected it or it was revoked, no longer blocks the sandbox tools until a restart: the next `create_endpoint` starts a new one",
+      "A connection the person approved is no longer lost to a new sandbox, the old one expiring or a passing error. When the person approved already, `connect_account` says to call `wait_for_connection` to finish it",
+      "`connect_account` calls made at the same time run one after the other",
+      "`wait_for_connection` says when the endpoints of the current sandbox did not move to the account",
+      "`setup vscode`, `setup cursor` and `setup claude-desktop` leave a config file with comments or a trailing comma as it is, and print the entry to add",
+      "`test_forwarding` refuses a `requestId` without a `destinationId`, instead of sending another request",
+      "`verify_signature` asks for the provider when a secret comes without one",
+      "When shared data is used up, `list_shares` and `share_port` offer a larger plan only where there is one",
+      "The request inspector says when a body is binary and how large it is, and keeps text in another encoding readable",
+      "`list_shares` and `share_port` give each hint once, in tool names. With nothing to say, `list_shares` returns an empty `hints` list",
+      "A target URL that is not a URL gets one error message instead of two",
+    ],
+  },
   {
     version: "2.8.1",
     date: "2026-12-26",
