@@ -1,0 +1,494 @@
+{
+  "version": 1,
+  "description": "Regular expressions of response rules. The web app saves a pattern only when `accepted` is true, and the receiver runs every one of those: it searches a text of `matches` with success and one of `misses` without. With `inLongTexts`, it also finds the first of `matches` behind any text, however long, and nothing in that text alone. Written by hand; read by apps/web/lib/rules.test.ts and apps/receiver-rs/src/handlers/patterns.rs.",
+  "vectors": [
+    {
+      "pattern": "^\\w{1,30}$",
+      "accepted": true,
+      "matches": ["order_12"],
+      "misses": ["é", "a b", ""]
+    },
+    {
+      "pattern": "^[\\w.-]{1,64}$",
+      "accepted": true,
+      "matches": ["a.b-c_1"],
+      "misses": ["æ", "a/b"]
+    },
+    {
+      "pattern": "^\\W$",
+      "accepted": true,
+      "matches": ["é", "-"],
+      "misses": ["a", "_"]
+    },
+    {
+      "pattern": "\\d{3}",
+      "accepted": true,
+      "matches": ["a123"],
+      "misses": ["12", "१२३"]
+    },
+    {
+      "pattern": "^\\D$",
+      "accepted": true,
+      "matches": ["१"],
+      "misses": ["1"]
+    },
+    {
+      "pattern": "^\\s$",
+      "accepted": true,
+      "matches": [" ", "\n"],
+      "misses": [" ", "\u000b"]
+    },
+    {
+      "pattern": "^\\S+$",
+      "accepted": true,
+      "matches": ["a b"],
+      "misses": ["a b"]
+    },
+    {
+      "pattern": "\\border\\b",
+      "accepted": true,
+      "matches": ["an order.", "éorderé"],
+      "misses": ["reorder", "order_1"]
+    },
+    {
+      "pattern": "^[^\\w]$",
+      "accepted": true,
+      "matches": ["é"],
+      "misses": ["a"]
+    },
+    {
+      "pattern": "^[\\d-]+$",
+      "accepted": true,
+      "matches": ["12-3"],
+      "misses": ["1a"]
+    },
+    {
+      "pattern": "(?i)^bearer [a-z0-9._-]+$",
+      "accepted": true,
+      "matches": ["Bearer a.B-c"],
+      "misses": ["Basic a"]
+    },
+    {
+      "pattern": "\"amount\":\\s*\\d{4,}",
+      "accepted": true,
+      "matches": ["{\"amount\": 4200}"],
+      "misses": ["{\"amount\": 42}"]
+    },
+    {
+      "pattern": "^[^@\\s]+@[^@\\s]+\\.[a-z]{2,}$",
+      "accepted": true,
+      "matches": ["a@example.com", "æ@example.dk"],
+      "misses": ["a@example"]
+    },
+    {
+      "pattern": "^\\d{1,3}(\\.\\d{1,3}){3}$",
+      "accepted": true,
+      "matches": ["10.0.0.1"],
+      "misses": ["10.0.0"]
+    },
+    {
+      "pattern": "^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$",
+      "accepted": true,
+      "matches": ["123e4567-e89b-12d3-a456-426614174000"],
+      "misses": ["123e4567"]
+    },
+    {
+      "pattern": "^.{1,90}$",
+      "accepted": true,
+      "matches": [
+        "ææææææææææææææææææææææææææææææææææææææææææææææææææææææææææææææææææææææææææææææææææææææææææ"
+      ],
+      "misses": [
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+    },
+    {
+      "pattern": "^[a-zæøå ]{1,60}$",
+      "accepted": true,
+      "matches": ["blå bær"],
+      "misses": ["Blå"]
+    },
+    {
+      "pattern": "^\\pL+$",
+      "accepted": true,
+      "matches": ["Åse中"],
+      "misses": ["a1"]
+    },
+    {
+      "pattern": "^\\p{L}+ \\p{L}+$",
+      "accepted": true,
+      "matches": ["Ada Lovelace"],
+      "misses": ["Ada"]
+    },
+    {
+      "pattern": "^\\p{Greek}{1,20}$",
+      "accepted": true,
+      "matches": ["αβγ"],
+      "misses": ["abc"]
+    },
+    {
+      "pattern": "[[:alpha:]]{3}",
+      "accepted": true,
+      "matches": ["abc"],
+      "misses": ["ab1"]
+    },
+    {
+      "pattern": "^[\\[\\]{}]\\{$",
+      "accepted": true,
+      "matches": ["[{"],
+      "misses": ["a{"]
+    },
+    {
+      "pattern": "^[a&-]$",
+      "accepted": true,
+      "matches": ["&", "-"],
+      "misses": ["b"]
+    },
+    {
+      "pattern": "^\\x41\\x{4e2d}$",
+      "accepted": true,
+      "matches": ["A中"],
+      "misses": ["A"]
+    },
+    {
+      "pattern": "^(?P<kind>order|refund)\\.(?:paid|failed)$",
+      "accepted": true,
+      "matches": ["refund.failed"],
+      "misses": ["order.sent"]
+    },
+    {
+      "pattern": "(?s)^a.b$",
+      "accepted": true,
+      "matches": ["a\nb"],
+      "misses": ["ab"]
+    },
+    {
+      "pattern": "(?m)^two$",
+      "accepted": true,
+      "matches": ["one\ntwo"],
+      "misses": ["one two"]
+    },
+    {
+      "pattern": "\\B|\\D{2}",
+      "accepted": true,
+      "matches": ["0😀Z"],
+      "misses": ["0"]
+    },
+    {
+      "pattern": "^$",
+      "accepted": true,
+      "matches": [""],
+      "misses": ["a"]
+    },
+    {
+      "pattern": "^\\p{Lu}\\p{L}+ \\p{Lu}\\p{L}+$",
+      "accepted": true,
+      "matches": ["Åse Ørsted"],
+      "misses": ["Åse ørsted", "Åse"]
+    },
+    {
+      "pattern": "^[^\\S]$",
+      "accepted": true,
+      "matches": ["\t", "\f"],
+      "misses": ["\u000b", " "]
+    },
+    {
+      "pattern": "(?i)^[k\\s]\\W$",
+      "accepted": true,
+      "matches": ["K-", "Ké"],
+      "misses": ["Kk"]
+    },
+    {
+      "pattern": "(?i)^straße[à-þ]$",
+      "accepted": true,
+      "matches": ["STRAßEÉ"],
+      "misses": ["straßeß"]
+    },
+    {
+      "pattern": "order\\.paid",
+      "accepted": true,
+      "matches": ["order.paid"],
+      "inLongTexts": true
+    },
+    {
+      "pattern": "(?i)refund",
+      "accepted": true,
+      "matches": ["ReFund"],
+      "inLongTexts": true
+    },
+    {
+      "pattern": "\\border\\.(paid|refunded)\\b",
+      "accepted": true,
+      "matches": ["order.refunded"],
+      "inLongTexts": true
+    },
+    {
+      "pattern": "\"type\":\\s*\"charge\\.(succeeded|failed)\"",
+      "accepted": true,
+      "matches": ["\"type\":\"charge.failed\""],
+      "inLongTexts": true
+    },
+    {
+      "pattern": "\"status\"\\s*:\\s*\"(active|past_due)\"",
+      "accepted": true,
+      "matches": ["\"status\": \"past_due\""],
+      "inLongTexts": true
+    },
+    {
+      "pattern": "[a-z0-9._%+-]+@acme\\.example",
+      "accepted": true,
+      "matches": ["jo.b+x@acme.example"],
+      "inLongTexts": true
+    },
+    {
+      "pattern": "(?i)\\b[a-z0-9._%+-]+@[a-z0-9.-]+\\.example\\b",
+      "accepted": true,
+      "matches": ["Jo@acme.example"],
+      "inLongTexts": true
+    },
+    {
+      "pattern": "(?i)invoice.{0,80}(overdue|unpaid)",
+      "accepted": true,
+      "matches": ["Invoice 88 is UNPAID"],
+      "inLongTexts": true
+    },
+    {
+      "pattern": "(?i)\\b(urgent|asap)\\b",
+      "accepted": true,
+      "matches": ["ASAP"],
+      "inLongTexts": true
+    },
+    {
+      "pattern": "(?s)BEGIN.*END",
+      "accepted": true,
+      "matches": ["BEGIN x\ny END"],
+      "inLongTexts": true
+    },
+    {
+      "pattern": "\\b\\d{1,3}(\\.\\d{1,3}){3}\\b",
+      "accepted": true,
+      "matches": ["10.0.12.3"],
+      "inLongTexts": true
+    },
+    {
+      "pattern": "[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}",
+      "accepted": true,
+      "matches": ["123e4567-e89b-12d3-a456-426614174000"],
+      "inLongTexts": true
+    },
+    {
+      "pattern": "\\b[A-Z]{2}\\d{6,10}\\b",
+      "accepted": true,
+      "matches": ["DK12345678"],
+      "inLongTexts": true
+    },
+    {
+      "pattern": "\\+45 ?\\d{2} ?\\d{2} ?\\d{2} ?\\d{2}",
+      "accepted": true,
+      "matches": ["+45 12 34 56 78"],
+      "inLongTexts": true
+    },
+    {
+      "pattern": "\\b\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}",
+      "accepted": true,
+      "matches": ["2026-12-26T10:11"],
+      "inLongTexts": true
+    },
+    {
+      "pattern": "\\b(?:\\d[ -]?){13,16}\\b",
+      "accepted": true,
+      "matches": ["4242 4242 4242 4242"],
+      "inLongTexts": true
+    },
+    {
+      "pattern": "\\p{L}+ \\p{L}+ A/S",
+      "accepted": true,
+      "matches": ["Ørsted Vind A/S"],
+      "inLongTexts": true
+    },
+    {
+      "pattern": "[\\p{L}\\d]+-\\d{5}",
+      "accepted": true,
+      "matches": ["ordre-12345"],
+      "inLongTexts": true
+    },
+    {
+      "pattern": "https?://[^\\s\\\"]+/checkout/\\w+",
+      "accepted": true,
+      "matches": ["https://x.test/a/checkout/9"],
+      "inLongTexts": true
+    },
+    {
+      "pattern": "(?i)https?://\\S+\\.(png|jpe?g|gif)\\b",
+      "accepted": true,
+      "matches": ["http://x.test/a.JPG"],
+      "inLongTexts": true
+    },
+    {
+      "pattern": "#\\d{5,}",
+      "accepted": true,
+      "matches": ["#123456"],
+      "inLongTexts": true
+    },
+    {
+      "pattern": "(?i)order\\s*(no|number|#)\\.?:?\\s*\\d+",
+      "accepted": true,
+      "matches": ["Order no.: 55"],
+      "inLongTexts": true
+    },
+    {
+      "pattern": "\"email\":\"[^\"]+@(acme|example)\\.com\"",
+      "accepted": true,
+      "matches": ["\"email\":\"a@acme.com\""],
+      "inLongTexts": true
+    },
+    {
+      "pattern": "\"(first|last)_name\":\"[^\"]{1,40}\"",
+      "accepted": true,
+      "matches": ["\"first_name\":\"Bo\""],
+      "inLongTexts": true
+    },
+    {
+      "pattern": "\"event\":\"(push|pull_request)\".{0,50}\"ref\":\"refs/heads/main\"",
+      "accepted": true,
+      "matches": ["\"event\":\"push\",\"a\":1,\"ref\":\"refs/heads/main\""],
+      "inLongTexts": true
+    },
+    {
+      "pattern": "(?i)total:?\\s+(dkk|eur|usd)\\s*[\\d.,]+",
+      "accepted": true,
+      "matches": ["Total: DKK 1.200,50"],
+      "inLongTexts": true
+    },
+    {
+      "pattern": "\\d+(\\.\\d{3})*,\\d{2} kr",
+      "accepted": true,
+      "matches": ["1.200,50 kr"],
+      "inLongTexts": true
+    },
+    {
+      "pattern": "[^\\x00-\\x7f]{3}",
+      "accepted": true,
+      "matches": ["日本語"],
+      "inLongTexts": true
+    },
+    {
+      "pattern": "\\$\\{[^}]*\\}",
+      "accepted": true,
+      "matches": ["${x}"],
+      "inLongTexts": true
+    },
+    {
+      "pattern": "(\\w+\\.){3}\\w+\\.dk",
+      "accepted": true,
+      "matches": ["a.b.c.d.dk"],
+      "inLongTexts": true
+    },
+    {
+      "pattern": "(?i)(fail|error|exception).{0,50}(timeout|timed out)",
+      "accepted": true,
+      "matches": ["Error: request Timed out"],
+      "inLongTexts": true
+    },
+    {
+      "pattern": "\\s{3,}\\S",
+      "accepted": true,
+      "matches": ["   x"],
+      "inLongTexts": true
+    },
+    {
+      "pattern": "(?m)^ref: .+$",
+      "accepted": true,
+      "matches": ["ref: 12"],
+      "inLongTexts": true
+    },
+    {
+      "pattern": "^\\p{L}\\p{L}\\p{L}\\p{L}?$",
+      "accepted": true,
+      "matches": ["Åse", "løgn"],
+      "misses": ["bo", "a1b"]
+    },
+    {
+      "pattern": "(?i)[æøå]{40}$",
+      "accepted": true,
+      "matches": ["ÆØåæÆØåæÆØåæÆØåæÆØåæÆØåæÆØåæÆØåæÆØåæÆØåæ"],
+      "misses": ["æææææææææææææææææææææææææææææææææææææææ"]
+    },
+    {
+      "pattern": "^\\p{L}{2,20}$",
+      "accepted": false
+    },
+    {
+      "pattern": "[ab]{201}",
+      "accepted": false
+    },
+    {
+      "pattern": "(",
+      "accepted": false
+    },
+    {
+      "pattern": "(?<=a)b",
+      "accepted": false
+    },
+    {
+      "pattern": "(a)\\1",
+      "accepted": false
+    },
+    {
+      "pattern": "\\Q.*\\E",
+      "accepted": false
+    },
+    {
+      "pattern": "\\C",
+      "accepted": false
+    },
+    {
+      "pattern": "\\101",
+      "accepted": false
+    },
+    {
+      "pattern": "\\<b",
+      "accepted": false
+    },
+    {
+      "pattern": "\\p{^Greek}",
+      "accepted": false
+    },
+    {
+      "pattern": "a{",
+      "accepted": false
+    },
+    {
+      "pattern": "{a}",
+      "accepted": false
+    },
+    {
+      "pattern": "[[]",
+      "accepted": false
+    },
+    {
+      "pattern": "[a&&b]",
+      "accepted": false
+    },
+    {
+      "pattern": "[a--]",
+      "accepted": false
+    },
+    {
+      "pattern": "x(?i)+",
+      "accepted": false
+    },
+    {
+      "pattern": "(paid(?i){2}|order)",
+      "accepted": false
+    },
+    {
+      "pattern": "[]-a]",
+      "accepted": false
+    },
+    {
+      "pattern": "[\\w-.]",
+      "accepted": false
+    }
+  ]
+}

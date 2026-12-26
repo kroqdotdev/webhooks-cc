@@ -6,6 +6,7 @@ pub mod held_answers;
 pub mod live;
 pub mod log_throttle;
 pub mod network_blocks;
+pub mod patterns;
 pub mod placeholders;
 pub mod room;
 pub mod rules;

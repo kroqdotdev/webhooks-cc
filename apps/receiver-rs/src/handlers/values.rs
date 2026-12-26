@@ -1,24 +1,22 @@
 //! What response rules and placeholders share: dot paths into the body, the
 //! body read as JSON or form fields, values written as text the way
-//! JavaScript writes them, and a cache of compiled regular expressions.
+//! JavaScript writes them, and globs as regular expressions.
 //!
 //! The SDK's `rules.ts` is the reference (the forwarding worker and the
 //! dashboard use it); the vectors in `packages/sdk/conformance/rules.json`
 //! and `placeholders.json` pin both.
 
-use regex::{Regex, RegexBuilder};
+#[cfg(test)]
+use super::patterns::Found;
+use super::patterns::Searches;
 use serde_json::{Map, Number, Value};
 use std::borrow::Cow;
-use std::cell::{OnceCell, RefCell};
+use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::ops::Range;
-use std::sync::Arc;
 
 /// Longest glob or regular expression a rule may use.
 pub(crate) const MAX_PATTERN_CHARS: usize = 500;
-
-/// Compiled patterns kept per worker thread; the cache empties when full.
-const REGEX_CACHE_SIZE: usize = 256;
 
 /// Splits a dot path into keys: `data.items.0.id`, with `["odd.key"]` for a
 /// key holding a dot and `[0]` for an index. Empty segments are skipped.
@@ -149,6 +147,8 @@ pub(crate) struct LazyBody<'a> {
     content_type: Option<&'a str>,
     parsed: OnceCell<Option<Value>>,
     json: OnceCell<BodyJson>,
+    /// The searches for the patterns of the rules.
+    pub(crate) searches: Searches,
 }
 
 /// The parsed body as JSON, and where in it each long array and object is
@@ -162,12 +162,18 @@ struct BodyJson {
 const LONG_JSON_BYTES: usize = 4096;
 
 impl<'a> LazyBody<'a> {
+    #[cfg(test)]
     pub(crate) fn new(body: &'a str, content_type: Option<&'a str>) -> Self {
+        Self::with(body, content_type, Searches::all(Found::new()))
+    }
+
+    pub(crate) fn with(body: &'a str, content_type: Option<&'a str>, searches: Searches) -> Self {
         Self {
             body,
             content_type,
             parsed: OnceCell::new(),
             json: OnceCell::new(),
+            searches,
         }
     }
 
@@ -357,42 +363,13 @@ pub(crate) fn value_to_text(value: &Value) -> String {
     }
 }
 
-thread_local! {
-    static REGEX_CACHE: RefCell<HashMap<String, Option<Arc<Regex>>>> = RefCell::new(HashMap::new());
-}
-
-/// The compiled pattern, or `None` when it is too long or does not compile.
-/// Compiled once per worker thread; the `regex` crate runs in time linear in
-/// the input, so a pattern cannot stall the receiver.
-pub(crate) fn compiled(pattern: &str) -> Option<Arc<Regex>> {
-    if pattern.chars().count() > MAX_PATTERN_CHARS {
-        return None;
-    }
-    compiled_unchecked(pattern)
-}
-
-/// `compiled` without the length check, for sources built from a bounded
-/// glob (which expand to several times the glob's length).
-fn compiled_unchecked(pattern: &str) -> Option<Arc<Regex>> {
-    REGEX_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if let Some(found) = cache.get(pattern) {
-            return found.clone();
-        }
-        if cache.len() >= REGEX_CACHE_SIZE {
-            cache.clear();
-        }
-        let built = RegexBuilder::new(pattern)
-            .size_limit(1 << 20)
-            .dfa_size_limit(1 << 20)
-            .build()
-            .ok()
-            .map(Arc::new);
-        if built.is_none() {
-            tracing::debug!(pattern, "rule pattern does not compile");
-        }
-        cache.insert(pattern.to_string(), built.clone());
-        built
+/// The regular expression of a condition that has one: its own, or what its glob
+/// becomes. `None` when it is too long.
+pub(crate) fn pattern<'v>(op: &str, value: &'v str) -> Option<Cow<'v, str>> {
+    let fits = value.chars().count() <= MAX_PATTERN_CHARS;
+    fits.then(|| match op {
+        "matches" => glob_to_regex(value).into(),
+        _ => value.into(),
     })
 }
 
@@ -417,7 +394,7 @@ pub(crate) fn glob_to_regex(pattern: &str) -> String {
             regex.push_str("[^/]");
             i += 1;
         } else {
-            regex.push_str(&regex::escape(&ch.to_string()));
+            regex.push_str(&regex_syntax::escape(&ch.to_string()));
             i += 1;
         }
     }
@@ -425,17 +402,10 @@ pub(crate) fn glob_to_regex(pattern: &str) -> String {
     regex
 }
 
-/// Whether `input` matches the glob as a whole.
+#[cfg(test)]
 pub(crate) fn glob_match(pattern: &str, input: &str) -> bool {
-    if pattern.chars().count() > MAX_PATTERN_CHARS {
-        return false;
-    }
-    compiled_unchecked(&glob_to_regex(pattern)).is_some_and(|re| re.is_match(input))
-}
-
-/// Whether the pattern finds a match anywhere in `input`.
-pub(crate) fn regex_search(pattern: &str, input: &str) -> bool {
-    compiled(pattern).is_some_and(|re| re.is_match(input))
+    let pattern = self::pattern("matches", pattern);
+    pattern.is_some_and(|pattern| Searches::all(Found::new()).search(&pattern, input))
 }
 
 #[cfg(test)]
@@ -515,16 +485,19 @@ mod tests {
         assert!(glob_match("/a.(b)+", "/a.(b)+"));
         assert!(!glob_match("/a.b", "/axb"));
         // A glob at the length limit matches though its regex is longer.
-        let long = "-*".repeat(MAX_PATTERN_CHARS / 2);
+        let long = format!("{}{}", "-*".repeat(65), "-".repeat(370));
+        assert_eq!(long.len(), MAX_PATTERN_CHARS);
         assert!(glob_to_regex(&long).chars().count() > MAX_PATTERN_CHARS);
-        assert!(glob_match(&long, &"-".repeat(MAX_PATTERN_CHARS / 2)));
-        assert!(!glob_match(&format!("{long}-"), "-"));
+        assert!(glob_match(&long, &"-".repeat(435)));
+        assert!(!glob_match(&format!("{long}-"), &"-".repeat(436)));
     }
 
     #[test]
     fn bad_patterns_never_match() {
-        assert!(!regex_search("(", "("));
-        assert!(!regex_search(&"a".repeat(MAX_PATTERN_CHARS + 1), "a"));
-        assert!(regex_search("(?i)ABC", "xabcx"));
+        let searches = Searches::all(Found::new());
+        assert!(!searches.search("(", "("));
+        assert!(searches.search("(?i)ABC", "xabcx"));
+        assert!(pattern("regex", &"a".repeat(MAX_PATTERN_CHARS)).is_some());
+        assert!(pattern("regex", &"a".repeat(MAX_PATTERN_CHARS + 1)).is_none());
     }
 }
