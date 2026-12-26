@@ -17,11 +17,11 @@ import {
   changeBillingPlan,
   createBillingCheckout,
   keepBillingPlan,
-  planName,
-  PLAN_PRICES,
   type BillingInterval,
   type PaidPlan,
 } from "@/lib/billing-api";
+import { planName } from "@/lib/entitlements";
+import { PLAN_PRICES } from "@/lib/plan-prices";
 import type { AccountProfile } from "@/lib/account-profile";
 import { longDate } from "@/lib/dates";
 

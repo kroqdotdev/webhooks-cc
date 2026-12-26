@@ -4,9 +4,8 @@ import { inTurn, together } from "./together";
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 function gate() {
-  let open = () => {};
-  const passed = new Promise<void>((resolve) => (open = resolve));
-  return { open: () => open(), passed };
+  const { promise: passed, resolve: open } = Promise.withResolvers<void>();
+  return { open, passed };
 }
 
 describe("together", () => {

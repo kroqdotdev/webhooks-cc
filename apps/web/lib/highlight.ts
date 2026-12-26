@@ -7,15 +7,7 @@ import "prismjs/components/prism-javascript";
 import "prismjs/components/prism-typescript";
 import "prismjs/components/prism-python";
 import type { BodyFormat } from "./format";
-
-export function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
+import { escapeHtml } from "@/lib/escape-html";
 
 function getLanguage(format: BodyFormat): "json" | "markup" | "plain" {
   if (format === "json") return "json";
@@ -38,9 +30,7 @@ export function isTooLongToHighlight(body: string, format: BodyFormat): boolean 
 export function highlightBody(body: string, format: BodyFormat): string {
   const language = getLanguage(format);
   if (language === "plain" || isTooLongToHighlight(body, format)) return escapeHtml(body);
-  const grammar = Prism.languages[language];
-  if (!grammar) return escapeHtml(body);
-  return Prism.highlight(body, grammar, language);
+  return Prism.highlight(body, Prism.languages[language], language);
 }
 
 export function getHighlightLanguage(format: BodyFormat): string {
@@ -51,7 +41,5 @@ export function getHighlightLanguage(format: BodyFormat): string {
 
 /** Highlight generated source; the output is escaped HTML. */
 export function highlightCode(code: string, language: "typescript" | "python" | "json"): string {
-  const grammar = Prism.languages[language];
-  if (!grammar) return escapeHtml(code);
-  return Prism.highlight(code, grammar, language);
+  return Prism.highlight(code, Prism.languages[language], language);
 }

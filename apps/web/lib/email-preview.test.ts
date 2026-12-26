@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   buildPreviewDocument,
   countImageReferences,
-  countRemoteImages,
   disarmTags,
   previewPolicy,
 } from "./email-preview";
@@ -68,7 +67,9 @@ describe("disarmTags", () => {
   });
 });
 
-describe("countRemoteImages", () => {
+describe("countImageReferences, remote", () => {
+  const remote = (html: string) => countImageReferences(html).remote;
+
   it("counts img sources, srcset, background attributes and CSS urls", () => {
     const html = [
       '<img src="https://tidewater.app/logo.png">',
@@ -79,25 +80,25 @@ describe("countRemoteImages", () => {
       '<img src="data:image/png;base64,AAAA">',
       '<img src="cid:logo">',
     ].join("");
-    expect(countRemoteImages(html)).toBe(5);
-    expect(countRemoteImages("<p>No images</p>")).toBe(0);
+    expect(remote(html)).toBe(5);
+    expect(remote("<p>No images</p>")).toBe(0);
   });
 
   it("sees through character references and whitespace in a URL", () => {
-    expect(countRemoteImages('<img src="&#104;ttps://tidewater.app/a.png">')).toBe(1);
-    expect(countRemoteImages('<img src="https&colon;//tidewater.app/a.png">')).toBe(1);
-    expect(countRemoteImages('<img src="ht\ntps://tidewater.app/a.png">')).toBe(1);
-    expect(countRemoteImages('<div style="background:u&#114;l(https://x.example/b.png)">')).toBe(1);
+    expect(remote('<img src="&#104;ttps://tidewater.app/a.png">')).toBe(1);
+    expect(remote('<img src="https&colon;//tidewater.app/a.png">')).toBe(1);
+    expect(remote('<img src="ht\ntps://tidewater.app/a.png">')).toBe(1);
+    expect(remote('<div style="background:u&#114;l(https://x.example/b.png)">')).toBe(1);
   });
 
   it("counts anything not plainly embedded, and nothing that is", () => {
     // Relative and odd URLs would still load from somewhere.
-    expect(countRemoteImages('<img src="logo.png">')).toBe(1);
-    expect(countRemoteImages('<img src="  DATA:image/png;base64,AAAA">')).toBe(0);
-    expect(
-      countRemoteImages('<img srcset="data:image/png;base64,AAAA 1x, https://x.example/a.png 2x">')
-    ).toBe(1);
-    expect(countRemoteImages('<rect fill="url(#gradient)">')).toBe(0);
+    expect(remote('<img src="logo.png">')).toBe(1);
+    expect(remote('<img src="  DATA:image/png;base64,AAAA">')).toBe(0);
+    expect(remote('<img srcset="data:image/png;base64,AAAA 1x, https://x.example/a.png 2x">')).toBe(
+      1
+    );
+    expect(remote('<rect fill="url(#gradient)">')).toBe(0);
   });
 });
 

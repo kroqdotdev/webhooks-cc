@@ -8,20 +8,19 @@ import {
   unknownPlaceholders,
   type CompiledTemplate,
 } from "@webhooks-cc/sdk";
-import type { EmailField } from "@webhooks-cc/sdk/email";
 import type { Json } from "@/lib/supabase/database";
 import type { RequestRecord } from "@/lib/supabase/requests";
 import { templateContextFor } from "@/lib/request-context";
 import { inTurns, nextTurn, rest, turnIsOver } from "@/lib/turns";
 
 /**
- * The Google Sheets destination: each captured request (or, from phase 2,
- * each line item) becomes a row. Its settings live in
- * endpoint_destinations.config; each column is a header and a value written
- * with the forwarding placeholders, such as `{{ subject }}` or
- * `{{ fields.order }}`.
+ * The Google Sheets destination: each captured request (or each of its
+ * line items) becomes a row. Its settings live in endpoint_destinations.config;
+ * each column is a header and a value written with the forwarding placeholders,
+ * such as `{{ subject }}` or `{{ fields.order }}`.
  */
 
+export const SPREADSHEET_ID = /^[A-Za-z0-9_-]{20,100}$/;
 export const MAX_COLUMNS = 50;
 const MAX_HEADER_CHARS = 200;
 const MAX_VALUE_CHARS = 1000;
@@ -38,19 +37,9 @@ export interface SheetsConfig {
   spreadsheetId: string;
   /** The tab rows go to. */
   sheet: string;
-  /** "email": a row per request; "line_items": a row per line item (phase 2). */
+  /** "email": a row per request; "line_items": a row per line item. */
   rows: "email" | "line_items";
   columns: SheetsColumn[];
-}
-
-/** The columns a new sheet starts with: when, who, what, and each email field. */
-export function defaultColumns(emailFields: readonly EmailField[] = []): SheetsColumn[] {
-  return [
-    { header: "Received", value: "{{ receivedAt }}" },
-    { header: "From", value: "{{ from.address }}" },
-    { header: "Subject", value: "{{ subject }}" },
-    ...emailFields.map((field) => ({ header: field.name, value: `{{ fields.${field.name} }}` })),
-  ];
 }
 
 /** Checks a config as the API receives it; the config, or what is wrong. */
@@ -65,10 +54,7 @@ export function parseSheetsConfig(
   if (typeof config.connectionId !== "string" || !/^[0-9a-f-]{36}$/i.test(config.connectionId)) {
     return "config.connectionId must be one of your connected Google accounts.";
   }
-  if (
-    typeof config.spreadsheetId !== "string" ||
-    !/^[A-Za-z0-9_-]{20,100}$/.test(config.spreadsheetId)
-  ) {
+  if (typeof config.spreadsheetId !== "string" || !SPREADSHEET_ID.test(config.spreadsheetId)) {
     return "config.spreadsheetId is not a Google Sheets id.";
   }
   const sheet =

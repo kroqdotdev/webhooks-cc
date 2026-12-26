@@ -17,6 +17,7 @@ import { AccountDeletionBillingError } from "@/lib/supabase/account";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { opsBody } from "@/lib/tunnels/ops-request";
 import { isUuid } from "@/lib/uuid";
+import { plural } from "@/lib/plural";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -43,10 +44,6 @@ const AUDIT: Record<string, AuditAction> = {
   lift: "ops.account_suspension_lifted",
   unban: "ops.account_ban_lifted",
 };
-
-function plural(n: number, one: string, many: string): string {
-  return `${n} ${n === 1 ? one : many}`;
-}
 
 /**
  * Staff moderate the account. Every action needs `confirm: true`.
@@ -235,7 +232,7 @@ export async function POST(request: Request, { params }: Params) {
         (result.logged === "unban"
           ? "Ban lifted; its address can sign up again. "
           : "Suspension lifted. ") +
-        `${plural(result.endpoints, "endpoint", "endpoints")} back on; endpoints staff turned off on their own stay off.`;
+        `${plural(result.endpoints, "endpoint")} back on; endpoints staff turned off on their own stay off.`;
     } else if (result.logged === "change") {
       message = result.until
         ? `The suspension now ends ${utcMoment(new Date(result.until))}.`
@@ -248,10 +245,8 @@ export async function POST(request: Request, { params }: Params) {
             ? `Account timed out until ${utcMoment(new Date(result.until))}.`
             : "Account suspended.";
       message = result.started
-        ? `${what} ${plural(result.endpoints, "endpoint", "endpoints")} turned off` +
-          (result.sharesStopped
-            ? `, ${plural(result.sharesStopped, "live share", "live shares")} stopped.`
-            : ".")
+        ? `${what} ${plural(result.endpoints, "endpoint")} turned off` +
+          (result.sharesStopped ? `, ${plural(result.sharesStopped, "live share")} stopped.` : ".")
         : what;
       if (result.deleted) message += " The account was deleted; the ban stays.";
     }

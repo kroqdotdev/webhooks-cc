@@ -1,6 +1,7 @@
 import { CopyButton } from "@/components/ui/copy-button";
 import { CodeBox } from "@/components/ui/code";
-import { escapeHtml, highlightCode } from "@/lib/highlight";
+import { escapeHtml } from "@/lib/escape-html";
+import { highlightCode } from "@/lib/highlight";
 
 /**
  * A static code sample on a marketing or comparison page: highlighted on the

@@ -18,7 +18,7 @@ import {
 } from "@/components/billing/plan-chooser";
 import { Segmented } from "@/components/dashboard/settings-primitives";
 import type { AccountProfile } from "@/lib/account-profile";
-import { planName, PLAN_PRICES } from "@/lib/billing-api";
+import { PLAN_PRICES } from "@/lib/plan-prices";
 import {
   Notice,
   Panel,
@@ -32,7 +32,7 @@ import { useAccountProfile } from "@/components/settings/use-account-profile";
 import { useStaff } from "@/components/ops/use-staff";
 import { Button } from "@/components/ui/button";
 import { trackUpgradeCompleted } from "@/lib/analytics";
-import { planEntitlements } from "@/lib/entitlements";
+import { planEntitlements, planName } from "@/lib/entitlements";
 import { cn } from "@/lib/utils";
 import { longDate } from "@/lib/dates";
 import { useSite } from "@/components/providers/site-provider";

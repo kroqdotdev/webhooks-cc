@@ -8,13 +8,11 @@ import {
   sheetTitles,
   writeHeader,
 } from "@/lib/integrations/google";
-import { MAX_COLUMNS } from "@/lib/integrations/sheets";
+import { MAX_COLUMNS, SPREADSHEET_ID } from "@/lib/integrations/sheets";
 import { parseJsonBody } from "@/lib/request-validation";
 import { applyRateLimitHeaders, checkRateLimitWithInfo } from "@/lib/rate-limit";
 import { reportError } from "@/lib/observability";
 import { googleRefreshToken } from "@/lib/supabase/google-connections";
-
-const SPREADSHEET_ID = /^[A-Za-z0-9_-]{20,100}$/;
 
 /**
  * A Google refusal as our answer: what the owner can fix (a tab that is not

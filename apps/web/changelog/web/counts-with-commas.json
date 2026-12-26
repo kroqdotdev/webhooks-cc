@@ -1,0 +1,7 @@
+{
+  "title": "Thousands separators in alert emails",
+  "items": [
+    "Counts of 1,000 or more in alert emails and the deliverability report have a thousands separator, as elsewhere",
+    "The deliverability report no longer counts a link whose host ends in a dot as another site"
+  ]
+}

@@ -7,12 +7,6 @@ import {
   withSearchSlot,
 } from "./search-gate";
 
-function deferred() {
-  let resolve!: () => void;
-  const promise = new Promise<void>((r) => (resolve = r));
-  return { promise, resolve };
-}
-
 describe("withSearchSlot", () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -33,7 +27,9 @@ describe("withSearchSlot", () => {
   });
 
   test("holds an account to its own cap while others still run", async () => {
-    const gates = Array.from({ length: SEARCH_MAX_RUNNING_PER_ACCOUNT }, () => deferred());
+    const gates = Array.from({ length: SEARCH_MAX_RUNNING_PER_ACCOUNT }, () =>
+      Promise.withResolvers<void>()
+    );
     const held = gates.map((g) => withSearchSlot("acct-a", () => g.promise));
 
     // acct-a is at its cap; acct-b runs straight away.
@@ -56,7 +52,7 @@ describe("withSearchSlot", () => {
   });
 
   test("refuses with a retry hint when no slot frees in time", async () => {
-    const gates = Array.from({ length: SEARCH_MAX_RUNNING }, () => deferred());
+    const gates = Array.from({ length: SEARCH_MAX_RUNNING }, () => Promise.withResolvers<void>());
     const held = gates.map((g, i) => withSearchSlot(`acct-${i}`, () => g.promise));
 
     await expect(withSearchSlot("acct-late", async () => 1, { waitMs: 20 })).rejects.toBeInstanceOf(
@@ -70,7 +66,9 @@ describe("withSearchSlot", () => {
   });
 
   test("drops a waiter whose caller goes away, and never starts it", async () => {
-    const gates = Array.from({ length: SEARCH_MAX_RUNNING_PER_ACCOUNT }, () => deferred());
+    const gates = Array.from({ length: SEARCH_MAX_RUNNING_PER_ACCOUNT }, () =>
+      Promise.withResolvers<void>()
+    );
     const held = gates.map((g) => withSearchSlot("acct-c", () => g.promise));
 
     const controller = new AbortController();

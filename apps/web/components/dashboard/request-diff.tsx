@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 import { X } from "lucide-react";
 import { formatBytes, formatTimestamp } from "@/types/request";
 import type { DisplayableRequest } from "./request-detail";
-import { computeJsonDiff, computeMapDiff, type DiffType } from "@/lib/json-diff";
+import { computeJsonDiff, type DiffType } from "@/lib/json-diff";
 import { Button } from "@/components/ui/button";
 import { CodeBox } from "@/components/ui/code";
 
@@ -48,12 +48,12 @@ export function RequestDiff({ left, right, onExit }: RequestDiffProps) {
   );
 
   const headerDiff = useMemo(
-    () => computeMapDiff(left.headers, right.headers),
+    () => computeJsonDiff(left.headers, right.headers),
     [left.headers, right.headers]
   );
 
   const queryDiff = useMemo(
-    () => computeMapDiff(left.queryParams, right.queryParams),
+    () => computeJsonDiff(left.queryParams, right.queryParams),
     [left.queryParams, right.queryParams]
   );
 
@@ -119,7 +119,7 @@ export function RequestDiff({ left, right, onExit }: RequestDiffProps) {
             headerDiff.map((entry) => (
               <DiffRow
                 key={entry.path}
-                label={entry.key}
+                label={entry.path}
                 type={entry.type}
                 leftValue={entry.leftValue}
                 rightValue={entry.rightValue}
@@ -164,7 +164,7 @@ export function RequestDiff({ left, right, onExit }: RequestDiffProps) {
             queryDiff.map((entry) => (
               <DiffRow
                 key={entry.path}
-                label={entry.key}
+                label={entry.path}
                 type={entry.type}
                 leftValue={entry.leftValue}
                 rightValue={entry.rightValue}

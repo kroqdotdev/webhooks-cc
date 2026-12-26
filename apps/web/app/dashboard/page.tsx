@@ -1230,7 +1230,7 @@ export default function DashboardPage() {
     const counted = countedRequestsRef.current;
     const cutoff =
       counted[0]?.endpointId === currentEndpointId ? retainedCountCutoff(counted) : undefined;
-    const params = buildRetainedCountParams(currentSlug, methodFilter, "", cutoff, kindFilter);
+    const params = buildRetainedCountParams(currentSlug, methodFilter, cutoff, kindFilter);
 
     const token = accessTokenRef.current;
     if (!token) return;

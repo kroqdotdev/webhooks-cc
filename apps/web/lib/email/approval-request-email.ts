@@ -1,4 +1,5 @@
 import type { EmailMessage } from "./mailer";
+import { escapeHtml } from "@/lib/escape-html";
 
 /**
  * The opt-in notice of an approval someone asked for (Account, Connected
@@ -7,15 +8,6 @@ import type { EmailMessage } from "./mailer";
  * in the mail, only the link to the page that shows it, so a mail read by
  * the wrong person still needs the account's sign-in to act on.
  */
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-}
 
 export function buildApprovalRequestEmail(params: {
   to: string;

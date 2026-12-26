@@ -5,6 +5,8 @@ import type { EmailField, Layout, ParsedEmail } from "@webhooks-cc/sdk/email";
 import type { EmailCapture } from "@/lib/email-capture";
 import type { EndpointSite } from "@/lib/site";
 import type { ClickHouseRequest, Request } from "@/types/request";
+import { readJson, withAuthHeaders } from "@/lib/api-client";
+import type { SearchProgress } from "@/lib/dashboard-search";
 import type { ReadProgress, RequestChanges } from "@/lib/recent-requests";
 import { readLiveResponse } from "@/lib/live-response";
 
@@ -133,30 +135,6 @@ export interface DashboardEndpointsResponse {
 
 const ENDPOINTS_CHANGED_EVENT = "dashboard:endpoints-changed";
 
-function withAuthHeaders(accessToken: string, init?: RequestInit): RequestInit {
-  const headers = new Headers(init?.headers);
-  headers.set("Authorization", `Bearer ${accessToken}`);
-  return {
-    ...init,
-    headers,
-  };
-}
-
-async function readJson<T>(response: Response): Promise<T> {
-  const data = (await response.json().catch(() => null)) as
-    (T & { error?: string }) | { error?: string } | null;
-
-  if (!response.ok) {
-    const message =
-      data && typeof data === "object" && "error" in data && typeof data.error === "string"
-        ? data.error
-        : `Request failed (${response.status})`;
-    throw Object.assign(new Error(message), { status: response.status });
-  }
-
-  return data as T;
-}
-
 function toDashboardRequest(record: {
   id: string;
   endpointId: string;
@@ -241,7 +219,6 @@ export interface DeliveryAttempt {
   responseExcerpt: string | null;
 }
 
-/** One forwarded copy of a captured request, with its tries (newest first). */
 /** Where a delivery went, as the log names it; null for deliveries from before destinations. */
 export interface DeliveryDestinationRef {
   id: string;
@@ -249,6 +226,7 @@ export interface DeliveryDestinationRef {
   url: string;
 }
 
+/** One forwarded copy of a captured request, with its tries (newest first). */
 export interface RequestDelivery {
   id: string;
   requestId: string;
@@ -270,9 +248,6 @@ export interface RequestDelivery {
   senderSource: string | null;
   attemptLog: DeliveryAttempt[];
 }
-
-/** @deprecated Use RequestDelivery: deliveries carry HTTP requests too. */
-export type EmailDelivery = RequestDelivery;
 
 /** One row of an endpoint's delivery log. */
 export interface LogDelivery {
@@ -391,35 +366,6 @@ export async function addLayoutTemplate(
   return readJson<{ layoutId: string }>(response);
 }
 
-export async function fetchForwardSecret(accessToken: string, slug: string): Promise<string> {
-  const response = await fetch(`${endpointPath(slug)}/forwarding`, withAuthHeaders(accessToken));
-  return (await readJson<{ secret: string }>(response)).secret;
-}
-
-export async function rotateForwardSecret(accessToken: string, slug: string): Promise<string> {
-  const response = await fetch(
-    `${endpointPath(slug)}/forwarding`,
-    withAuthHeaders(accessToken, { method: "POST" })
-  );
-  return (await readJson<{ secret: string }>(response)).secret;
-}
-
-export async function sendForwardTest(
-  accessToken: string,
-  slug: string,
-  kind?: "http" | "email"
-): Promise<ForwardTestResult> {
-  const response = await fetch(
-    `${endpointPath(slug)}/forwarding/test`,
-    withAuthHeaders(accessToken, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(kind ? { kind } : {}),
-    })
-  );
-  return readJson<ForwardTestResult>(response);
-}
-
 export async function fetchDeliveryLog(
   accessToken: string,
   slug: string,
@@ -460,18 +406,7 @@ export async function fetchDeliverySummary(
 
 export class ForwardingOffError extends Error {}
 
-export type DestinationFormatSetting =
-  | "auto"
-  | "as_received"
-  | "json"
-  | "chat"
-  | "template"
-  | "postmark"
-  | "sendgrid"
-  | "mailgun"
-  | "cloudmailin"
-  | "sheets"
-  | "file_drop";
+export type DestinationFormatSetting = "auto" | DeliveryFormat;
 
 /** Where an endpoint's captures go (lib/supabase/destinations.ts). */
 export interface DashboardDestination {
@@ -1080,14 +1015,8 @@ export async function fetchDashboardRecentRequests(
 }
 
 /** One page of a search: what matched, and how far back the search read. */
-export interface DashboardSearchPage {
+export interface DashboardSearchPage extends SearchProgress {
   requests: ClickHouseRequest[];
-  /** Whether the whole range was read. When false, `cursor` continues it. */
-  complete: boolean;
-  /** How far back the search read (epoch ms), when the server said. */
-  searchedUntil: number | null;
-  /** Send back with the same params to continue; null when complete. */
-  cursor: string | null;
 }
 
 /** The account already runs as many searches as it may (another tab, or an agent). */

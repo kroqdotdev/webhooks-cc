@@ -12,15 +12,10 @@ import { cn } from "@/lib/utils";
 import { useOps } from "./ops-shell";
 import { AccountSharingPanel } from "./sharing";
 import { AccountAdmin } from "./account-admin";
+import { count, planLabel } from "./admin-parts";
 import { AccountModerationPanel, AccountNotes, EndpointModerationMenu } from "./moderation";
 import { AccountRateLimitsPanel } from "./account-rate-limits";
 import { Card } from "@/components/ui/card";
-
-const count = new Intl.NumberFormat("en-US");
-
-function planName(plan: string): string {
-  return plan.charAt(0).toUpperCase() + plan.slice(1);
-}
 
 export function AccountSearch() {
   const { token } = useOps();
@@ -95,7 +90,7 @@ export function AccountSearch() {
                   {account.email}
                   {account.name && <span className="text-muted-foreground"> ({account.name})</span>}
                 </span>
-                <span className="text-xs text-muted-foreground">{planName(account.plan)}</span>
+                <span className="text-xs text-muted-foreground">{planLabel(account.plan)}</span>
                 <span className="text-xs tabular-nums text-muted-foreground">
                   {shortDay(account.createdAt)}
                 </span>
@@ -353,7 +348,7 @@ export function AccountInspector({ id }: { id: string }) {
             <Card className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm" render={<dl />}>
               <dt className="text-muted-foreground">Plan</dt>
               <dd>
-                {planName(account.plan)}
+                {planLabel(account.plan)}
                 {account.billing.interval
                   ? `, ${account.billing.interval === "year" ? "annual" : "monthly"}`
                   : ""}
@@ -440,7 +435,7 @@ export function AccountInspector({ id }: { id: string }) {
           <AccountNotes userId={account.id} />
           <Card className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm" render={<dl />}>
             <dt className="text-muted-foreground">Plan</dt>
-            <dd>{planName(account.plan)}</dd>
+            <dd>{planLabel(account.plan)}</dd>
             <dt className="text-muted-foreground">Requests</dt>
             <dd className="tabular-nums">{quota}</dd>
             <dt className="text-muted-foreground">Teams</dt>

@@ -27,15 +27,7 @@ import type { Json } from "@/lib/supabase/database";
  * missing or malformed becomes null or an empty list.
  */
 
-export type {
-  EmailAddress,
-  EmailAttachment,
-  EmailCheck,
-  EmailAuth,
-  EmailSmtp,
-  EmailSpam,
-  EmailCapture,
-} from "@webhooks-cc/sdk/email";
+export type { EmailAddress, EmailAuth, EmailCapture, EmailSmtp } from "@webhooks-cc/sdk/email";
 
 /** What a list row needs, without the message body. */
 export interface EmailSummary {

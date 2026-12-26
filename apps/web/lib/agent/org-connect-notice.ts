@@ -2,7 +2,7 @@ import { sendEmail, type EmailMessage } from "@/lib/email/mailer";
 import { reportError } from "@/lib/observability";
 import { siteOrigin, type SiteKey } from "@/lib/site";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { escapeHtml } from "@/lib/support/emails";
+import { escapeHtml } from "@/lib/escape-html";
 
 /**
  * The email a member gets when a Connect window they opened on the team page
