@@ -1,4 +1,4 @@
-import { encodeInTurns, joinInTurns, writtenCells } from "@/lib/turns";
+import { encodeInTurns, joinInTurns } from "@/lib/turns";
 
 /**
  * What a file drop writes: CSV or XML rows from the destination's columns
@@ -74,15 +74,7 @@ function csvCell(value: string): string {
 }
 
 function* csvLines(rows: string[][]): Generator<string, void, void> {
-  const last: { value: string; written: string }[] = [];
-  for (const row of rows) {
-    let separator = "";
-    for (const cell of writtenCells(row, last, csvCell)) {
-      yield separator + cell;
-      separator = ",";
-    }
-    yield "\r\n";
-  }
+  for (const row of rows) yield `${row.map(csvCell).join(",")}\r\n`;
 }
 
 /** Characters XML 1.0 cannot hold at all are dropped. */
@@ -110,15 +102,8 @@ export function xmlName(header: string): string {
 
 function* xmlRows(headers: string[], rows: string[][]): Generator<string, void, void> {
   const names = headers.map(xmlName);
-  const last: { value: string; written: string }[] = [];
   for (const row of rows) {
-    yield "  <row>\n";
-    let i = 0;
-    for (const cell of writtenCells(row, last, xmlText)) {
-      yield `    <${names[i]}>${cell}</${names[i]}>\n`;
-      i++;
-    }
-    yield "  </row>\n";
+    yield `  <row>\n${row.map((value, i) => `    <${names[i]}>${xmlText(value)}</${names[i]}>\n`).join("")}  </row>\n`;
   }
 }
 

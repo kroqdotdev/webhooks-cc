@@ -100,19 +100,3 @@ export async function joinInTurns(chunks: readonly Buffer[]): Promise<Buffer> {
   }
   return all;
 }
-
-/**
- * Each row's cells as `write` makes them. A column often repeats its value on
- * every row, and is then written once.
- */
-export function* writtenCells(
-  row: readonly string[],
-  last: { value: string; written: string }[],
-  write: (value: string) => string
-): Generator<string, void, void> {
-  for (const [i, value] of row.entries()) {
-    let cell = last[i];
-    if (!cell || cell.value !== value) last[i] = cell = { value, written: write(value) };
-    yield cell.written;
-  }
-}

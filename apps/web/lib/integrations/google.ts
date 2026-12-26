@@ -4,7 +4,7 @@ import { decodeJwt } from "jose";
 import { cookieValue } from "@/lib/cookies";
 import { openJson, purposeKey, sealJson } from "@/lib/crypto";
 import { publicEnv } from "@/lib/env";
-import { encodeInTurns, rest, writtenCells } from "@/lib/turns";
+import { encodeInTurns, rest } from "@/lib/turns";
 
 /**
  * Google, for the Sheets destination. The narrowest scope that works:
@@ -622,19 +622,10 @@ export async function readFirstRow(
   return (result.values?.[0] ?? []).map((cell) => String(cell ?? ""));
 }
 
-/** `{"values": rows}` as JSON, a cell at a time: rows can be 32 MB together. */
+/** `{"values": rows}` as JSON, a row at a time: rows can be 32 MB together. */
 function* valuesJson(rows: string[][]): Generator<string, void, void> {
-  const last: { value: string; written: string }[] = [];
   yield '{"values":[';
-  for (const [i, row] of rows.entries()) {
-    yield i > 0 ? ",[" : "[";
-    let separator = "";
-    for (const cell of writtenCells(row, last, JSON.stringify)) {
-      yield separator + cell;
-      separator = ",";
-    }
-    yield "]";
-  }
+  for (const [i, row] of rows.entries()) yield (i > 0 ? "," : "") + JSON.stringify(row);
   yield "]}";
 }
 

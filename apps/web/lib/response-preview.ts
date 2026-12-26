@@ -1,6 +1,6 @@
 import {
   RESPONSE_TEMPLATE_ROOTS,
-  renderTemplateSteps,
+  renderTemplate,
   responseTemplateMode,
   templateWork,
   unknownPlaceholders,
@@ -10,7 +10,6 @@ import {
 import { BLOCKED_RESPONSE_HEADERS } from "./blocked-response-headers";
 import { templateContextFor, ruleSubjectFor } from "./request-context";
 import { conditionsHold } from "./rules";
-import { inTurns, rest } from "./turns";
 import type { RequestRecord } from "./supabase/requests";
 
 /**
@@ -44,21 +43,19 @@ function utf8Bytes(text: string): number {
   return encoder.encode(text).length;
 }
 
-async function fill(
+function fill(
   mock: MockResponse,
   context: Record<string, unknown>,
   generated: { uuid: string; now: string }
-): Promise<NonNullable<ResponsePreview["response"]>> {
+): NonNullable<ResponsePreview["response"]> {
   // One limit for the body and the headers, spent in the receiver's order.
   const work = templateWork(MAX_FILLED_BODY_BYTES);
-  const body = await inTurns(
-    renderTemplateSteps(mock.body ?? "", context, {
-      ...generated,
-      mode: responseTemplateMode(mock.body ?? "", mock.headers),
-      maxBytes: MAX_FILLED_BODY_BYTES,
-      work,
-    })
-  );
+  const body = renderTemplate(mock.body ?? "", context, {
+    ...generated,
+    mode: responseTemplateMode(mock.body ?? "", mock.headers),
+    maxBytes: MAX_FILLED_BODY_BYTES,
+    work,
+  });
   // Left out before they are filled in, whatever their value is.
   const values = Object.fromEntries(
     Object.entries(mock.headers ?? {}).filter(
@@ -66,15 +63,12 @@ async function fill(
     )
   );
   for (const name of Object.keys(values).sort()) {
-    values[name] = await inTurns(
-      renderTemplateSteps(values[name], context, {
-        ...generated,
-        mode: "header",
-        maxBytes: MAX_HEADER_VALUE_BYTES + 1,
-        work,
-      })
-    );
-    await rest();
+    values[name] = renderTemplate(values[name], context, {
+      ...generated,
+      mode: "header",
+      maxBytes: MAX_HEADER_VALUE_BYTES + 1,
+      work,
+    });
   }
   const headers: Record<string, string> = {};
   for (const [name, filled] of Object.entries(values)) {
@@ -133,13 +127,13 @@ export async function previewResponse(
     return { rule: null, response: null, unknownPlaceholders: unknown, email: true };
   }
   const subject = ruleSubjectFor(request);
-  const context = await templateContextFor(request, endpoint);
+  const context = templateContextFor(request, endpoint);
   for (const [index, rule] of rules.entries()) {
     if (rule.enabled === false || rule.conditions.length === 0) continue;
     if (await conditionsHold({ logic: rule.logic, conditions: rule.conditions }, subject)) {
       return {
         rule: { index, name: rule.name ?? null },
-        response: await fill(rule.response, context, generated),
+        response: fill(rule.response, context, generated),
         unknownPlaceholders: unknown,
         email: false,
       };
@@ -147,7 +141,7 @@ export async function previewResponse(
   }
   return {
     rule: null,
-    response: settings.mockResponse ? await fill(settings.mockResponse, context, generated) : null,
+    response: settings.mockResponse ? fill(settings.mockResponse, context, generated) : null,
     unknownPlaceholders: unknown,
     email: false,
   };

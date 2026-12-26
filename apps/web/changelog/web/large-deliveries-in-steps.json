@@ -1,8 +1,8 @@
 {
-  "title": "Smoother handling of large emails and requests",
+  "title": "Large deliveries",
   "items": [
-    "Google Sheets rows and file drop CSV and XML files are built faster for emails with many line items",
-    "Templates, Google Sheets rows, files and parsed attachments for large emails and requests are worked out in short steps in the background",
-    "Large deliveries are shared out more evenly between accounts"
+    "Google Sheets rows, file drop files (CSV, XML, JSON), JSON templates and spreadsheets attached to emails are now processed in short steps, so other deliveries and pages keep moving while a large one is worked on",
+    "Rows for emails with many line items and many columns are built faster",
+    "When one account has many large deliveries at once, they share the capacity for large deliveries with other accounts"
   ]
 }

@@ -145,8 +145,6 @@ export const MAX_ROWS_CHARS = 50 * 1024 * 1024;
 
 /** The output one request's filters are given work for, all its cells together. */
 const ROWS_WORK_CHARS = 12 * 1024 * 1024;
-/** What a cell takes of that work whatever it holds. */
-const CELL_WORK = 32;
 
 /** One request's rows would hold more than they may. */
 export class RowsTooLargeError extends Error {
@@ -195,7 +193,7 @@ export async function rowsFor(
     written?: { cellBytes: (value: string) => number; max: number };
   }
 ): Promise<BuiltRows> {
-  const context = await templateContextFor(request, endpoint, options);
+  const context = templateContextFor(request, endpoint, options);
   const { written } = options;
   const work = templateWork(ROWS_WORK_CHARS);
   // Each cell is cut while it is filled in, so a long value is never built in full.
@@ -229,8 +227,6 @@ export async function rowsFor(
     const row: string[] = [];
     for (const { template, same } of columns) {
       const { value, bytes } = same ?? cellFor(template, { item });
-      work.left -= CELL_WORK;
-      if (work.left < 0) throw new RowsTooLargeError(true);
       built.chars += value.length;
       built.bytes += bytes;
       if (built.chars > maxChars || (written && built.bytes > written.max)) {

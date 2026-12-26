@@ -74,7 +74,7 @@ describe("rowsFor", () => {
       "{{ headers | json }}",
     ];
     const email = request("æ🙂 text ".repeat(20), 4);
-    const context = await templateContextFor(email, endpoint, plain);
+    const context = templateContextFor(email, endpoint, plain);
     const items = email.parsed!.lineItems;
     for (const rows of ["line_items", "email"] as const) {
       const built = await rowsFor(

@@ -44,13 +44,14 @@ import {
  * completes the job with its claim, which queues the deliveries.
  *
  * Every step is bounded: a job has a time budget across its files and its
- * layout work, the result kept inline is cut to about 1 MB (fit.ts), and a
- * job whose process keeps dying is given up by the claim after five tries.
+ * layout work and a limit on its waits for the thread (lib/thread.ts), the
+ * result kept inline is cut to about 1 MB (fit.ts), and a job whose process
+ * keeps dying is given up by the claim after five tries.
  */
 
 const POLL_MS = 1000;
 const CONCURRENCY = 3;
-/** Longer than the most a job can take (its budget plus a parse), so a lease never runs out mid-job. */
+/** Longer than the most a job can take (its budget and waits plus a parse), so a lease never runs out mid-job. */
 const LEASE_SECONDS = 600;
 /** After this many tries a job completes without a result, so its deliveries still go. */
 const MAX_ATTEMPTS = 5;
@@ -382,7 +383,7 @@ export async function parseEmail(
   const fields = outOfTime() ? {} : await layoutFieldValues(request, layout);
   const late = outOfTime();
   return {
-    result: await fitParsed(
+    result: fitParsed(
       {
         status: "matched",
         layout: { id: layout.id, name: layout.name },
@@ -393,7 +394,7 @@ export async function parseEmail(
         pages: files.pages,
         ...(late || lineItems.truncated ? { truncated: true } : {}),
       },
-      { cut: fromAttachment && files.lineItems?.cut === true }
+      fromAttachment && files.lineItems?.cut === true
     ),
     pages: files.pages,
     outOfTime: late,

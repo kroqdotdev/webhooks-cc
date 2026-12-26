@@ -1,6 +1,7 @@
 import { decryptSigningSecret } from "@/lib/crypto";
 import { createHmac } from "node:crypto";
 import {
+  buildEmailJson,
   inboundEmailPayloadBytes,
   isInboundEmailFormat,
   type EmailField,
@@ -13,12 +14,12 @@ import { getRequestsByIds, getRequestsInPieces, type RequestRecord } from "@/lib
 import {
   jsonByteLength,
   renderJsonTemplateSteps,
-  renderTemplateSteps,
+  renderTemplate,
   TemplateTooLargeError,
   templateWork,
   type Condition,
 } from "@webhooks-cc/sdk";
-import { emailJsonFor, templateContextFor, ruleSubjectFor } from "@/lib/request-context";
+import { templateContextFor, ruleSubjectFor } from "@/lib/request-context";
 import { conditionsHold } from "@/lib/rules";
 import { forAccount, ThreadEndedError } from "@/lib/thread";
 import { inTurns, rest } from "@/lib/turns";
@@ -243,18 +244,21 @@ interface Found {
 }
 
 /** The forwarded body and its signed headers for one email (the signed JSON format). */
-export async function forwardRequest(
+export function forwardRequest(
   request: RequestRecord,
   endpoint: { slug: string; name: string | null },
   secret: string,
   includeExtracts: boolean,
   fields: Record<string, string | null> | null = null
-): Promise<{ body: string; headers: Record<string, string> } | null> {
+): { body: string; headers: Record<string, string> } | null {
   if (request.kind !== "email" || !request.email) return null;
   const body = JSON.stringify(
-    await emailJsonFor({ ...request, email: request.email }, endpoint, { includeExtracts, fields })
+    buildEmailJson({ ...request, email: request.email }, endpoint, {
+      includeExtracts,
+      fields,
+      parsed: request.parsed ?? null,
+    })
   );
-  await rest();
   return { body, headers: forwardHeaders(secret, request.id, body) };
 }
 
@@ -486,7 +490,6 @@ export async function outgoingFor(
     settings.fieldValues === undefined
       ? await emailFieldValues(request, settings.emailFields ?? [])
       : settings.fieldValues;
-  await rest();
   if (isInboundEmailFormat(format)) {
     if (request.kind !== "email" || !request.email) {
       return { reason: "The email could not be read.", facts };
@@ -519,16 +522,14 @@ export async function outgoingFor(
   }
   if (format === "chat") {
     if (settings.messageTemplate) {
-      const context = await templateContextFor(request, endpoint, {
+      const context = templateContextFor(request, endpoint, {
         includeExtracts: settings.showEmailExtracts,
         withSignature: true,
         fields,
       });
       const maxBytes = CHAT_MESSAGE_CHARS * 4;
       const work = templateWork(maxBytes);
-      const text = await inTurns(
-        renderTemplateSteps(settings.messageTemplate, context, { maxBytes, work })
-      );
+      const text = renderTemplate(settings.messageTemplate, context, { maxBytes, work });
       const stopped = work.left < 0;
       if (stopped) logTemplateStopped(format);
       if (!text.trim()) {
@@ -556,7 +557,7 @@ export async function outgoingFor(
     let body: string;
     const work = templateWork(MAX_TEMPLATE_BYTES);
     try {
-      const context = await templateContextFor(request, endpoint, {
+      const context = templateContextFor(request, endpoint, {
         includeExtracts: settings.showEmailExtracts,
         withSignature: true,
         fields,
@@ -593,13 +594,7 @@ export async function outgoingFor(
   if (format === "json") {
     const prepared =
       request.kind === "email"
-        ? await forwardRequest(
-            request,
-            endpoint,
-            settings.secret,
-            settings.showEmailExtracts,
-            fields
-          )
+        ? forwardRequest(request, endpoint, settings.secret, settings.showEmailExtracts, fields)
         : forwardRequestJson(request, endpoint, settings.secret);
     if (!prepared) return { reason: "The email could not be read.", facts };
     const headers = { ...prepared.headers };
@@ -1215,7 +1210,10 @@ async function dropContent(
   const request = await withAttachmentPayloads(item.request, item.claim.attachments);
   const document =
     request.kind === "email" && request.email
-      ? await emailJsonFor({ ...request, email: request.email }, endpoint, options)
+      ? buildEmailJson({ ...request, email: request.email }, endpoint, {
+          ...options,
+          parsed: request.parsed ?? null,
+        })
       : buildRequestJson(request, endpoint);
   await rest();
   return dropPart(config.file, headers, { document }, config.batch);

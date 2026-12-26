@@ -6,7 +6,7 @@ import { resolveEndpointAccess } from "./teams";
 import { deriveWebhookDetection } from "@/lib/webhook-detection";
 import { toEmailCapture, type EmailCapture } from "@/lib/email-capture";
 import {
-  extractFromEmailSteps,
+  extractFromEmail,
   replyText,
   type EmailExtracts,
   type ParsedEmail,
@@ -16,7 +16,6 @@ import type { RequestKind } from "@/lib/supabase/search";
 import { retentionDays } from "@/lib/entitlements";
 import { redactSignatureError } from "@/lib/signature-error";
 import { forAccount } from "@/lib/thread";
-import { inTurns, nextTurn } from "@/lib/turns";
 import {
   heldIdKey,
   MAX_CHANGES_LIMIT,
@@ -378,13 +377,9 @@ export async function withEmailExtracts(records: RequestRecord[]): Promise<Reque
     if (!record.email || !enabled.has(record.endpointId)) {
       out.push({ ...record, extracts: null, ...derived });
     } else {
-      out.push({
-        ...record,
-        extracts: await inTurns(extractFromEmailSteps(record.email)),
-        ...derived,
-      });
+      out.push({ ...record, extracts: extractFromEmail(record.email), ...derived });
     }
-    await nextTurn();
+    await new Promise<void>((resolve) => setImmediate(resolve));
   }
   return out;
 }
@@ -695,27 +690,19 @@ export async function getNewestRetainedRequestId(
   return data?.id ?? null;
 }
 
-/** Requests by id, in no particular order; one that is no longer stored is missing. */
 export async function getRequestsByIds(ids: string[]): Promise<RequestRecord[]> {
-  if (ids.length > SMALL_AT_ONCE) {
-    const records: RequestRecord[] = [];
-    for await (const piece of getRequestsInPieces(ids)) records.push(...piece.requests);
-    return records;
-  }
-  // Nearly every request is small: those come with one query, and only what
-  // is missing from its answer is asked for by size.
-  const records = await requestsById(ids, ids.length > 1);
-  if (records.length === ids.length || ids.length <= 1) return records;
-  const read = new Set(records.map((record) => record.id));
-  const others = ids.filter((id) => !read.has(id));
-  for await (const piece of getRequestsInPieces(others)) records.push(...piece.requests);
-  return records;
+  if (ids.length === 0) return [];
+  const admin = createAdminClient();
+  const { data, error, status } = await admin
+    .from("requests")
+    .select(
+      "id, endpoint_id, method, path, headers, body, body_raw, query_params, query_raw, content_type, ip, size, received_at, team_id, signature_verified, signature_error, signing_provider, response_status, response_rule, live_response, kind, email, request_parses(status, result)"
+    )
+    .in("id", ids)
+    .returns<SelectedRequestRowWithQuery[]>();
+  if (error) throw withStatus(error, status);
+  return (data ?? []).map(normalizeRequest);
 }
-
-/** As many requests up to this size are read with one query (about 4 MB, as a piece). */
-const SMALL_AT_ONCE = 10;
-const SMALL_BYTES = 128 * 1024;
-const SMALL_LINE_ITEMS = 100;
 
 /** Ids per query, which keeps them short enough for its URL. */
 const PIECE_IDS = 50;
@@ -738,14 +725,14 @@ export async function* getRequestsInPieces(
     for (const id of some) {
       const size = sizes.get(id) ?? 0;
       if (piece.length > 0 && bytes + size > PIECE_BYTES) {
-        yield { ids: piece, requests: await requestsById(piece) };
+        yield { ids: piece, requests: await getRequestsByIds(piece) };
         piece = [];
         bytes = 0;
       }
       piece.push(id);
       bytes += size;
     }
-    yield { ids: piece, requests: await requestsById(piece) };
+    yield { ids: piece, requests: await getRequestsByIds(piece) };
   }
 }
 
@@ -767,28 +754,6 @@ async function rowSizes(ids: string[]): Promise<Map<string, number>> {
       return [row.id, 3 * Math.min(row.size, MiB) + (parses ? MiB : 0)];
     })
   );
-}
-
-/** Requests by id; with `onlySmall`, without the larger ones and those a parse found many line items in. */
-async function requestsById(ids: string[], onlySmall = false): Promise<RequestRecord[]> {
-  if (ids.length === 0) return [];
-  let query = createAdminClient()
-    .from("requests")
-    .select(
-      "id, endpoint_id, method, path, headers, body, body_raw, query_params, query_raw, content_type, ip, size, received_at, team_id, signature_verified, signature_error, signing_provider, response_status, response_rule, live_response, kind, email, request_parses(status, result), parse:request_parses(status)"
-    )
-    .in("id", ids);
-  if (onlySmall) {
-    query = query
-      .lte("size", SMALL_BYTES)
-      .is(`request_parses.result->lineItems->${SMALL_LINE_ITEMS}`, null);
-  }
-  const { data, error, status } =
-    await query.returns<(SelectedRequestRowWithQuery & { parse: unknown })[]>();
-  if (error) throw withStatus(error, status);
-  // A large result is left out of its row, which only `parse` tells from having none.
-  const whole = (data ?? []).filter((row) => !onlySmall || !row.parse || row.request_parses);
-  return whole.map(normalizeRequest);
 }
 
 export async function getRequestByIdForUser(

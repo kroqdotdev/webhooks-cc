@@ -890,13 +890,10 @@ describe("the forwarding loop", () => {
 
   it("asks for the next claim when all of the last one is built", async () => {
     queue.answersIn.set("*", 20);
-    const claim = {
-      forward_format: "template",
-      forward_secret_encrypted: "x",
-      body_template: { text: "{{ body }}" },
-    };
+    const condition = { field: "method", op: "eq", value: "POST" };
+    const claim = { destination_filter: { conditions: [condition, condition, condition] } };
     for (let i = 0; i < 40; i++) enqueue(`shop${i}`, 20, { claim });
-    // The clock moves by itself while something is built.
+    // The clock moves by itself while something is searched.
     let at = 0;
     vi.spyOn(performance, "now").mockImplementation(() => (at += 4));
     await start();

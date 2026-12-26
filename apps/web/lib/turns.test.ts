@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { encodeInTurns, inTurns, joinInTurns, nextTurn, rest, writtenCells } from "./turns";
+import { encodeInTurns, inTurns, joinInTurns, nextTurn, rest } from "./turns";
 
 describe("turns", () => {
   it("give one waiter its turn per round of the event loop", async () => {
@@ -65,27 +65,5 @@ describe("encodeInTurns", () => {
     const chunks = [Buffer.alloc(0), Buffer.alloc(3_000_001, "ab"), Buffer.from("end")];
     expect((await joinInTurns(chunks)).equals(Buffer.concat(chunks))).toBe(true);
     expect((await joinInTurns([])).byteLength).toBe(0);
-  });
-});
-
-describe("writtenCells", () => {
-  it("writes a value again only when its column changes", () => {
-    const last: { value: string; written: string }[] = [];
-    const written: string[] = [];
-    const write = (value: string) => {
-      written.push(value);
-      return `<${value}>`;
-    };
-    const rows = [
-      ["a", "1"],
-      ["a", "2"],
-      ["b", "2"],
-    ];
-    expect(rows.map((row) => [...writtenCells(row, last, write)])).toEqual([
-      ["<a>", "<1>"],
-      ["<a>", "<2>"],
-      ["<b>", "<2>"],
-    ]);
-    expect(written).toEqual(["a", "1", "2", "b"]);
   });
 });
