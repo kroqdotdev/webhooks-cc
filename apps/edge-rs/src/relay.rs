@@ -540,6 +540,7 @@ mod tests {
             meter: Arc::default(),
             decodes: Arc::default(),
             waiting: Arc::new(crate::limits::Streams::new(crate::turns::WAITING)),
+            streams: Arc::new(crate::limits::Streams::new(crate::limits::EDGE_STREAMS)),
         }
     }
 

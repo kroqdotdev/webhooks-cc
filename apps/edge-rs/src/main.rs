@@ -89,6 +89,8 @@ pub struct State {
     decodes: Arc<decode::Decodes>,
     /// Requests waiting for their turn (turns.rs).
     waiting: Arc<limits::Streams>,
+    /// Visitors' streams in flight, every account's (limits.rs, EDGE_STREAMS).
+    streams: Arc<limits::Streams>,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -128,6 +130,7 @@ async fn run() -> anyhow::Result<()> {
         meter: Arc::default(),
         decodes: Arc::default(),
         waiting: Arc::new(limits::Streams::new(turns::WAITING)),
+        streams: Arc::new(limits::Streams::new(limits::EDGE_STREAMS)),
     };
     // Before listening: the start closes every share the web app had open,
     // which must not include ones opened here.
@@ -207,9 +210,12 @@ async fn serve(state: State, stream: tokio::net::TcpStream, remote: SocketAddr) 
 /// slow, and the container's memory counts it; next to Caddy on the same
 /// host, this much keeps any one connection at full speed.
 const SEND_BUFFER: u32 = 64 * 1024;
+/// The same for the receive buffer, which holds what is not read yet of a
+/// request's body.
+const RECV_BUFFER: u32 = 32 * 1024;
 
-/// The visitors' and tunnels' listener; what it accepts inherits its send
-/// buffer.
+/// The visitors' and tunnels' listener; what it accepts inherits its
+/// buffers.
 fn listen(address: SocketAddr) -> std::io::Result<TcpListener> {
     let socket = if address.is_ipv4() {
         tokio::net::TcpSocket::new_v4()?
@@ -218,6 +224,7 @@ fn listen(address: SocketAddr) -> std::io::Result<TcpListener> {
     };
     socket.set_reuseaddr(true)?;
     socket.set_send_buffer_size(SEND_BUFFER)?;
+    socket.set_recv_buffer_size(RECV_BUFFER)?;
     socket.bind(address)?;
     socket.listen(1024)
 }
@@ -1236,7 +1243,7 @@ pub(crate) async fn front_door(
     }
     // The forms the edge reads itself, counted like any request meanwhile.
     if [notice::CONTINUE_PATH, inject::FLAG_PATH, gate::UNLOCK_PATH].contains(&path) {
-        let Some(_turn) = turns::now(door, &key) else {
+        let Some(_turn) = turns::now(&state.streams, door, &key) else {
             on_limited();
             return Admission::Answered(pages::too_many(visit.report));
         };
@@ -1254,7 +1261,8 @@ pub(crate) async fn front_door(
     };
     let left = visit.conn.hung_up();
     let places = turns::places_of(&req);
-    let turn = match turns::turn(&state.waiting, door, &key, upgrading, places, left).await {
+    let rooms = (&*state.waiting, &*state.streams);
+    let turn = match turns::turn(rooms, door, &key, upgrading, places, left).await {
         Ok(turn) => turn,
         Err(turns::NoTurn::TooMany) => {
             on_limited();
@@ -1776,7 +1784,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn accepted_connections_keep_a_small_send_buffer() {
+    async fn accepted_connections_keep_small_buffers() {
         let listener = listen("127.0.0.1:0".parse().unwrap()).unwrap();
         let address = listener.local_addr().unwrap();
         let _client = tokio::net::TcpStream::connect(address).await.unwrap();
@@ -1785,6 +1793,8 @@ mod tests {
         // Linux reports twice what was asked, for its bookkeeping.
         let size = socket.send_buffer_size().unwrap();
         assert!((SEND_BUFFER..=2 * SEND_BUFFER).contains(&size), "{size}");
+        let size = socket.recv_buffer_size().unwrap();
+        assert!((RECV_BUFFER..=2 * RECV_BUFFER).contains(&size), "{size}");
     }
 
     /// The status a visitor gets for a request whose Cookie header is this long.
@@ -1834,6 +1844,7 @@ mod tests {
             meter: Arc::default(),
             decodes: Arc::default(),
             waiting: Arc::new(limits::Streams::new(turns::WAITING)),
+            streams: Arc::new(limits::Streams::new(limits::EDGE_STREAMS)),
         };
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();

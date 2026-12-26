@@ -31,6 +31,10 @@ pub const ACCOUNT_STREAMS: usize = 256;
 /// The same for one share, below the account's, so the visitors of one
 /// share (or someone holding its sockets open) leave room for the rest.
 pub const SHARE_STREAMS: usize = 192;
+/// And across every account, which bounds what they hold in the edge. An
+/// account gets no more of them than it leaves free (turns.rs). Webhooks
+/// relayed to `whk tunnel --live` (relay.rs) are apart.
+pub const EDGE_STREAMS: usize = 4096;
 /// The requests in flight of one visitor on one share, so a single visitor
 /// holding idle connections cannot use up the account's.
 const VISITOR_STREAMS: usize = 64;
