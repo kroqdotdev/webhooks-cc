@@ -1785,6 +1785,21 @@ export interface Database {
         Update: Record<string, never>;
         Relationships: [];
       };
+      endpoint_daily_work: {
+        Row: {
+          endpoint_id: string;
+          day: string;
+          user_id: string | null;
+          deliveries_succeeded: number;
+          deliveries_failed: number;
+          deliveries_skipped: number;
+          parses: number;
+          pages_parsed: number;
+        };
+        Insert: Record<string, never>;
+        Update: Record<string, never>;
+        Relationships: [];
+      };
       email_deliveries: {
         Row: {
           id: string;

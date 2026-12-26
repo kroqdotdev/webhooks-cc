@@ -37,7 +37,8 @@ function Rating({
   initial,
 }: {
   ticket: SupportTicketDetail;
-  onRate: (rating: number, comment: string) => Promise<void>;
+  /** Resolves to whether the rating was saved. */
+  onRate: (rating: number, comment: string) => Promise<boolean>;
   initial: number | null;
 }) {
   const [rating, setRating] = useState<number | null>(ticket.rating ?? initial);
@@ -92,8 +93,7 @@ function Rating({
             onClick={async () => {
               setSaving(true);
               try {
-                await onRate(rating, comment);
-                setSaved(true);
+                setSaved(await onRate(rating, comment));
               } finally {
                 setSaving(false);
               }
@@ -114,6 +114,8 @@ export function TicketView({ number }: { number: string }) {
   const params = useSearchParams();
   const [ticket, setTicket] = useState<SupportTicketDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Apart from `error`: a live refresh must not clear why a reply was not sent.
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [reply, setReply] = useState("");
   const [images, setImages] = useState<File[]>([]);
@@ -136,12 +138,12 @@ export function TicketView({ number }: { number: string }) {
     }
     try {
       setTicket(await apiFetch<SupportTicketDetail>(token, `/api/support/tickets/${number}`));
-      setError(null);
-    } catch (loadError) {
-      if (loadError instanceof ApiError && loadError.status === 404) setNotFound(true);
+      setLoadError(null);
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.status === 404) setNotFound(true);
       else
-        setError(
-          loadError instanceof Error ? loadError.message : "The ticket could not be loaded."
+        setLoadError(
+          failure instanceof Error ? failure.message : "The ticket could not be loaded."
         );
     }
   }, [token, number]);
@@ -170,13 +172,16 @@ export function TicketView({ number }: { number: string }) {
       });
       if (fresh) setTicket(fresh);
       setError(null);
+      return true;
     } catch (patchError) {
       setError(patchError instanceof Error ? patchError.message : "The change could not be saved.");
+      return false;
     }
   };
 
   const send = async () => {
-    if (!reply.trim() && images.length === 0) return;
+    // Ctrl+Enter gets here even while the button is disabled.
+    if (sending || (!reply.trim() && images.length === 0)) return;
     setSending(true);
     setError(null);
     try {
@@ -196,6 +201,7 @@ export function TicketView({ number }: { number: string }) {
       };
       if (!response.ok) throw new Error(data.error ?? "The reply could not be sent.");
       if (data.ticket) setTicket(data.ticket);
+      else void load();
       setReply("");
       setImages([]);
       setNotice(
@@ -225,8 +231,8 @@ export function TicketView({ number }: { number: string }) {
   if (!ticket) {
     return (
       <main className="mx-auto max-w-3xl px-6 pb-16 pt-10 md:px-10">
-        {error ? (
-          <p className="text-sm text-destructive-ink">{error}</p>
+        {loadError ? (
+          <p className="text-sm text-destructive-ink">{loadError}</p>
         ) : (
           <div role="status" aria-label="Loading the ticket" className="space-y-3">
             <Skeleton className="h-8 w-2/3 rounded-md" />
@@ -301,9 +307,9 @@ export function TicketView({ number }: { number: string }) {
             </Card>
           )}
 
-          {error && (
+          {(error ?? loadError) && (
             <p role="alert" className="text-sm text-destructive-ink">
-              {error}
+              {error ?? loadError}
             </p>
           )}
 

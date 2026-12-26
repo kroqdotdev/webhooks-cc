@@ -53,12 +53,15 @@ export function categoryLabel(category: string | null): string | null {
   return (MODERATION_CATEGORIES as Record<string, string>)[category] ?? category;
 }
 
-/** "3 days left", "5 hours left". */
+/** "3 days left", "5 hours left", "1 minute left". */
 export function timeLeft(iso: string, now = Date.now()): string {
   const ms = Date.parse(iso) - now;
   if (ms <= 0) return "ending now";
   const hours = Math.round(ms / 3_600_000);
-  if (hours < 1) return `${Math.max(1, Math.round(ms / 60_000))} minutes left`;
+  if (hours < 1) {
+    const minutes = Math.max(1, Math.round(ms / 60_000));
+    return `${minutes} ${minutes === 1 ? "minute" : "minutes"} left`;
+  }
   if (hours < 48) return `${hours} ${hours === 1 ? "hour" : "hours"} left`;
   return `${Math.round(hours / 24)} days left`;
 }

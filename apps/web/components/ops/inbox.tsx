@@ -87,15 +87,26 @@ export function OpsInbox({ number }: { number: string | null }) {
   const [view, setView] = useState<QueueView>("waiting");
   const [queue, setQueue] = useState<QueueItem[] | null>(null);
   const [selected, setSelected] = useState<StaffTicket | null>(null);
+  const [queueError, setQueueError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  // Drops the answer for a view that is no longer the one shown.
+  const queueLoads = useRef(0);
+  // The ticket whose view was already picked, so switching views afterwards stays.
+  const placed = useRef<number | null>(null);
 
   const loadQueue = useCallback(async () => {
+    const mine = ++queueLoads.current;
     try {
       const data = await apiFetch<{ tickets: QueueItem[] }>(token, `/api/ops/tickets?view=${view}`);
+      if (mine !== queueLoads.current) return;
       setQueue(data.tickets);
+      setQueueError(null);
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : "Tickets could not be loaded.");
+      if (mine !== queueLoads.current) return;
+      setQueueError(
+        loadError instanceof Error ? loadError.message : "Tickets could not be loaded."
+      );
     }
   }, [token, view]);
 
@@ -127,7 +138,8 @@ export function OpsInbox({ number }: { number: string | null }) {
 
   // A ticket opened from a link that is not in this view picks its view.
   useEffect(() => {
-    if (!selected || !queue) return;
+    if (!selected || !queue || placed.current === selected.ticket.number) return;
+    placed.current = selected.ticket.number;
     if (queue.some((item) => item.number === selected.ticket.number)) return;
     const t = selected.ticket;
     const fitting: QueueView = t.spam
@@ -140,9 +152,7 @@ export function OpsInbox({ number }: { number: string | null }) {
             ? "user"
             : "waiting";
     if (fitting !== view) setView(fitting);
-    // Only when the selection changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected?.ticket.number]);
+  }, [selected, queue, view]);
 
   const go = useCallback(
     (offset: number) => {
@@ -250,6 +260,7 @@ export function OpsInbox({ number }: { number: string | null }) {
       </section>
 
       <div className="min-w-0">
+        {queueError && <p className="px-6 pt-4 text-sm text-destructive-ink">{queueError}</p>}
         {error && <p className="px-6 pt-4 text-sm text-destructive-ink">{error}</p>}
         {!number ? (
           <div className="hidden p-8 text-sm text-muted-foreground lg:block">
@@ -267,7 +278,8 @@ export function OpsInbox({ number }: { number: string | null }) {
             data={selected}
             token={token}
             onChange={(fresh) => {
-              setSelected(fresh);
+              if (fresh) setSelected(fresh);
+              else void loadTicket();
               void loadQueue();
             }}
           />
@@ -284,7 +296,8 @@ function TicketPane({
 }: {
   data: StaffTicket;
   token: string | null;
-  onChange: (fresh: StaffTicket) => void;
+  /** Null after an action that was done when the ticket could not be read again. */
+  onChange: (fresh: StaffTicket | null) => void;
 }) {
   const { ticket, account } = data;
   const router = useRouter();
@@ -322,7 +335,8 @@ function TicketPane({
   };
 
   const send = async (close: boolean) => {
-    if (!body.trim() && !close && images.length === 0) return;
+    // Ctrl+Enter gets here even while the buttons are disabled.
+    if (sending || (!body.trim() && !close && images.length === 0)) return;
     setSending(true);
     setError(null);
     try {
@@ -337,14 +351,14 @@ function TicketPane({
       });
       const fresh = (await response.json().catch(() => null)) as
         StaffTicket | { error?: string } | null;
-      if (!response.ok || !fresh || !("ticket" in fresh)) {
+      if (!response.ok) {
         throw new Error(
           (fresh as { error?: string } | null)?.error ?? "The reply could not be sent."
         );
       }
       setBody("");
       setImages([]);
-      onChange(fresh);
+      onChange(fresh && "ticket" in fresh ? fresh : null);
     } catch (sendError) {
       setError(sendError instanceof Error ? sendError.message : "The reply could not be sent.");
     } finally {

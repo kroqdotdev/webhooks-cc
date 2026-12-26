@@ -155,7 +155,9 @@ export async function POST(request: Request, { params }: Params) {
         done = "suspended";
         message =
           `Account suspended. ${result.endpoints} ${result.endpoints === 1 ? "endpoint" : "endpoints"} turned off` +
-          (result.sharesStopped ? `, ${result.sharesStopped} live shares stopped.` : ".") +
+          (result.sharesStopped
+            ? `, ${result.sharesStopped} live ${result.sharesStopped === 1 ? "share" : "shares"} stopped.`
+            : ".") +
           result.warnings.map((warning) => ` ${warning}`).join("");
         logId = result.logId ?? null;
         await auditUserAction(request, auth.userId, {

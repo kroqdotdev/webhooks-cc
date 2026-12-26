@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
@@ -108,15 +108,19 @@ export function OpsReports() {
   const [reports, setReports] = useState<OpsEndpointReport[] | null>(null);
   const n = useNotice();
 
+  // Drops an answer once a newer one was asked for, such as for the other view.
+  const loads = useRef(0);
+
   const load = useCallback(async () => {
+    const mine = ++loads.current;
     try {
       const data = await apiFetch<{ reports: OpsEndpointReport[] }>(
         token,
         `/api/ops/reports?view=${view}`
       );
-      setReports(data.reports);
+      if (mine === loads.current) setReports(data.reports);
     } catch (error) {
-      n.fail(error);
+      if (mine === loads.current) n.fail(error);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, view]);
@@ -124,6 +128,11 @@ export function OpsReports() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const show = (next: typeof view) => {
+    setReports(null);
+    setView(next);
+  };
 
   const select = (id: string | null) => {
     router.replace(id ? `${pathname}?report=${id}` : pathname, { scroll: false });
@@ -136,7 +145,7 @@ export function OpsReports() {
           <h1 className="text-lg font-semibold">Reports</h1>
           <RadioGroup
             value={view}
-            onValueChange={(next) => setView(next as typeof view)}
+            onValueChange={(next) => show(next as typeof view)}
             aria-label="Reports to show"
             className="flex items-center gap-1 text-xs"
           >
@@ -213,8 +222,9 @@ export function OpsReports() {
         )}
         <RecordFromEmail
           onRecorded={async (id) => {
-            setView("open");
-            await load();
+            // From the other view, the change of view loads the list.
+            if (view === "open") await load();
+            else show("open");
             select(id);
           }}
         />

@@ -1,4 +1,5 @@
 import { createAdminClient } from "@/lib/supabase/admin";
+import { inChunks } from "@/lib/supabase/in-chunks";
 import { LOG_COLUMNS, staffEmails, toEntry, type ModerationEntry } from "./accounts";
 import type { BlockedDomain } from "./signup";
 
@@ -132,15 +133,14 @@ export async function moderationOverview(): Promise<ModerationOverview> {
       (linkedBans.data ?? []).map((ban) => ban.user_id as string).filter((id) => !listed.has(id))
     ),
   ];
-  const { data: bannedOnly, error: bannedOnlyError } = unlisted.length
-    ? await admin
-        .from("users")
-        .select("id, email, suspended_at, suspended_until")
-        .in("id", unlisted)
-        .is("suspended_at", null)
-    : { data: [], error: null };
-  if (bannedOnlyError) throw bannedOnlyError;
-  const userRows = [...suspendedRows, ...(bannedOnly ?? [])];
+  const bannedOnly = await inChunks(unlisted, (chunk) =>
+    admin
+      .from("users")
+      .select("id, email, suspended_at, suspended_until")
+      .in("id", chunk)
+      .is("suspended_at", null)
+  );
+  const userRows = [...suspendedRows, ...bannedOnly];
   const endpointRows = (endpoints.data ?? []).slice(0, LIMIT);
   const banRows = (bans.data ?? []).slice(0, LIMIT);
   const domainRows = (domains.data ?? []).slice(0, LIMIT);
@@ -149,9 +149,9 @@ export async function moderationOverview(): Promise<ModerationOverview> {
 
   const [bannedRows, currentRows, owners, suspensions] = await Promise.all([
     // Which listed accounts are banned, asked by id so no list limit hides one.
-    userIds.length
-      ? admin.from("banned_emails").select("user_id, category").in("user_id", userIds)
-      : Promise.resolve({ data: [], error: null }),
+    inChunks(userIds, (chunk) =>
+      admin.from("banned_emails").select("user_id, category").in("user_id", chunk)
+    ),
     // The newest log row, report and count per account and endpoint, looked
     // up per id in the database.
     userIds.length || endpointIds.length
@@ -160,41 +160,23 @@ export async function moderationOverview(): Promise<ModerationOverview> {
           p_endpoint_ids: endpointIds,
         })
       : Promise.resolve({ data: [], error: null }),
-    (() => {
-      const ids = [...new Set(endpointRows.map((row) => row.user_id).filter(Boolean))];
-      return ids.length
-        ? admin
-            .from("users")
-            .select("id, email")
-            .in("id", ids as string[])
-        : Promise.resolve({ data: [], error: null });
-    })(),
+    inChunks(
+      endpointRows.flatMap((row) => row.user_id ?? []),
+      (chunk) => admin.from("users").select("id, email").in("id", chunk)
+    ),
     // What each suspension is for (a lift never tells the owner of one for
     // child sexual abuse) and whether a ban's deletion is under way.
-    userIds.length
-      ? admin
-          .from("account_suspensions")
-          .select("user_id, category, deleting_at")
-          .in("user_id", userIds)
-      : Promise.resolve({ data: [], error: null }),
+    inChunks(userIds, (chunk) =>
+      admin
+        .from("account_suspensions")
+        .select("user_id, category, deleting_at")
+        .in("user_id", chunk)
+    ),
   ]);
-  for (const result of [bannedRows, currentRows, owners, suspensions]) {
-    if (result.error) throw result.error;
-  }
-  const suspensionOf = new Map(
-    (
-      (suspensions.data ?? []) as {
-        user_id: string;
-        category: string | null;
-        deleting_at: string | null;
-      }[]
-    ).map((row) => [row.user_id, row])
-  );
+  if (currentRows.error) throw currentRows.error;
+  const suspensionOf = new Map(suspensions.map((row) => [row.user_id, row]));
   const banCategory = new Map<string, string | null>();
-  for (const ban of (bannedRows.data ?? []) as {
-    user_id: string | null;
-    category: string | null;
-  }[]) {
+  for (const ban of bannedRows) {
     if (ban.user_id && !banCategory.has(ban.user_id)) banCategory.set(ban.user_id, ban.category);
   }
   const current = (currentRows.data ?? []) as CurrentRow[];
@@ -218,7 +200,7 @@ export async function moderationOverview(): Promise<ModerationOverview> {
     const row = logId ? logById.get(logId) : undefined;
     return row ? toEntry(row, staff) : null;
   };
-  const ownerEmail = new Map((owners.data ?? []).map((row) => [row.id, row.email]));
+  const ownerEmail = new Map(owners.map((row) => [row.id, row.email]));
 
   return {
     accounts: userRows.map((user) => {

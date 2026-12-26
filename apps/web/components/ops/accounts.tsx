@@ -29,20 +29,25 @@ export function AccountSearch() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
     const timer = setTimeout(async () => {
       try {
-        setResults(
-          await apiFetch<AccountSummary[]>(
-            token,
-            `/api/ops/accounts?q=${encodeURIComponent(query)}`
-          )
+        const found = await apiFetch<AccountSummary[]>(
+          token,
+          `/api/ops/accounts?q=${encodeURIComponent(query)}`
         );
+        if (cancelled) return;
+        setResults(found);
         setError(null);
       } catch (searchError) {
+        if (cancelled) return;
         setError(searchError instanceof Error ? searchError.message : "The search failed.");
       }
     }, 250);
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [query, token]);
 
   // A slug can match an account's email too, so the endpoint lookup is
@@ -121,6 +126,7 @@ export function AccountInspector({ id }: { id: string }) {
   const load = useCallback(async () => {
     try {
       setAccount(await apiFetch<AccountDetail>(token, `/api/ops/accounts/${id}`));
+      setError(null);
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "The account could not be loaded.");
     }
@@ -138,6 +144,7 @@ export function AccountInspector({ id }: { id: string }) {
         json: { internal: !account.internal },
       });
       setAccount({ ...account, internal: !account.internal });
+      setError(null);
     } catch (toggleError) {
       setError(
         toggleError instanceof Error ? toggleError.message : "The change could not be saved."
@@ -155,6 +162,7 @@ export function AccountInspector({ id }: { id: string }) {
     try {
       await apiFetch(token, `/api/ops/accounts/${id}/two-factor`, { method: "DELETE" });
       setAccount({ ...account, twoFactor: false });
+      setError(null);
     } catch (resetError) {
       setError(
         resetError instanceof Error ? resetError.message : "Two-factor sign-in is still on."

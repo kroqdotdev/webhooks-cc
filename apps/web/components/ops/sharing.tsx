@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -113,15 +113,19 @@ function Reports() {
   const [matchUrl, setMatchUrl] = useState("");
   const n = useNotice();
 
+  // Drops an answer once a newer one was asked for, such as for the other view.
+  const loads = useRef(0);
+
   const load = useCallback(async () => {
+    const mine = ++loads.current;
     try {
       const data = await apiFetch<{ reports: OpsReport[] }>(
         token,
         `/api/ops/sharing/reports?view=${view}`
       );
-      setReports(data.reports);
+      if (mine === loads.current) setReports(data.reports);
     } catch (error) {
-      n.fail(error);
+      if (mine === loads.current) n.fail(error);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, view]);
@@ -148,7 +152,10 @@ function Reports() {
     <div className="space-y-4">
       <RadioGroup
         value={view}
-        onValueChange={(next) => setView(next as typeof view)}
+        onValueChange={(next) => {
+          setReports(null);
+          setView(next as typeof view);
+        }}
         aria-label="Reports to show"
         className="flex flex-wrap items-center gap-2 text-xs"
       >
@@ -169,7 +176,7 @@ function Reports() {
       </RadioGroup>
       <Notice notice={n.notice} />
       {!reports ? (
-        <Skeleton className="h-32 w-full rounded-md" />
+        n.notice?.ok !== false && <Skeleton className="h-32 w-full rounded-md" />
       ) : reports.length === 0 ? (
         <p className="text-sm text-muted-foreground">
           {view === "open" ? "No report is waiting." : "No resolved reports yet."}
@@ -438,7 +445,7 @@ function LiveShares() {
     <div className="space-y-3">
       <Notice notice={n.notice} />
       {!shares ? (
-        <Skeleton className="h-32 w-full rounded-md" />
+        n.notice?.ok !== false && <Skeleton className="h-32 w-full rounded-md" />
       ) : shares.length === 0 ? (
         <p className="text-sm text-muted-foreground">Nothing is live.</p>
       ) : (
@@ -579,7 +586,7 @@ function BlockedLists() {
       </Card>
       <Notice notice={n.notice} />
       {!blocks ? (
-        <Skeleton className="h-32 w-full rounded-md" />
+        n.notice?.ok !== false && <Skeleton className="h-32 w-full rounded-md" />
       ) : (
         <div className="grid gap-4 md:grid-cols-2">
           <BlockList
@@ -688,7 +695,13 @@ function Reputation() {
     }
   };
 
-  if (!data) return <Skeleton className="h-32 w-full rounded-md" />;
+  if (!data) {
+    return n.notice ? (
+      <Notice notice={n.notice} />
+    ) : (
+      <Skeleton className="h-32 w-full rounded-md" />
+    );
+  }
   return (
     <div className="space-y-4">
       <Card className="space-y-2 text-sm">
@@ -796,7 +809,7 @@ export function AccountSharingPanel({ userId }: { userId: string }) {
     <Card className="space-y-2 text-sm">
       <h2 className="font-semibold">Sharing</h2>
       {!account ? (
-        <Skeleton className="h-16 w-full rounded-md" />
+        !n.notice && <Skeleton className="h-16 w-full rounded-md" />
       ) : (
         <>
           <p className="text-muted-foreground">

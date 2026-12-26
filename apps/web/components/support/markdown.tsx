@@ -11,7 +11,7 @@ import { CodeBox } from "@/components/ui/code";
 
 type Block =
   | { type: "code"; text: string }
-  | { type: "list"; ordered: boolean; items: string[] }
+  | { type: "list"; ordered: boolean; start?: number; items: string[] }
   | { type: "paragraph"; text: string };
 
 export function parseBlocks(source: string): Block[] {
@@ -37,7 +37,7 @@ export function parseBlocks(source: string): Block[] {
       continue;
     }
     const bullet = /^\s*[-*]\s+(.*)$/.exec(line);
-    const numbered = /^\s*\d+[.)]\s+(.*)$/.exec(line);
+    const numbered = /^\s*(\d+)[.)]\s+(.*)$/.exec(line);
     if (bullet || numbered) {
       flush();
       const ordered = !bullet;
@@ -51,7 +51,13 @@ export function parseBlocks(source: string): Block[] {
         i++;
       }
       i--;
-      blocks.push({ type: "list", ordered, items });
+      blocks.push({
+        type: "list",
+        ordered,
+        // Blank lines and code split a list, so each part keeps the number it was given.
+        start: numbered ? Number(numbered[1]) : undefined,
+        items,
+      });
       continue;
     }
     if (line.trim() === "") {
@@ -142,6 +148,7 @@ export function Markdown({ source, className }: { source: string; className?: st
           return (
             <Tag
               key={index}
+              start={block.start}
               className={block.ordered ? "list-decimal space-y-1 pl-5" : "list-disc space-y-1 pl-5"}
             >
               {block.items.map((item, itemIndex) => (

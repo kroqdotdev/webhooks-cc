@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -78,12 +78,21 @@ export function OpsRefunds() {
   const [data, setData] = useState<{ installed: boolean; refunds: HeldRefund[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  // Drops an answer once a newer one was asked for, such as for the other view.
+  const loads = useRef(0);
 
   const load = useCallback(async () => {
+    const mine = ++loads.current;
     try {
-      setData(await apiFetch(token, `/api/ops/refunds?view=${view}`));
+      const fresh = await apiFetch<NonNullable<typeof data>>(
+        token,
+        `/api/ops/refunds?view=${view}`
+      );
+      if (mine !== loads.current) return;
+      setData(fresh);
       setError(null);
     } catch (loadError) {
+      if (mine !== loads.current) return;
       setError(loadError instanceof Error ? loadError.message : "Refunds could not be loaded.");
     }
   }, [token, view]);
@@ -112,7 +121,10 @@ export function OpsRefunds() {
         <h1 className="text-lg font-semibold">Refunds</h1>
         <RadioGroup
           value={view}
-          onValueChange={(next) => setView(next as typeof view)}
+          onValueChange={(next) => {
+            setData(null);
+            setView(next as typeof view);
+          }}
           aria-label="Refunds to show"
           className="flex gap-1 text-xs"
         >
@@ -280,6 +292,7 @@ export function SavedReplies() {
   const remove = async (id: string) => {
     try {
       await apiFetch(token, `/api/ops/saved-replies/${id}`, { method: "DELETE" });
+      setError(null);
       await load();
     } catch (removeError) {
       setError(

@@ -168,20 +168,22 @@ export async function getViewSession(
   if (error) throw error;
   if (!session || session.staff_id !== staffId || session.ended_at) return null;
   if (new Date(session.expires_at).getTime() <= Date.now()) return null;
-  const { data: user } = await admin
+  const { data: user, error: userError } = await admin
     .from("users")
     .select("email, name, home_site")
     .eq("id", session.user_id)
     .maybeSingle();
+  if (userError) throw userError;
   if (!user) return null;
   const account = { email: user.email, name: user.name, homeSite: user.home_site };
 
   if (session.report_id) {
-    const { data: report } = await admin
+    const { data: report, error: reviewError } = await admin
       .from("abuse_reports")
       .select("user_id, status, resolved_at")
       .eq("id", session.report_id)
       .maybeSingle();
+    if (reviewError) throw reviewError;
     if (!report || report.user_id !== session.user_id || !reviewAllowed(report)) return null;
     return {
       id: session.id,
@@ -195,11 +197,12 @@ export async function getViewSession(
   }
 
   if (!session.ticket_id) return null;
-  const { data: ticket } = await admin
+  const { data: ticket, error: ticketError } = await admin
     .from("support_tickets")
     .select("number, status, closed_at, access_granted")
     .eq("id", session.ticket_id)
     .maybeSingle();
+  if (ticketError) throw ticketError;
   if (!ticket || !grantActive(ticket)) return null;
   return {
     id: session.id,

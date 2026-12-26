@@ -59,10 +59,16 @@ export async function POST(request: Request, { params }: { params: Promise<{ num
       targetId: row.id,
       metadata: { images: stored },
     });
-    const fresh = await userTicketRow(auth.userId, Number(raw));
+    // The reply is stored: a read that fails now must not have it sent twice.
+    const ticket = await userTicketRow(auth.userId, row.number)
+      .then((again) => again && ticketDetail(again, "user"))
+      .catch((error) => {
+        reportError("[support] reading a ticket after a reply failed", error);
+        return null;
+      });
     return Response.json(
       {
-        ticket: fresh ? await ticketDetail(fresh, "user") : null,
+        ticket,
         imagesFailed: form.value.images.length - stored,
       },
       { status: 201 }

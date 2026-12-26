@@ -36,12 +36,13 @@ async function staffReplies(ticket: Ticket): Promise<{ replies: Reply[]; newest:
     .eq("ticket_id", ticket.id)
     .eq("author", "staff")
     .eq("kind", "message")
-    .order("created_at", { ascending: true })
+    // The newest when there are more, which emails turned off for a while leave.
+    .order("created_at", { ascending: false })
     .limit(20);
   if (ticket.user_notified_at) query = query.gt("created_at", ticket.user_notified_at);
   const { data, error } = await query;
   if (error) throw error;
-  const rows = data ?? [];
+  const rows = (data ?? []).reverse();
   const ids = [...new Set(rows.map((row) => row.author_id).filter((id): id is string => !!id))];
   const names = new Map<string, string>();
   if (ids.length > 0) {
@@ -174,11 +175,7 @@ export function startSupportNotifier(): void {
     try {
       await sendSupportNotifications();
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      // A database without migration 00087 has nothing to send yet.
-      if (!/support_claim_notifications|support_notifications/.test(message)) {
-        reportError("[support] notification poll failed", error);
-      }
+      reportError("[support] notification poll failed", error);
     } finally {
       running = false;
     }

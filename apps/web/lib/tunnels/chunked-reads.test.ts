@@ -27,7 +27,9 @@ function rowsFor(table: string, filters: Map<string, string[]>): unknown[] {
   const only = (col: string) => filters.get(col);
   if (table === "tunnel_shares") {
     const ids = only("id");
-    return ids ? runs.filter((r) => ids.includes(r.id)) : runs;
+    // Whole lists are read a page at a time, after the last id of the page before.
+    const [after = ""] = only("after id") ?? [];
+    return runs.filter((r) => (ids ? ids.includes(r.id) : r.id > after));
   }
   if (table === "users")
     return (only("id") ?? []).map((id) => ({
@@ -53,8 +55,12 @@ function rowsFor(table: string, filters: Map<string, string[]>): unknown[] {
 function query(table: string) {
   const filters = new Map<string, string[]>();
   const builder: Record<string, unknown> = {};
-  for (const m of ["select", "eq", "is", "not", "lt", "gt", "limit", "order", "update"])
+  for (const m of ["select", "eq", "is", "not", "lt", "limit", "order", "update"])
     builder[m] = () => builder;
+  builder.gt = (col: string, value: string) => {
+    filters.set(`after ${col}`, [value]);
+    return builder;
+  };
   builder.in = (col: string, values: string[]) => {
     inSizes.push(values.length);
     filters.set(col, values);
