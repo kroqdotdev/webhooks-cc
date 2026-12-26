@@ -16,6 +16,7 @@ hyper-util = { version = "0.1", features = ["server-graceful", "service", "tokio
 # Closing one side of a shared socket (serve.rs). Already in the build.
 socket2 = "0.6"
 tokio = { version = "1", features = ["full"] }
+libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 tracing = "0.1"
