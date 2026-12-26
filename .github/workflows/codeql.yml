@@ -1,10 +1,8 @@
 name: CodeQL Security Analysis
 
 on:
-  push:
-    branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, scratch/ci-base]
   schedule:
     # Run weekly on Sundays at midnight
     - cron: "0 0 * * 0"

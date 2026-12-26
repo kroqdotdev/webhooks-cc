@@ -6,11 +6,11 @@ permissions:
 
 on:
   push:
-    branches: [main]
+    branches: [main, scratch/ci-base]
   pull_request:
-    branches: [main]
+    branches: [main, scratch/ci-base]
   merge_group:
-    branches: [main]
+    branches: [main, scratch/ci-base]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -314,7 +314,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/cli-rs
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/scratch/ci-base' }}
 
       - name: Build
         run: cargo build
@@ -337,7 +337,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/cli-rs
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/scratch/ci-base' }}
 
       # The release build is the only other Windows build, and it runs when a
       # version is tagged; this catches a Windows-only break on every PR.
@@ -362,7 +362,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/cli-rs
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/scratch/ci-base' }}
 
       # The release build is the only other macOS build, and it runs when a
       # version is tagged; this catches a macOS-only break (signals, paths)
@@ -390,7 +390,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/cli-rs
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/scratch/ci-base' }}
 
       - name: Run tests
         run: cargo test --verbose
@@ -411,7 +411,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/receiver-rs
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/scratch/ci-base' }}
 
       - name: Build
         run: cargo build
@@ -432,7 +432,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/receiver-rs
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/scratch/ci-base' }}
 
       - name: Run tests
         run: cargo test --verbose
@@ -455,7 +455,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/receiver-rs
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/scratch/ci-base' }}
 
       - name: Run clippy
         run: cargo clippy -- -D warnings
@@ -476,7 +476,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/mx-rs
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/scratch/ci-base' }}
 
       - name: Run tests
         run: cargo test --locked
@@ -499,7 +499,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/mx-rs
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/scratch/ci-base' }}
 
       - name: Check formatting
         run: cargo fmt --check
@@ -526,7 +526,7 @@ jobs:
           workspaces: |
             apps/edge-rs
             crates/tunnel
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/scratch/ci-base' }}
 
       - name: Test the tunnel protocol crate
         run: cargo test --locked
@@ -555,7 +555,7 @@ jobs:
           workspaces: |
             apps/edge-rs
             crates/tunnel
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/scratch/ci-base' }}
 
       - name: Check formatting (tunnel crate)
         run: cargo fmt --check
@@ -590,7 +590,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/parser-rs
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/scratch/ci-base' }}
 
       - name: Run tests
         run: cargo test --locked
@@ -613,7 +613,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/parser-rs
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/scratch/ci-base' }}
 
       - name: Check formatting
         run: cargo fmt --check
@@ -640,7 +640,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/cli-rs
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/scratch/ci-base' }}
 
       - name: Run clippy
         run: cargo clippy -- -D warnings
@@ -680,4 +680,4 @@ jobs:
           # Only main saves layers. A pull request's copy is readable by that
           # pull request alone, takes a minute to write for the web image, and
           # pushes caches every branch reads out of the repository's 10 GB.
-          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=gha,scope={0},mode=max', matrix.image) || '' }}
+          cache-to: ${{ github.ref == 'refs/heads/scratch/ci-base' && format('type=gha,scope={0},mode=max', matrix.image) || '' }}
