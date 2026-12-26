@@ -6,7 +6,10 @@ import subprocess
 import sys
 from importlib import metadata
 
+import pytest
+
 import _webhooks_cc_pytest
+import webhooks_cc as sdk
 from webhooks_cc import client, pytest_plugin
 
 
@@ -28,3 +31,13 @@ def test_the_old_name_is_the_same_module() -> None:
 
 def test_the_fixtures_read_the_key_the_client_reads() -> None:
     assert _webhooks_cc_pytest.API_KEY_ENV == client.API_KEY_ENV
+
+
+def test_a_patched_package_name_does_not_reach_the_fixtures(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("WHK_API_KEY", "whcc_test")
+    monkeypatch.setattr(sdk, "WebhooksCC", None)
+    fixture = _webhooks_cc_pytest.webhooks_cc.__wrapped__()  # type: ignore[attr-defined]
+    assert isinstance(next(fixture), client.WebhooksCC)
+    fixture.close()

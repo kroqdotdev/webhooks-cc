@@ -34,7 +34,8 @@ import pytest
 
 # pytest loads this module in every run where the SDK is installed, whether a
 # test uses it or not. It sits beside the package, not in it, and imports it in
-# the fixtures, because the package takes far longer to load.
+# the fixtures, because the package takes far longer to load. They import from its
+# modules, so that a test's patch of `webhooks_cc.WebhooksCC` stays with the test.
 if TYPE_CHECKING:
     from webhooks_cc import Endpoint, WebhooksCC
 
@@ -63,7 +64,7 @@ def webhooks_cc() -> Iterator[WebhooksCC]:
             f"{API_KEY_ENV} is not set: {create} "
             f"Set {REQUIRE_API_KEY_ENV}=1 to fail instead of skipping."
         )
-    from webhooks_cc import WebhooksCC
+    from webhooks_cc.client import WebhooksCC
 
     with WebhooksCC() as client:
         yield client
@@ -71,7 +72,8 @@ def webhooks_cc() -> Iterator[WebhooksCC]:
 
 def _endpoint(client: WebhooksCC, name: str) -> Iterator[Endpoint]:
     """A temporary endpoint; a rate limit fails the test with its one-line message."""
-    from webhooks_cc import RateLimitError, temporary_endpoint
+    from webhooks_cc.errors import RateLimitError
+    from webhooks_cc.testing import temporary_endpoint
 
     created: AbstractContextManager[Endpoint] = temporary_endpoint(client, name[:100])
     try:

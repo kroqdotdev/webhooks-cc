@@ -1,7 +1,7 @@
 """The plugin pytest loads through this package's ``pytest11`` entry point.
 
 It defines no fixtures of its own. ``webhooks_cc`` and ``webhooks_cc_endpoint``
-are defined once, in the SDK (:mod:`webhooks_cc.pytest_plugin`), and the SDK
+are defined once, by the SDK (:mod:`_webhooks_cc_pytest`), and the SDK
 registers them through an entry point named ``webhooks_cc``. This plugin:
 
 - registers that module under the same name when pytest did not load it, as
@@ -17,15 +17,17 @@ import importlib
 import os
 import sys
 from collections.abc import Sequence
+from types import ModuleType
 
 import pytest
 
-#: The SDK module that defines the fixtures. It is imported when pytest
+#: The SDK module that defines the fixtures, and its name in an SDK up to 0.14,
+#: where it loads the whole SDK. It is imported when pytest
 #: configures, never when this module is imported: with plugin autoload off,
 #: pytest imports this module before it can mark the SDK for assertion
 #: rewriting, and importing the SDK here would make it warn "Module already
 #: imported so cannot be rewritten" (an error under ``filterwarnings = error``).
-SDK_FIXTURES_MODULE = "webhooks_cc.pytest_plugin"
+SDK_FIXTURES_MODULES = ("_webhooks_cc_pytest", "webhooks_cc.pytest_plugin")
 
 #: The environment variable the SDK's client reads its key from
 #: (``webhooks_cc.client.API_KEY_ENV``).
@@ -46,8 +48,21 @@ def _sdk_fixtures(config: pytest.Config) -> object | None:
     by_name: object | None = manager.get_plugin(SDK_PLUGIN_NAME)
     if by_name is not None:
         return by_name
-    module = sys.modules.get(SDK_FIXTURES_MODULE)
-    return module if module is not None and manager.is_registered(module) else None
+    for name in SDK_FIXTURES_MODULES:
+        module = sys.modules.get(name)
+        if module is not None and manager.is_registered(module):
+            return module
+    return None
+
+
+def _import_sdk_fixtures() -> ModuleType:
+    own, old = SDK_FIXTURES_MODULES
+    try:
+        return importlib.import_module(own)
+    except ModuleNotFoundError as error:
+        if error.name != own:
+            raise
+        return importlib.import_module(old)
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -55,7 +70,7 @@ def pytest_configure(config: pytest.Config) -> None:
     manager = config.pluginmanager
     if manager.is_blocked(SDK_PLUGIN_NAME) or manager.has_plugin(SDK_PLUGIN_NAME):
         return
-    sdk_fixtures = importlib.import_module(SDK_FIXTURES_MODULE)
+    sdk_fixtures = _import_sdk_fixtures()
     if manager.is_registered(sdk_fixtures):
         return
     manager.register(sdk_fixtures, SDK_PLUGIN_NAME)
