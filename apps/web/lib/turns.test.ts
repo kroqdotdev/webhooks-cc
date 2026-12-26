@@ -1,7 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { encodeInTurns, inTurns, joinInTurns, nextTurn, rest } from "./turns";
 
 describe("turns", () => {
+  afterEach(() => void vi.restoreAllMocks());
+
   it("give one waiter its turn per round of the event loop", async () => {
     const order: string[] = [];
     const round = () => new Promise<void>((resolve) => setImmediate(resolve));
@@ -31,6 +33,7 @@ describe("turns", () => {
   });
 
   it("go on at once while a turn lasts", async () => {
+    vi.spyOn(performance, "now").mockReturnValue(performance.now());
     await nextTurn();
     let elsewhere = false;
     setImmediate(() => (elsewhere = true));
@@ -39,15 +42,17 @@ describe("turns", () => {
   });
 
   it("go on at once when the event loop was free just before", async () => {
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    const now = performance.now();
+    const clock = vi.spyOn(performance, "now").mockReturnValue(now);
+    await nextTurn();
+    await new Promise((resolve) => setImmediate(resolve));
+    clock.mockReturnValue(now + 30);
     let elsewhere = false;
     setImmediate(() => (elsewhere = true));
     await rest();
     expect(elsewhere).toBe(false);
     // Work of the same round shares the turn.
-    const until = performance.now() + 12;
-    while (performance.now() < until);
-    await Promise.resolve();
+    clock.mockReturnValue(now + 42);
     await rest();
     expect(elsewhere).toBe(true);
   });
