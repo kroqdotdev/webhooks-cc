@@ -206,8 +206,9 @@ function TeamDetailContent() {
     if (!returnedFromCheckout || !isTeamActive) return;
     const url = new URL(window.location.href);
     url.searchParams.delete("subscribed");
-    router.replace(`${url.pathname}${url.search}`, { scroll: false });
-  }, [returnedFromCheckout, isTeamActive, router]);
+    // Not router.replace(): when its request fails, Next loads the page anew.
+    window.history.replaceState(null, "", `${url.pathname}${url.search}`);
+  }, [returnedFromCheckout, isTeamActive]);
 
   const poolPercent =
     team && team.requestLimit > 0

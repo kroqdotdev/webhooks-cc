@@ -83,7 +83,6 @@ function ReceivingSection({
   endpoint: EndpointSettingsPanelProps["endpoint"];
   isOwner: boolean;
 }) {
-  const router = useAnnouncedRouter();
   const { leaving } = useSettingsLeave();
   // On webhooks.cc the email-only settings fold away unless they are in use;
   // mailhooks.cc shows them open.
@@ -179,7 +178,13 @@ function ReceivingSection({
               const params = new URLSearchParams(window.location.search);
               if (params.get("endpoint") !== endpoint.slug) {
                 params.set("endpoint", endpoint.slug);
-                router.replace(`${window.location.pathname}?${params.toString()}`);
+                // Not router.replace(): when its request fails, Next loads the
+                // page anew, without the unsaved edits and maybe without this save.
+                window.history.replaceState(
+                  null,
+                  "",
+                  `${window.location.pathname}?${params.toString()}`
+                );
               }
             }
             const savedSite = listedOn;
