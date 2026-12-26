@@ -561,6 +561,8 @@ export async function pollClaim(claimToken: string): Promise<PollResult> {
   }
 
   if (registration.claimed_at && registration.user_id) {
+    // Also finds nothing while the account is suspended (a trigger, migration
+    // 00133): the claim stays uncollected until the suspension ends.
     const { data: consumed, error: consumeError } = await admin
       .from("agent_registrations")
       .update({ claim_consumed_at: new Date().toISOString() })

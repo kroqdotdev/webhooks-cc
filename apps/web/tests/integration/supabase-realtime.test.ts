@@ -250,6 +250,34 @@ describe("Supabase Realtime broadcast topics", () => {
     await anonClient.removeAllChannels();
   }, 40_000);
 
+  // Migration 00133. The token outlives the suspension here: only the
+  // account's row says it is suspended, as for PostgREST.
+  it("refuses a suspended account its topics, and gives them back after", async () => {
+    const client = await signedInClient(owner.email);
+    const topics = [`endpoint:${endpointId}`, `user:${owner.id}`];
+    const suspend = (at: string | null) =>
+      admin
+        .from("users")
+        .update({ suspended_at: at } as never)
+        .eq("id", owner.id);
+    expect((await suspend(new Date().toISOString())).error).toBeNull();
+    try {
+      for (const topic of topics) {
+        await expect(listen(client, topic)).rejects.toThrow(REFUSED);
+        const { data } = await client.rpc(
+          "can_join_realtime_topic" as never,
+          { p_topic: topic } as never
+        );
+        expect(data).toBe(false);
+      }
+      await client.removeAllChannels();
+    } finally {
+      await suspend(null);
+    }
+    for (const topic of topics) await (await listen(client, topic)).close();
+    await client.auth.signOut();
+  }, 40_000);
+
   it("signals request inserts on a team-shared endpoint to a team member", async () => {
     const member = await createUser("test-realtime-member");
     let teamId = "";

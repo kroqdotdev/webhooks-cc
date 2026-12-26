@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   getUser: vi.fn(),
   getSession: vi.fn(),
   owesSecondFactor: vi.fn(),
+  accountActive: vi.fn(),
 }));
 
 vi.mock("@/lib/supabase/server", () => ({
@@ -11,6 +12,7 @@ vi.mock("@/lib/supabase/server", () => ({
     auth: { getUser: mocks.getUser, getSession: mocks.getSession },
   }),
 }));
+vi.mock("@/lib/account-status", () => ({ accountActive: mocks.accountActive }));
 vi.mock("@/lib/observability", () => ({ reportError: vi.fn() }));
 vi.mock("@/lib/mfa-session", () => ({ owesSecondFactor: mocks.owesSecondFactor }));
 
@@ -25,6 +27,7 @@ describe("deviceApprover", () => {
     mocks.getUser.mockResolvedValue({ data: { user }, error: null });
     mocks.getSession.mockResolvedValue({ data: { session: { access_token: "jwt" } } });
     mocks.owesSecondFactor.mockResolvedValue(false);
+    mocks.accountActive.mockResolvedValue(true);
   });
 
   it("is the signed-in person", async () => {
@@ -47,6 +50,13 @@ describe("deviceApprover", () => {
     expect(mocks.owesSecondFactor).toHaveBeenCalledWith(user, "jwt");
   });
 
+  it("refuses a suspended account whose session still works", async () => {
+    mocks.accountActive.mockResolvedValue(false);
+    const result = await deviceApprover();
+    expect("error" in result && result.error.status).toBe(401);
+    expect(mocks.accountActive).toHaveBeenCalledWith("user-1");
+  });
+
   it("asks to try again when the session could not be checked", async () => {
     mocks.getUser.mockResolvedValueOnce({ data: { user: null }, error: { status: 503 } });
     const signIn = await deviceApprover();
@@ -55,5 +65,9 @@ describe("deviceApprover", () => {
     mocks.owesSecondFactor.mockRejectedValueOnce({ code: "PGRST003", message: "Timed out" });
     const factor = await deviceApprover();
     expect("error" in factor && factor.error.status).toBe(503);
+
+    mocks.accountActive.mockRejectedValueOnce({ code: "57P03" });
+    const account = await deviceApprover();
+    expect("error" in account && account.error.status).toBe(503);
   });
 });
