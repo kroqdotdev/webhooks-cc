@@ -1,0 +1,8 @@
+{
+  "title": "Smoother handling of large emails and requests",
+  "items": [
+    "Google Sheets rows and file drop CSV and XML files are built faster for emails with many line items",
+    "Templates, Google Sheets rows, files and parsed attachments for large emails and requests are worked out in short steps in the background",
+    "Large deliveries are shared out more evenly between accounts"
+  ]
+}
