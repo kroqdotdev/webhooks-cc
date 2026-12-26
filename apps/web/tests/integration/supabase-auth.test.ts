@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { describe, it, expect, afterAll, beforeAll } from "vitest";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { updateDisplayName } from "@/lib/supabase/profile";
@@ -160,6 +161,20 @@ describe("Supabase Auth Integration", () => {
       expect(users![0].id).toBe(testUserId);
       expect(users![0].email).toBe(TEST_EMAIL);
     });
+  });
+
+  // Migrations 00037 and 00130: a function made without any grant or revoke of
+  // its own. Needs psql on PATH and SUPABASE_DB_URL; the function is rolled back.
+  it("a new function is callable by the service role only", () => {
+    const callers = execFileSync("psql", [process.env.SUPABASE_DB_URL!, "-qAt"], {
+      input: `begin;
+create function public.auth_test_new_function() returns integer language sql as 'select 1';
+select string_agg(r, ',' order by r) from unnest(array['anon', 'authenticated', 'service_role']) r
+ where has_function_privilege(r, 'public.auth_test_new_function()', 'execute');
+rollback;`,
+      encoding: "utf8",
+    });
+    expect(callers.trim()).toBe("service_role");
   });
 
   // Every write to endpoints and api_keys goes through a server route with the

@@ -960,8 +960,8 @@ async function spendLocked(
  * Runs what follows a take. A spend is taken, so whatever throws from here
  * (a settle, an audit write, a read) may come after Polar was asked: the
  * spend is kept counted as unsettled where that can still be recorded, the
- * owner is told it may have been charged, and the asker gets
- * outcome_unknown, never a plain failure.
+ * owner is told it may have been charged (or that it was, when the database
+ * knows), and the asker gets outcome_unknown, never a plain failure.
  */
 async function afterTake<T>(
   context: SpendContext,
@@ -979,10 +979,11 @@ async function afterTake<T>(
       "[agent-budget] a spend failed after it was taken",
       loggablePolarError(kept ? kept.original : error)
     );
+    let settled: string | null = null;
     let settleError: unknown = null;
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        await settle(id, "unsettled", kept ? kept.outcome : null);
+        settled = await settle(id, "unsettled", kept ? kept.outcome : null);
         settleError = null;
         break;
       } catch (thrown) {
@@ -992,7 +993,8 @@ async function afterTake<T>(
     if (settleError) {
       reportError("[agent-budget] could not keep a failed spend unsettled", settleError);
     }
-    await tellOwner(id, "unknown");
+    // A webhook may have shown Polar made it before this could be recorded.
+    await tellOwner(id, settled === "applied" ? "spent" : "unknown");
     return unknownResponse(context, kept ? kept.words : OUTCOME_UNKNOWN_WORDS);
   }
 }

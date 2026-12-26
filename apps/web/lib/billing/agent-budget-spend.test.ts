@@ -234,7 +234,11 @@ describe("trySpendFromBudget", () => {
     expect(db.rpcCalls.some((call) => call.name === "take_agent_budget")).toBe(false);
   });
 
-  it("answers outcome_unknown, not a plain failure, when recording a made change throws", async () => {
+  // The database answers "applied" when a webhook showed the change was made.
+  it.each([
+    ["unsettled", "unknown"],
+    ["applied", "spent"],
+  ])("answers outcome_unknown when recording a made change throws (%s)", async (kept, email) => {
     db.rpc.take_agent_budget = () => ({ status: "taken", id: "spend-1", left: 5000 });
     let failed = false;
     db.rpc.settle_agent_budget_spend = (args) => {
@@ -242,7 +246,7 @@ describe("trySpendFromBudget", () => {
         failed = true;
         throw new Error("statement timeout");
       }
-      return args.p_status;
+      return kept;
     };
     mocks.makeBillingChange.mockResolvedValue({ outcome: { executed: true, applied: "now" } });
     const attempt = await trySpendFromBudget(request(), CALLER, null, CHANGE);
@@ -251,6 +255,8 @@ describe("trySpendFromBudget", () => {
     expect(response.status).toBe(502);
     expect(await response.json()).toMatchObject({ code: "outcome_unknown", viaBudget: true });
     expect(settles()).toEqual(["applied", "unsettled"]);
+    const claims = db.rpcCalls.filter((call) => call.name === "claim_agent_budget_email");
+    expect(claims.map((call) => call.args.p_kind)).toEqual(["spent", email]);
   });
 
   it("counts a change at its charge plus the renewal rise and records that rise as counted", async () => {

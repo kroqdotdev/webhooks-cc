@@ -122,18 +122,21 @@ select json_build_object(
       group by s.kind) k));
 `;
 
-function runJobs(schedule = ""): { ran: string[]; kept: Record<string, number[]> } {
+/** Runs SQL in a transaction that is rolled back, and parses its last line. */
+function rolledBack(sql: string) {
   const out = execFileSync("psql", [DB_URL!, "-qAt", "-v", "ON_ERROR_STOP=1"], {
     input: `begin;
 set local client_min_messages = error;
 set local lock_timeout = '10s';
-${schedule}
-${SEED}
-${RUN_JOBS}
+${sql}
 rollback;`,
     encoding: "utf8",
   });
   return JSON.parse(out.trim().split("\n").at(-1)!);
+}
+
+function runJobs(schedule = ""): { ran: string[]; kept: Record<string, number[]> } {
+  return rolledBack(`${schedule}${SEED}${RUN_JOBS}`);
 }
 
 describe("scheduled jobs and retention", () => {
@@ -152,5 +155,30 @@ select cron.schedule('retention-jobs-test', '0 0 1 1 *', 'SELECT public.retentio
     expect(ran).toContain("retention-jobs-test");
     expect(kept.business).toEqual([5, 30]);
     expect(kept.team_business).toEqual([5, 30]);
+  });
+});
+
+describe("the job that deletes old abuse reports", () => {
+  it("keeps one for its own suspension, not for another one of the account", () => {
+    const kept = rolledBack(`
+create temp table report as
+  select gen_random_uuid() id, gen_random_uuid() user_id, made_by
+    from unnest(array['this report', 'staff']) made_by;
+insert into auth.users (id, email, instance_id, aud, role)
+  select user_id, 'report-job-' || user_id || '@webhooks-test.local',
+         '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated' from report;
+insert into public.abuse_reports
+    (id, source, kind, target, url, slug, user_id, details, good_faith, status, created_at, acted_at, resolved_at)
+  select id, 'staff', 'phishing', 'endpoint', 'https://example.com', 'report-job', user_id, 'A test.',
+         true, 'resolved', now() - interval '366 days', now() - interval '366 days', now() - interval '365 days'
+    from report;
+update public.users set suspended_at = now() where id in (select user_id from report);
+insert into public.account_suspensions (user_id, category, report_id)
+  select user_id, 'phishing', case made_by when 'this report' then id end from report;
+do $$ begin
+  execute (select command from cron.job where jobname = 'tunnel-reports-cleanup');
+end $$;
+select json_agg(made_by) from report join public.abuse_reports using (id);`);
+    expect(kept).toEqual(["this report"]);
   });
 });
