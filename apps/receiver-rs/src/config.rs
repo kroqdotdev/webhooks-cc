@@ -5,8 +5,6 @@ pub struct Config {
     pub database_url: String,
     pub capture_shared_secret: String,
     pub port: u16,
-    pub debug: bool,
-    pub log_dir: String,
     pub pool_min: u32,
     pub pool_max: u32,
     /// Max seconds to wait for a pooled Postgres connection before the capture
@@ -57,8 +55,6 @@ impl std::fmt::Debug for Config {
             .field("database_url", &"[REDACTED]")
             .field("capture_shared_secret", &"[REDACTED]")
             .field("port", &self.port)
-            .field("debug", &self.debug)
-            .field("log_dir", &self.log_dir)
             .field("pool_min", &self.pool_min)
             .field("pool_max", &self.pool_max)
             .field("pg_acquire_timeout_secs", &self.pg_acquire_timeout_secs)
@@ -110,8 +106,6 @@ impl Config {
             env::var("CAPTURE_SHARED_SECRET").expect("CAPTURE_SHARED_SECRET is required");
 
         let port: u16 = parse_env_or("PORT", 3001);
-        let debug = env::var("RECEIVER_DEBUG").is_ok_and(|v| !v.is_empty());
-        let log_dir = env::var("RECEIVER_LOG_DIR").unwrap_or_else(|_| "logs".into());
         let pool_min: u32 = parse_env_or("PG_POOL_MIN", 5);
         let pool_max: u32 = parse_env_or("PG_POOL_MAX", 20);
         let pg_acquire_timeout_secs: u64 = match parse_env_or("PG_ACQUIRE_TIMEOUT_SECS", 5) {
@@ -172,8 +166,6 @@ impl Config {
             database_url,
             capture_shared_secret,
             port,
-            debug,
-            log_dir,
             pool_min,
             pool_max,
             pg_acquire_timeout_secs,
@@ -292,8 +284,6 @@ impl Config {
             database_url: "postgres://nobody@127.0.0.1:1/none".into(),
             capture_shared_secret: String::new(),
             port: 0,
-            debug: false,
-            log_dir: "logs".into(),
             pool_min: 0,
             pool_max: 1,
             pg_acquire_timeout_secs: 1,
