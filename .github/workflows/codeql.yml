@@ -9,7 +9,35 @@ on:
     # Run weekly on Sundays at midnight
     - cron: "0 0 * * 0"
 
+# A newer push to a pull request replaces the run of the one before it. Pushes
+# to main each keep theirs, so every commit there is analyzed.
+concurrency:
+  group: codeql-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
+  # Which crates a pull request changes (.github/scripts/changed-areas.mjs).
+  # Pushes to main and the weekly run analyze all of them.
+  changes:
+    name: Changed crates
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      crates: ${{ steps.areas.outputs.crate_sources }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Test the rules
+        run: node --test .github/scripts/changed-areas.test.mjs
+
+      - name: Find the changed crates
+        id: areas
+        run: node .github/scripts/changed-areas.mjs
+
   analyze-javascript:
     name: Analyze JavaScript/TypeScript
     runs-on: ubuntu-latest
@@ -32,17 +60,31 @@ jobs:
         with:
           category: "/language:javascript-typescript"
 
-  analyze-rust:
-    name: Analyze Rust
+  # The crates share no workspace, and CodeQL loads and extracts them one after
+  # another, so each gets a runner of its own. The checkout holds only the crate
+  # (and the tunnel crate for the two that build on it), which is what limits
+  # the analysis: paths in the results stay relative to the repository.
+  analyze-rust-crate:
+    name: Analyze Rust (${{ matrix.crate }})
+    needs: changes
+    if: ${{ needs.changes.outputs.crates != '[]' }}
     runs-on: ubuntu-latest
     permissions:
       actions: read
       contents: read
       security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        crate: ${{ fromJSON(needs.changes.outputs.crates) }}
 
     steps:
-      - name: Checkout repository
+      - name: Checkout the crate
         uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            apps/${{ matrix.crate }}-rs
+            ${{ contains(fromJSON('["cli","edge"]'), matrix.crate) && 'crates/tunnel' || '' }}
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
@@ -52,11 +94,43 @@ jobs:
         with:
           languages: rust
           build-mode: none
+          # Leaves out what CodeQL measures about itself (code size, consistency
+          # of its own data), over a minute on the larger crates. Every security
+          # query still runs, and so do the checks that a file could be read.
+          config: |
+            query-filters:
+              - exclude:
+                  tags contain: summary
+              - exclude:
+                  id: /^rust\/diagnostics\/.*-consistency-counts$/
+              - exclude:
+                  id: rust/diagnostic/database-quality
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@v4
         with:
-          category: "/language:rust"
+          category: "/language:rust/${{ matrix.crate }}"
+
+  # The required check: green when every crate analyzed passed, or none had to
+  # be. It always runs, because a skipped required check counts as passed, and
+  # fails when the list of crates could not be made.
+  analyze-rust:
+    name: Analyze Rust
+    needs: [changes, analyze-rust-crate]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Check the crates
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          CRATES: ${{ needs.analyze-rust-crate.result }}
+        run: |
+          echo "Changed crates: $CHANGES. Analysis: $CRATES."
+          case "$CHANGES/$CRATES" in
+            success/success | success/skipped) ;;
+            *) exit 1 ;;
+          esac
 
   analyze-go:
     name: Analyze Go
