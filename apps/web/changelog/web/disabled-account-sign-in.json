@@ -1,0 +1,6 @@
+{
+  "title": "Clear message when a disabled account signs in with Google or GitHub",
+  "items": [
+    "If your account has been disabled and you sign in with Google or GitHub, the sign-in page now says so, as it already did for email and password"
+  ]
+}
