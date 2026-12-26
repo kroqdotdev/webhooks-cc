@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { BLOG_SLUG_MAX, BLOG_SLUG_PATTERN } from "@/lib/blog-slug";
 
+/** A post's content is long: well past the default body limit. */
+export const MAX_POST_BYTES = 2 * 1024 * 1024;
+
 const blogPostStatusSchema = z.enum(["draft", "published"]);
 const schemaTypeSchema = z.enum(["howto", "tech-article", "faq", "blog-posting"]);
 const changeFrequencySchema = z.enum(["weekly", "monthly", "yearly"]);

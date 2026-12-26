@@ -2,7 +2,6 @@ import { auditUserAction } from "@/lib/audit";
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
 import { reportError } from "@/lib/observability";
 import { deleteRequestShare } from "@/lib/supabase/request-shares";
-import { isUuid } from "@/lib/uuid";
 
 /** Revoke a share link (any key of the account): the page answers 404 from now on. */
 export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -10,8 +9,6 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
   if (!auth.success) return auth.response;
 
   const { id } = await params;
-  if (!isUuid(id))
-    return Response.json({ error: "not_found", message: "Share link not found" }, { status: 404 });
 
   try {
     const deleted = await deleteRequestShare(auth.userId, id);

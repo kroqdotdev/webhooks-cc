@@ -2,7 +2,7 @@ import { authenticateRequestRequireUser } from "@/lib/api-auth";
 import { requestApproval } from "@/lib/approvals/request";
 import { googleConfig, isPickNonce, pickerUrl } from "@/lib/integrations/google";
 import { reportError } from "@/lib/observability";
-import { applyRateLimitHeaders, checkRateLimitWithInfo } from "@/lib/rate-limit";
+import { applyRateLimitHeaders, checkRateLimitWithInfo, rateLimitedJson } from "@/lib/rate-limit";
 import { parseJsonBody } from "@/lib/request-validation";
 import { SITE_HEADER, parseSite } from "@/lib/site";
 import { listGoogleConnections } from "@/lib/supabase/google-connections";
@@ -20,8 +20,7 @@ export async function POST(request: Request) {
   if (!auth.success) return auth.response;
   const rateLimit = await checkRateLimitWithInfo(request, "google-pick", 30);
   if (rateLimit.response) return rateLimit.response;
-  const reply = (body: unknown, status = 200) =>
-    applyRateLimitHeaders(Response.json(body, { status }), rateLimit);
+  const reply = rateLimitedJson(rateLimit);
 
   const config = googleConfig();
   if (!config) return reply({ error: "Google Sheets is not set up on this server." }, 503);

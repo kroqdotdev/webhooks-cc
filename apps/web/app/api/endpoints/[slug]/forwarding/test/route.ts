@@ -1,7 +1,7 @@
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
 import { pickRequest, prepareDelivery, sendPrepared } from "@/lib/forwarding/destination-delivery";
 import { ownedEndpoint } from "@/lib/forwarding/destination-routes";
-import { applyRateLimitHeaders, checkRateLimitWithInfo } from "@/lib/rate-limit";
+import { checkRateLimitWithInfo, rateLimitedJson } from "@/lib/rate-limit";
 import {
   getDestinationHeaders,
   getDestinationMailgunKey,
@@ -28,8 +28,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
 
   const rateLimit = await checkRateLimitWithInfo(request, "forwarding-test", 10);
   if (rateLimit.response) return rateLimit.response;
-  const reply = (body: unknown, status = 200) =>
-    applyRateLimitHeaders(Response.json(body, { status }), rateLimit);
+  const reply = rateLimitedJson(rateLimit);
 
   let requested: unknown;
   try {

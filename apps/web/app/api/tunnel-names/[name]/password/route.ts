@@ -1,7 +1,7 @@
 import { auditUserAction } from "@/lib/audit";
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
 import { reportError } from "@/lib/observability";
-import { applyRateLimitHeaders } from "@/lib/rate-limit";
+import { rateLimitedJson } from "@/lib/rate-limit";
 import { checkAccountRateLimit } from "@/lib/rate-limit-overrides";
 import { SUSPENDED, sharingSuspended } from "@/lib/tunnels/accounts";
 import { sharingOff, tunnelConfig } from "@/lib/tunnels/config";
@@ -33,6 +33,7 @@ async function change(
     WINDOW_MS
   );
   if (rateLimit.response) return rateLimit.response;
+  const reply = rateLimitedJson(rateLimit);
   const action = password ? "tunnel.name_password_set" : "tunnel.name_password_cleared";
   const refuse = async (error: string, status: number) => {
     await auditUserAction(request, auth.userId, {
@@ -41,7 +42,7 @@ async function change(
       reason: error,
       targetId: name.slice(0, 40),
     });
-    return applyRateLimitHeaders(Response.json({ error }, { status }), rateLimit);
+    return reply({ error }, status);
   };
   try {
     if (await sharingSuspended(auth.userId)) return refuse(SUSPENDED, 403);
@@ -71,10 +72,7 @@ async function change(
       status: 200,
       targetId: name,
     });
-    return applyRateLimitHeaders(
-      Response.json({ ok: true, password: password !== null }),
-      rateLimit
-    );
+    return reply({ ok: true, password: password !== null });
   } catch (error) {
     reportError("Failed to change a tunnel name's password", error);
     return Response.json({ error: "Internal server error" }, { status: 500 });

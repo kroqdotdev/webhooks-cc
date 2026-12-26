@@ -2,7 +2,11 @@ import { auditUserAction } from "@/lib/audit";
 import { authenticateRequestRequireUser, authenticateSessionRequest } from "@/lib/api-auth";
 import { requestApproval } from "@/lib/approvals/request";
 import { loggablePolarError } from "@/lib/polar";
-import { applyRateLimitHeaders, checkRateLimitByKeyWithInfo } from "@/lib/rate-limit";
+import {
+  applyRateLimitHeaders,
+  rateLimitedJson,
+  checkRateLimitByKeyWithInfo,
+} from "@/lib/rate-limit";
 import { AccountDeletionBillingError, deleteAccountForUser } from "@/lib/supabase/account";
 import { parseDisplayName, updateDisplayName } from "@/lib/supabase/profile";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -38,6 +42,7 @@ export async function PATCH(request: Request) {
     NAME_RATE_LIMIT_WINDOW_MS
   );
   if (rateLimit.response) return rateLimit.response;
+  const reply = rateLimitedJson(rateLimit);
 
   const read = await parseJsonBodyWith(request, patchBody, {
     message: NAME_REQUIRED,
@@ -47,21 +52,15 @@ export async function PATCH(request: Request) {
 
   if ("approvalEmails" in read.data) {
     if (auth.keyId) {
-      return applyRateLimitHeaders(
-        Response.json(
-          { error: "approvalEmails can only be changed from a signed-in browser session" },
-          { status: 403 }
-        ),
-        rateLimit
+      return reply(
+        { error: "approvalEmails can only be changed from a signed-in browser session" },
+        403
       );
     }
     return setApprovalEmails(request, auth.userId, read.data.approvalEmails, rateLimit);
   }
   if (!("name" in read.data)) {
-    return applyRateLimitHeaders(
-      Response.json({ error: NAME_REQUIRED }, { status: 400 }),
-      rateLimit
-    );
+    return reply({ error: NAME_REQUIRED }, 400);
   }
 
   if (auth.keyId) {
@@ -83,10 +82,7 @@ export async function PATCH(request: Request) {
       status: 400,
       reason: parsed.error,
     });
-    return applyRateLimitHeaders(
-      Response.json({ error: parsed.error }, { status: 400 }),
-      rateLimit
-    );
+    return reply({ error: parsed.error }, 400);
   }
 
   try {
@@ -96,14 +92,11 @@ export async function PATCH(request: Request) {
       status: 200,
       metadata: { cleared: parsed.value === null },
     });
-    return applyRateLimitHeaders(Response.json({ name }), rateLimit);
+    return reply({ name });
   } catch (error) {
     reportError("Display name update failed", error);
     await auditUserAction(request, auth.userId, { action: "account.name_updated", status: 500 });
-    return applyRateLimitHeaders(
-      Response.json({ error: "Failed to update name" }, { status: 500 }),
-      rateLimit
-    );
+    return reply({ error: "Failed to update name" }, 500);
   }
 }
 
@@ -145,11 +138,9 @@ async function setApprovalEmails(
   value: unknown,
   rateLimit: Parameters<typeof applyRateLimitHeaders>[1]
 ): Promise<Response> {
+  const reply = rateLimitedJson(rateLimit);
   if (typeof value !== "boolean") {
-    return applyRateLimitHeaders(
-      Response.json({ error: "approvalEmails must be true or false" }, { status: 400 }),
-      rateLimit
-    );
+    return reply({ error: "approvalEmails must be true or false" }, 400);
   }
   const { error } = await createAdminClient()
     .from("users")
@@ -157,15 +148,12 @@ async function setApprovalEmails(
     .eq("id", userId);
   if (error) {
     reportError("PATCH /api/account approvalEmails failed", error);
-    return applyRateLimitHeaders(
-      Response.json({ error: "Could not save that" }, { status: 500 }),
-      rateLimit
-    );
+    return reply({ error: "Could not save that" }, 500);
   }
   await auditUserAction(request, userId, {
     action: "account.approval_emails_updated",
     status: 200,
     metadata: { enabled: value },
   });
-  return applyRateLimitHeaders(Response.json({ approvalEmails: value }), rateLimit);
+  return reply({ approvalEmails: value });
 }

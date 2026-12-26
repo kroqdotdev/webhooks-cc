@@ -1,6 +1,6 @@
 import { auditUserAction } from "@/lib/audit";
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
-import { applyRateLimitHeaders } from "@/lib/rate-limit";
+import { rateLimitedJson } from "@/lib/rate-limit";
 import { checkAccountRateLimit } from "@/lib/rate-limit-overrides";
 import { listTeamEndpoints, shareEndpointWithTeam } from "@/lib/supabase/teams";
 import { reportError } from "@/lib/observability";
@@ -43,6 +43,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ tea
     10 * 60_000
   );
   if (rateLimit.response) return rateLimit.response;
+  const reply = rateLimitedJson(rateLimit);
 
   const { teamId } = await params;
 
@@ -67,12 +68,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ tea
       targetId: endpointId,
     });
     if (!result.success) {
-      return applyRateLimitHeaders(
-        Response.json({ error: result.error }, { status: 400 }),
-        rateLimit
-      );
+      return reply({ error: result.error }, 400);
     }
-    return applyRateLimitHeaders(Response.json({ success: true }), rateLimit);
+    return reply({ success: true });
   } catch (error) {
     reportError("Failed to share endpoint", error);
     await auditUserAction(request, auth.userId, {
@@ -81,9 +79,6 @@ export async function POST(request: Request, { params }: { params: Promise<{ tea
       teamId,
       targetId: endpointId,
     });
-    return applyRateLimitHeaders(
-      Response.json({ error: "Internal server error" }, { status: 500 }),
-      rateLimit
-    );
+    return reply({ error: "Internal server error" }, 500);
   }
 }

@@ -3,7 +3,8 @@
  * pickerUrl): Google's picker opens in a pop-up as a page of its own, and the
  * pick comes back from the picked page (app/api/integrations/google/picked)
  * on a BroadcastChannel with the nonce this pick made. Used by the Sheets
- * editor and the approval page. Client-only.
+ * editor and the approval page. For the browser; the picked page's route takes
+ * only the channel's name.
  */
 
 /** Where the picked page posts the pick. */

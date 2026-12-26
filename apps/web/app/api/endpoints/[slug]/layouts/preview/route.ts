@@ -2,12 +2,12 @@ import { authenticateRequestRequireUser } from "@/lib/api-auth";
 import { jsonObject, ownedEndpoint } from "@/lib/forwarding/destination-routes";
 import { layoutsProblems, storedLayouts } from "@/lib/parsing/layouts";
 import { accountOf, parseEmail } from "@/lib/parsing/worker";
-import { applyRateLimitHeaders } from "@/lib/rate-limit";
+import { applyRateLimitHeaders, rateLimitedJson } from "@/lib/rate-limit";
 import { checkAccountRateLimit } from "@/lib/rate-limit-overrides";
 import { getNewestRetainedRequestId, getRetainedRequestsByIds } from "@/lib/supabase/requests";
 import type { Json } from "@/lib/supabase/database";
 import { reportError } from "@/lib/observability";
-import { isUuid } from "@/lib/uuid";
+import { isOptionalUuid } from "@/lib/uuid";
 import { forAccount, WaitedTooLongError } from "@/lib/thread";
 
 /**
@@ -35,8 +35,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
     20
   );
   if (rateLimit.response) return rateLimit.response;
-  const reply = (body: unknown, status = 200) =>
-    applyRateLimitHeaders(Response.json(body, { status }), rateLimit);
+  const reply = rateLimitedJson(rateLimit);
 
   // Never what was found so far: a field left out would read as one not found.
   const tookTooLong = () => {
@@ -54,10 +53,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
 
   const body = await jsonObject(request, 600 * 1024);
   if (body instanceof Response) return applyRateLimitHeaders(body, rateLimit);
-  if (
-    body.requestId !== undefined &&
-    (typeof body.requestId !== "string" || !isUuid(body.requestId))
-  ) {
+  if (!isOptionalUuid(body.requestId)) {
     return reply({ error: "requestId must be a request id." }, 400);
   }
 

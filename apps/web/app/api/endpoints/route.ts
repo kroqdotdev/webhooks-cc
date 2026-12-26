@@ -9,7 +9,7 @@ import {
   validateMockResponseField,
   validateResponseRules,
 } from "@/lib/request-validation";
-import { applyRateLimitHeaders } from "@/lib/rate-limit";
+import { rateLimitedJson } from "@/lib/rate-limit";
 import { checkAccountRateLimit } from "@/lib/rate-limit-overrides";
 import { createEndpointForUser, listEndpointsForUser } from "@/lib/supabase/endpoints";
 import { listFavoriteEndpointIds } from "@/lib/supabase/endpoint-favorites";
@@ -99,6 +99,7 @@ export async function POST(request: Request) {
   if (rateLimit.response) {
     return rateLimit.response;
   }
+  const reply = rateLimitedJson(rateLimit);
 
   const parsed = await parseJsonBody(request);
   if ("error" in parsed) return parsed.error;
@@ -168,20 +169,14 @@ export async function POST(request: Request) {
       targetId: created.slug,
       metadata: { endpoint_id: created.id, ephemeral: isEphemeral },
     });
-    return applyRateLimitHeaders(Response.json(created), rateLimit);
+    return reply(created);
   } catch (error) {
     if (error instanceof Error && error.message.includes("Too many active demo endpoints")) {
-      return applyRateLimitHeaders(
-        Response.json({ error: error.message }, { status: 429 }),
-        rateLimit
-      );
+      return reply({ error: error.message }, 429);
     }
 
     reportError("Failed to create endpoint", error);
     await auditUserAction(request, auth.userId, { action: "endpoint.created", status: 500 });
-    return applyRateLimitHeaders(
-      Response.json({ error: "Internal server error" }, { status: 500 }),
-      rateLimit
-    );
+    return reply({ error: "Internal server error" }, 500);
   }
 }

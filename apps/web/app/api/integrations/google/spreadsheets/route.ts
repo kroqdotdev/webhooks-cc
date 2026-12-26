@@ -10,7 +10,7 @@ import {
 } from "@/lib/integrations/google";
 import { MAX_COLUMNS, SPREADSHEET_ID } from "@/lib/integrations/sheets";
 import { parseJsonBody } from "@/lib/request-validation";
-import { applyRateLimitHeaders, checkRateLimitWithInfo } from "@/lib/rate-limit";
+import { checkRateLimitWithInfo, rateLimitedJson } from "@/lib/rate-limit";
 import { reportError } from "@/lib/observability";
 import { googleRefreshToken } from "@/lib/supabase/google-connections";
 
@@ -41,8 +41,7 @@ export async function GET(request: Request) {
   if (!auth.success) return auth.response;
   const rateLimit = await checkRateLimitWithInfo(request, "google-sheets-tabs", 60);
   if (rateLimit.response) return rateLimit.response;
-  const reply = (body: unknown, status = 200) =>
-    applyRateLimitHeaders(Response.json(body, { status }), rateLimit);
+  const reply = rateLimitedJson(rateLimit);
 
   const config = googleConfig();
   if (!config) return reply({ error: "Google Sheets is not set up on this server." }, 503);
@@ -80,8 +79,7 @@ export async function POST(request: Request) {
   if (!auth.success) return auth.response;
   const rateLimit = await checkRateLimitWithInfo(request, "google-sheets", 20);
   if (rateLimit.response) return rateLimit.response;
-  const reply = (body: unknown, status = 200) =>
-    applyRateLimitHeaders(Response.json(body, { status }), rateLimit);
+  const reply = rateLimitedJson(rateLimit);
 
   const config = googleConfig();
   if (!config) return reply({ error: "Google Sheets is not set up on this server." }, 503);

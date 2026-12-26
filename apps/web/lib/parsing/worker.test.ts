@@ -46,7 +46,10 @@ vi.mock("@/lib/api-auth", () => ({
   authenticateRequestRequireUser: async () => ({ success: true, userId: "owner" }),
 }));
 vi.mock("@/lib/rate-limit-overrides", () => ({ checkAccountRateLimit: async () => ({}) }));
-vi.mock("@/lib/rate-limit", () => ({ applyRateLimitHeaders: (response: Response) => response }));
+vi.mock("@/lib/rate-limit", () => ({
+  applyRateLimitHeaders: (response: Response) => response,
+  rateLimitedJson: () => (body: unknown, status?: number) => Response.json(body, { status }),
+}));
 vi.mock("@/lib/forwarding/destination-routes", () => ({
   jsonObject: (request: Request) => request.json(),
   ownedEndpoint: async () => ({ id: "e1", layouts: db.layouts, emailFields: [], layoutsCap: 50 }),

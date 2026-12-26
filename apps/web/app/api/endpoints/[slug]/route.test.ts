@@ -264,7 +264,15 @@ describe("PATCH /api/endpoints/[slug]", () => {
     expect(mockFns.updateEndpointBySlugForUser).not.toHaveBeenCalled();
   });
 
-  test("rejects owner-only notification updates from team members", async () => {
+  test.each([
+    { notificationUrl: "https://example.com/webhook" },
+    { deleteAfterDelivery: true },
+    { retentionDays: 1 },
+    { agentRepo: "acme/api" },
+    { signingProvider: "stripe", signingSecret: "whsec_test" },
+    { forwardEnabled: true, forwardUrl: "https://api.example.com/hooks/email" },
+    { showEmailExtracts: false },
+  ])("refuses an owner's setting from a team member: %j", async (body) => {
     mockFns.resolveEndpointAccess.mockResolvedValue({
       ownerId: "owner_123",
       endpointId: "endpoint_123",
@@ -272,10 +280,7 @@ describe("PATCH /api/endpoints/[slug]", () => {
     });
 
     const { PATCH } = await import("./route");
-    const response = await PATCH(
-      patchRequest({ notificationUrl: "https://example.com/webhook" }),
-      params
-    );
+    const response = await PATCH(patchRequest(body), params);
 
     expect(response.status).toBe(403);
     await expect(response.json()).resolves.toEqual({
@@ -283,78 +288,6 @@ describe("PATCH /api/endpoints/[slug]", () => {
         "Only the endpoint owner can update where it is listed, or its email, retention, agent repository, notification, forwarding or signing settings",
     });
     expect(mockFns.getEndpointBySlugForUser).not.toHaveBeenCalled();
-    expect(mockFns.updateEndpointBySlugForUser).not.toHaveBeenCalled();
-  });
-
-  test("rejects retention updates from team members", async () => {
-    mockFns.resolveEndpointAccess.mockResolvedValue({
-      ownerId: "owner_123",
-      endpointId: "endpoint_123",
-      isOwner: false,
-    });
-
-    const { PATCH } = await import("./route");
-    for (const body of [
-      { deleteAfterDelivery: true },
-      { retentionDays: 1 },
-      { agentRepo: "acme/api" },
-    ]) {
-      const response = await PATCH(patchRequest(body), params);
-      expect(response.status).toBe(403);
-    }
-    expect(mockFns.updateEndpointBySlugForUser).not.toHaveBeenCalled();
-  });
-
-  test("rejects owner-only signing updates from team members", async () => {
-    mockFns.resolveEndpointAccess.mockResolvedValue({
-      ownerId: "owner_123",
-      endpointId: "endpoint_123",
-      isOwner: false,
-    });
-
-    const { PATCH } = await import("./route");
-    const response = await PATCH(
-      patchRequest({ signingProvider: "stripe", signingSecret: "whsec_test" }),
-      params
-    );
-
-    expect(response.status).toBe(403);
-    await expect(response.json()).resolves.toEqual({
-      error:
-        "Only the endpoint owner can update where it is listed, or its email, retention, agent repository, notification, forwarding or signing settings",
-    });
-    expect(mockFns.getEndpointBySlugForUser).not.toHaveBeenCalled();
-    expect(mockFns.updateEndpointBySlugForUser).not.toHaveBeenCalled();
-  });
-
-  test("rejects forwarding updates from team members", async () => {
-    mockFns.resolveEndpointAccess.mockResolvedValue({
-      ownerId: "owner_123",
-      endpointId: "endpoint_123",
-      isOwner: false,
-    });
-
-    const { PATCH } = await import("./route");
-    const response = await PATCH(
-      patchRequest({ forwardEnabled: true, forwardUrl: "https://api.example.com/hooks/email" }),
-      params
-    );
-
-    expect(response.status).toBe(403);
-    expect(mockFns.updateEndpointBySlugForUser).not.toHaveBeenCalled();
-  });
-
-  test("rejects the email extracts setting from team members", async () => {
-    mockFns.resolveEndpointAccess.mockResolvedValue({
-      ownerId: "owner_123",
-      endpointId: "endpoint_123",
-      isOwner: false,
-    });
-
-    const { PATCH } = await import("./route");
-    const response = await PATCH(patchRequest({ showEmailExtracts: false }), params);
-
-    expect(response.status).toBe(403);
     expect(mockFns.updateEndpointBySlugForUser).not.toHaveBeenCalled();
   });
 

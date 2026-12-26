@@ -1,7 +1,11 @@
 import { auditUserAction } from "@/lib/audit";
 import { authenticateSessionRequest } from "@/lib/api-auth";
 import { reportError } from "@/lib/observability";
-import { applyRateLimitHeaders, checkRateLimitByKeyWithInfo } from "@/lib/rate-limit";
+import {
+  applyRateLimitHeaders,
+  rateLimitedJson,
+  checkRateLimitByKeyWithInfo,
+} from "@/lib/rate-limit";
 import {
   getAccountAnalyticsConsent,
   parseAccountAnalyticsConsent,
@@ -30,6 +34,7 @@ export async function GET(request: Request) {
     RATE_LIMIT_WINDOW_MS
   );
   if (rateLimit.response) return rateLimit.response;
+  const reply = rateLimitedJson(rateLimit);
 
   try {
     const { consent, savedAt } = await getAccountAnalyticsConsent(auth.userId);
@@ -43,10 +48,7 @@ export async function GET(request: Request) {
     );
   } catch (error) {
     reportError("Analytics consent read failed", error);
-    return applyRateLimitHeaders(
-      Response.json({ error: "Failed to read the analytics choice" }, { status: 500 }),
-      rateLimit
-    );
+    return reply({ error: "Failed to read the analytics choice" }, 500);
   }
 }
 
@@ -64,6 +66,7 @@ export async function PUT(request: Request) {
     RATE_LIMIT_WINDOW_MS
   );
   if (rateLimit.response) return rateLimit.response;
+  const reply = rateLimitedJson(rateLimit);
 
   const parsed = await parseJsonBodyWith(request, consentBody, {
     message: CONSENT_REQUIRED,
@@ -73,10 +76,7 @@ export async function PUT(request: Request) {
 
   const consent = parseAccountAnalyticsConsent(parsed.data.consent);
   if (!consent) {
-    return applyRateLimitHeaders(
-      Response.json({ error: CONSENT_REQUIRED }, { status: 400 }),
-      rateLimit
-    );
+    return reply({ error: CONSENT_REQUIRED }, 400);
   }
 
   try {
@@ -88,16 +88,13 @@ export async function PUT(request: Request) {
         metadata: { consent },
       });
     }
-    return applyRateLimitHeaders(Response.json({ consent }), rateLimit);
+    return reply({ consent });
   } catch (error) {
     reportError("Analytics consent update failed", error);
     await auditUserAction(request, auth.userId, {
       action: "account.analytics_consent_updated",
       status: 500,
     });
-    return applyRateLimitHeaders(
-      Response.json({ error: "Failed to save the analytics choice" }, { status: 500 }),
-      rateLimit
-    );
+    return reply({ error: "Failed to save the analytics choice" }, 500);
   }
 }

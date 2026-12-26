@@ -1,7 +1,11 @@
 import { requestApproval } from "@/lib/approvals/request";
 import { auditUserAction } from "@/lib/audit";
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
-import { checkRateLimitByKeyWithInfo, applyRateLimitHeaders } from "@/lib/rate-limit";
+import {
+  checkRateLimitByKeyWithInfo,
+  applyRateLimitHeaders,
+  rateLimitedJson,
+} from "@/lib/rate-limit";
 import { createInvite } from "@/lib/supabase/teams";
 import { reportError } from "@/lib/observability";
 import { parseJsonBodyWith } from "@/lib/request-validation";
@@ -22,6 +26,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ tea
     INVITE_RATE_LIMIT_WINDOW_MS
   );
   if (rateLimit.response) return rateLimit.response;
+  const reply = rateLimitedJson(rateLimit);
 
   const { teamId } = await params;
 
@@ -63,15 +68,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ tea
       metadata: { invited_email: email.toLowerCase() },
     });
     if (result.error) {
-      return applyRateLimitHeaders(
-        Response.json({ error: result.error }, { status: 400 }),
-        rateLimit
-      );
+      return reply({ error: result.error }, 400);
     }
-    return applyRateLimitHeaders(
-      Response.json({ ...result.invite, warning: result.warning }),
-      rateLimit
-    );
+    return reply({ ...result.invite, warning: result.warning });
   } catch (error) {
     reportError("Failed to create invite", error);
     await auditUserAction(request, auth.userId, {
@@ -80,9 +79,6 @@ export async function POST(request: Request, { params }: { params: Promise<{ tea
       teamId,
       metadata: { invited_email: email.toLowerCase() },
     });
-    return applyRateLimitHeaders(
-      Response.json({ error: "Internal server error" }, { status: 500 }),
-      rateLimit
-    );
+    return reply({ error: "Internal server error" }, 500);
   }
 }
