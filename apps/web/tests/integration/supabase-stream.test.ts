@@ -227,6 +227,7 @@ describe("Supabase Stream Route Integration", () => {
       headers: { "content-type": "application/json" },
       body: '{"ok":true}',
       query_params: { from: "stream-test" },
+      query_raw: "from=first&from=stream-test",
       content_type: "application/json",
       ip: "127.0.0.1",
       size: 11,
@@ -247,6 +248,7 @@ describe("Supabase Stream Route Integration", () => {
       endpointId: testEndpointId,
       method: "POST",
       path: "/stream-live",
+      queryRaw: "from=first&from=stream-test",
       kind: "http",
     });
 

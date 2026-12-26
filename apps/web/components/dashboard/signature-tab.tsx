@@ -31,16 +31,22 @@ import { FieldControl } from "@/components/ui/field";
 const URL_BOUND_PROVIDERS = new Set(["twilio", "square", "hubspot"]);
 const METHOD_BOUND_PROVIDERS = new Set(["hubspot"]);
 
+/** The length a stored raw query is cut to (`capture_webhook()`). */
+const QUERY_RAW_MAX = 8192;
+
 /**
- * Reconstruct the capture URL the receiver signs against:
- * `${WEBHOOK_BASE_URL}/w/${slug}${path === "/" ? "" : path}` plus the query
- * string, mirroring the receiver's build_verification_request_url().
+ * The URL a request was sent to, with its query as sent where that is known.
+ * A bare URL's trailing slash and percent-encoding in the path are not stored,
+ * so the receiver, which signs against the raw URL, can see another one. A raw
+ * query that may have been cut gives way to the parsed one, which is whole.
  */
-function buildVerificationUrl(slug: string | undefined, request: DisplayableRequest): string {
-  if (!slug) return "";
+export function capturedUrl(slug: string, request: DisplayableRequest): string {
   const path = request.path === "/" ? "" : request.path;
-  const params = request.queryParams ?? {};
-  const query = new URLSearchParams(params).toString();
+  const raw = request.queryRaw;
+  const query =
+    raw !== undefined && raw.length < QUERY_RAW_MAX
+      ? raw.replace(/^\?/, "")
+      : new URLSearchParams(request.queryParams).toString();
   return `${WEBHOOK_BASE_URL}/w/${slug}${path}${query ? `?${query}` : ""}`;
 }
 
@@ -238,7 +244,9 @@ function ClientSideVerification({
   const detectedProvider = request.detectedProvider ?? null;
   const [provider, setProvider] = useState<string>(detectedProvider ?? "");
   const [secret, setSecret] = useState("");
-  const [url, setUrl] = useState(() => buildVerificationUrl(endpointSlug, request));
+  // Until one is typed, the URL is the request's own.
+  const [typedUrl, setTypedUrl] = useState<string | null>(null);
+  const url = typedUrl ?? (endpointSlug ? capturedUrl(endpointSlug, request) : "");
   const [method, setMethod] = useState(request.method || "POST");
   const [verifying, setVerifying] = useState(false);
   const [result, setResult] = useState<{ verified: boolean; error: string | null } | null>(null);
@@ -397,7 +405,7 @@ function ClientSideVerification({
               id="sig-url"
               type="text"
               value={url}
-              onChange={(e) => setUrl(e.target.value)}
+              onChange={(e) => setTypedUrl(e.target.value)}
               placeholder="https://go.webhooks.cc/w/your-slug"
               disabled={verifying}
             />

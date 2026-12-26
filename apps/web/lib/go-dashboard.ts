@@ -55,6 +55,7 @@ function normalizeRequest(
     | "headers"
     | "body"
     | "query_params"
+    | "query_raw"
     | "content_type"
     | "ip"
     | "size"
@@ -78,6 +79,7 @@ function normalizeRequest(
     headers,
     body,
     queryParams: asStringRecord(row.query_params),
+    queryRaw: row.query_raw ?? undefined,
     contentType: row.content_type ?? undefined,
     ip: row.ip,
     size: row.size,
@@ -152,6 +154,7 @@ export async function fetchGuestDashboardRequests(slug: string, limit: number): 
       | "headers"
       | "body"
       | "query_params"
+      | "query_raw"
       | "content_type"
       | "ip"
       | "size"

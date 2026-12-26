@@ -393,7 +393,8 @@ function authenticationFindings({ email }: DeliverabilityInput, add: Add) {
         (key.revoked || key.key === null)
     );
   for (const [index, signature] of auth.dkim.entries()) {
-    if (signature.result !== "fail" && signature.result !== "permerror") continue;
+    // "neutral" is a body changed on the way or an expired signature.
+    if (!["fail", "neutral", "permerror"].includes(signature.result)) continue;
     if (keyExplains(signature.domain, signature.selector)) continue;
     const otherPasses = auth.dkim.some((other) => other !== signature && other.result === "pass");
     const by = signature.domain ?? "an unknown domain";
@@ -401,7 +402,7 @@ function authenticationFindings({ email }: DeliverabilityInput, add: Add) {
       `dkim-signature-${index}-${signature.domain ?? "unknown"}-${signature.selector ?? "unknown"}`,
       otherPasses ? "warn" : "fail",
       "DKIM signature does not verify",
-      `The signature by ${by}${signature.selector ? ` (selector ${signature.selector})` : ""} does not check out (${signature.result}): the message changed after signing, or the key does not match.${otherPasses ? " Another signature on the email passes, so delivery does not depend on this one." : ""}`
+      `The signature by ${by}${signature.selector ? ` (selector ${signature.selector})` : ""} does not check out (${signature.result}): the message changed after signing, the signature expired, or the key does not match.${otherPasses ? " Another signature on the email passes, so delivery does not depend on this one." : ""}`
     );
   }
   const keys = setupOk ? setup.dkim : [];

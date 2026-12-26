@@ -337,7 +337,11 @@ export function AlertsSection({ endpoint }: { endpoint: DashboardEndpoint }) {
           error={error}
           saved={saved}
           hint="Alert settings changed."
-          onReset={() => loaded && reset(loaded)}
+          onReset={() => {
+            if (loaded) reset(loaded);
+            setError(null);
+            setSaved(false);
+          }}
           onSave={() => void save()}
         />
       }

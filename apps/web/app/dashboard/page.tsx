@@ -29,7 +29,7 @@ import {
   noteNavigation,
   setLeaveGuard,
 } from "@/lib/leave-guard";
-import { RequestList } from "@/components/dashboard/request-list";
+import { orderRows, RequestList } from "@/components/dashboard/request-list";
 import {
   RequestDetail,
   RequestDetailEmpty,
@@ -102,7 +102,7 @@ import {
 } from "@/lib/dashboard-search";
 import { RECENT_REQUESTS_LIMIT, takeEarlyRequests } from "@/lib/dashboard-early-reads";
 import { rememberDefaultEndpoint } from "@/lib/default-endpoint";
-import { createReadQueue, readRecentRequests } from "@/lib/recent-requests";
+import { createReadQueue, readRecentRequests, requestsPushedOff } from "@/lib/recent-requests";
 import { createRefreshScheduler } from "@/lib/refresh-scheduler";
 import type {
   ClickHouseRequest,
@@ -119,6 +119,8 @@ import { CodeBox } from "@/components/ui/code";
 import { useDashboardEndpoints } from "@/components/dashboard/endpoints-provider";
 
 const CLICKHOUSE_PAGE_SIZE = 50;
+/** Arrivals add this many rows to the older pages between two "Load More"; past it the list starts over. */
+const OLDER_KEPT_MAX = 1000;
 const PANE_MIN = 240;
 const PANE_DEFAULT = 384;
 /** The list pane takes at most this share of the window, so the detail pane keeps room. */
@@ -742,6 +744,21 @@ export default function DashboardPage() {
   // Moves on whenever the older pages start over (another endpoint, another
   // filter), so an answer asked for before that is dropped.
   const olderGenerationRef = useRef(0);
+  // Whether an older page was asked for, and so where the recent one ends matters.
+  const pagedOlderRef = useRef(false);
+  // Rows arrivals added to the older pages since "Load More" last did.
+  const arrivedOlderRef = useRef(0);
+  const resetOlder = useCallback(() => {
+    setOlderRequests([]);
+    olderContinuationRef.current = null;
+    olderGenerationRef.current++;
+    pagedOlderRef.current = false;
+    arrivedOlderRef.current = 0;
+    setOlderSearchedUntil(null);
+    setLoadingMore(false);
+    setHasMore(false);
+    setHasLoadedOlderPage(false);
+  }, []);
   const hasAccessToken = accessToken !== null;
   const accessTokenRef = useRef(accessToken);
   useEffect(() => {
@@ -770,10 +787,44 @@ export default function DashboardPage() {
   // what is not in it (lib/recent-requests.ts), so it is written with the
   // state, not after a render.
   const heldRecentRef = useRef<{ slug: string; requests: Request[] } | null>(null);
-  const applyRecentRequests = useCallback((slug: string, requests: Request[]) => {
-    heldRecentRef.current = { slug, requests };
-    setRecentRequests(requests);
+  const storeClickHouseResults = useCallback((results: ClickHouseRequest[]) => {
+    const map = clickHouseDetailMap.current;
+    for (const r of results) {
+      map.set(r.id, r);
+    }
+    // Evict oldest entries if map exceeds cap
+    if (map.size > 500) {
+      const excess = map.size - 500;
+      const iter = map.keys();
+      for (let i = 0; i < excess; i++) {
+        const key = iter.next().value;
+        if (key) map.delete(key);
+      }
+    }
   }, []);
+
+  const applyRecentRequests = useCallback(
+    (slug: string, requests: Request[]) => {
+      const held = heldRecentRef.current;
+      heldRecentRef.current = { slug, requests };
+      setRecentRequests(requests);
+      if (!pagedOlderRef.current || held?.slug !== slug) return;
+      // A page that is not full holds everything: the older rows were cleared.
+      if (requests.length < RECENT_REQUESTS_LIMIT) return resetOlder();
+      // The older pages start where this one ended when they were read: what
+      // arrivals push off it since belongs on top of them.
+      const pushedOff = requestsPushedOff(held.requests, requests, RECENT_REQUESTS_LIMIT);
+      if (pushedOff?.length === 0) return;
+      if (!pushedOff || arrivedOlderRef.current + pushedOff.length > OLDER_KEPT_MAX) {
+        return resetOlder();
+      }
+      arrivedOlderRef.current += pushedOff.length;
+      const moved = pushedOff.map((request) => ({ ...request, id: request._id, slug }));
+      storeClickHouseResults(moved);
+      setOlderRequests((prev) => mergeSearchResults(prev, moved));
+    },
+    [resetOlder, storeClickHouseResults]
+  );
   const recentReadsRef = useRef<ReturnType<typeof createReadQueue> | null>(null);
   // The endpoint whose first page was asked for before the page knew it.
   const readEarlyRef = useRef<string | null>(null);
@@ -843,22 +894,6 @@ export default function DashboardPage() {
     [accessToken, ownsCurrentEndpoint]
   );
 
-  const storeClickHouseResults = useCallback((results: ClickHouseRequest[]) => {
-    const map = clickHouseDetailMap.current;
-    for (const r of results) {
-      map.set(r.id, r);
-    }
-    // Evict oldest entries if map exceeds cap
-    if (map.size > 500) {
-      const excess = map.size - 500;
-      const iter = map.keys();
-      for (let i = 0; i < excess; i++) {
-        const key = iter.next().value;
-        if (key) map.delete(key);
-      }
-    }
-  }, []);
-
   useEffect(() => {
     if (!selectedId) {
       setSelectedClickHouseDetail(null);
@@ -877,15 +912,9 @@ export default function DashboardPage() {
     const filters = `${methodFilter}|${kindFilter}`;
     if (prevListFilters.current !== filters) {
       prevListFilters.current = filters;
-      setOlderRequests([]);
-      olderContinuationRef.current = null;
-      olderGenerationRef.current++;
-      setOlderSearchedUntil(null);
-      setLoadingMore(false);
-      setHasMore(false);
-      setHasLoadedOlderPage(false);
+      resetOlder();
     }
-  }, [methodFilter, kindFilter]);
+  }, [methodFilter, kindFilter, resetOlder]);
 
   const handleKindFilterChange = useCallback((kind: KindFilter) => {
     setKindFilter(kind);
@@ -898,6 +927,7 @@ export default function DashboardPage() {
     const token = accessTokenRef.current;
     if (!currentSlug || !token || loadingMore) return;
     setLoadingMore(true);
+    pagedOlderRef.current = true;
 
     const currentOldest = olderRequests.length > 0 ? olderRequests[olderRequests.length - 1] : null;
     const oldestRecentRequest =
@@ -912,7 +942,9 @@ export default function DashboardPage() {
     };
     if (methodFilter !== "ALL") params.method = methodFilter;
     if (kindFilter !== "all") params.kind = kindFilter;
-    if (toTimestamp != null) params.to = String(Math.floor(toTimestamp) - 1);
+    // Receive times are cut to the millisecond, so the oldest row's own is read
+    // again; rows already shown are recognised by their id.
+    if (toTimestamp != null) params.to = String(Math.floor(toTimestamp) + 1);
 
     // A page that stopped at the time budget (a method filter makes the list a
     // scan) goes on from its cursor, which also moves past an empty page.
@@ -928,6 +960,7 @@ export default function DashboardPage() {
       if (generation !== olderGenerationRef.current) return;
       storeClickHouseResults(page.requests);
       setOlderRequests((prev) => mergeSearchResults(prev, page.requests));
+      arrivedOlderRef.current = 0;
       olderContinuationRef.current =
         !page.complete && page.cursor
           ? { params: continuation?.params ?? params, cursor: page.cursor }
@@ -1389,8 +1422,14 @@ export default function DashboardPage() {
 
     const oldestRecent =
       recentRequests.length > 0 ? recentRequests[recentRequests.length - 1].receivedAt : -Infinity;
+    const recentIds = new Set(recentRequests.map((request) => request._id));
     const olderSummaries: ClickHouseSummary[] = olderRequests
-      .filter((r) => r.receivedAt < oldestRecent)
+      .filter(
+        (r) =>
+          r.receivedAt <= oldestRecent &&
+          !recentIds.has(r.id) &&
+          (methodFilter === "ALL" || r.method === methodFilter)
+      )
       .map((r) => ({
         id: r.id,
         method: r.method,
@@ -1593,23 +1632,25 @@ export default function DashboardPage() {
     setKindFilter(defaultKind);
     setSearchInput("");
     setDebouncedSearch("");
-    setOlderRequests([]);
-    olderContinuationRef.current = null;
-    olderGenerationRef.current++;
-    setOlderSearchedUntil(null);
+    resetOlder();
+    exitCompare();
     setSearchResults([]);
     applySearchProgress(SEARCH_NOT_STARTED);
     setSearchingOlder(false);
     setSearchOlderError(null);
-    setHasMore(false);
-    setHasLoadedOlderPage(false);
     setRetainedTotalCount(null);
     setRetainedCountExact(true);
-    setLoadingMore(false);
     setSearchLoading(false);
     setSearchError(null);
     clickHouseDetailMap.current.clear();
-  }, [currentEndpointId, defaultKind, cancelRequestWrite, applySearchProgress]);
+  }, [
+    currentEndpointId,
+    defaultKind,
+    cancelRequestWrite,
+    applySearchProgress,
+    resetOlder,
+    exitCompare,
+  ]);
 
   const handleSelect = useCallback(
     (id: string) => {
@@ -1751,9 +1792,13 @@ export default function DashboardPage() {
 
   // Keyboard shortcuts: use refs for frequently-changing values so the
   // listener doesn't re-register on every state change (rerender-dependencies).
-  const displayedItemsRef = useRef(displayedItems);
+  const listedIds = useMemo(
+    () => orderRows(displayedItems, sortNewest, pinnedIds).ids,
+    [displayedItems, sortNewest, pinnedIds]
+  );
+  const listedIdsRef = useRef(listedIds);
   // eslint-disable-next-line react-hooks/refs
-  displayedItemsRef.current = displayedItems;
+  listedIdsRef.current = listedIds;
   const selectedIdRef = useRef(selectedId);
   // eslint-disable-next-line react-hooks/refs
   selectedIdRef.current = selectedId;
@@ -1773,10 +1818,7 @@ export default function DashboardPage() {
     prevSelectionFilters.current = filters;
     const id = selectedIdRef.current;
     if (!id) return;
-    const visible = displayedItemsRef.current.some(
-      (item) => ("_id" in item ? item._id : item.id) === id
-    );
-    if (!visible) setSelectedId(null);
+    if (!listedIdsRef.current.includes(id)) setSelectedId(null);
   }, [methodFilter, kindFilter]);
 
   // Requests or Settings, from ?view=settings (a held way out stays
@@ -1946,10 +1988,14 @@ export default function DashboardPage() {
 
   // A request the URL names that the list has not loaded (older than a page)
   // is fetched on its own; one that is gone, or another endpoint's, is dropped.
+  // So is one from Load More or a search that had a query: those rows lack it as sent.
   const requestsReady = !!currentSlug && requestsLoadedFor === currentSlug;
   useEffect(() => {
     if (!selectedId || !accessToken || !currentEndpointId || !requestsReady || holding) return;
-    if (selectedRecentRequest || clickHouseDetailMap.current.has(selectedId)) return;
+    const held = clickHouseDetailMap.current.get(selectedId);
+    const complete =
+      held && (held.queryRaw !== undefined || Object.keys(held.queryParams).length === 0);
+    if (selectedRecentRequest || complete) return;
     if (lookedUpRequestRef.current === selectedId) return;
     lookedUpRequestRef.current = selectedId;
     const id = selectedId;
@@ -1962,6 +2008,7 @@ export default function DashboardPage() {
           setSelectedClickHouseDetail(detail);
           return;
         }
+        if (held) return;
         setSelectedId(null);
         // On a phone the list shows, not the detail of the newest request
         // that gets selected in its place.
@@ -2040,9 +2087,8 @@ export default function DashboardPage() {
         case "j":
         case "k": {
           e.preventDefault();
-          const items = displayedItemsRef.current;
-          if (items.length === 0) break;
-          const ids = items.map((item) => ("_id" in item ? item._id : item.id));
+          const ids = listedIdsRef.current;
+          if (ids.length === 0) break;
           const currentIndex = selectedIdRef.current ? ids.indexOf(selectedIdRef.current) : -1;
           const nextIndex =
             e.key === "j"
@@ -2385,7 +2431,7 @@ export default function DashboardPage() {
                     />
                   ) : displayRequest?.kind === "email" ? (
                     <EmailDetail
-                      key={selectedId ?? undefined}
+                      key={"id" in displayRequest ? displayRequest.id : displayRequest._id}
                       request={displayRequest}
                       showExtracts={currentEndpoint.showEmailExtracts !== false}
                       endpoint={currentEndpoint}
@@ -2437,7 +2483,7 @@ export default function DashboardPage() {
                     <ErrorBoundary resetKey={selectedId ?? undefined}>
                       {displayRequest.kind === "email" ? (
                         <EmailDetail
-                          key={selectedId ?? undefined}
+                          key={"id" in displayRequest ? displayRequest.id : displayRequest._id}
                           request={displayRequest}
                           showExtracts={currentEndpoint.showEmailExtracts !== false}
                           endpoint={currentEndpoint}

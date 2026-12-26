@@ -631,14 +631,15 @@ export function DeliveriesPane({
   }, [accessToken, canRedeliver, endpoint.slug]);
 
   // Watch a delivery that is still being tried, and keep "next in 8 min" current.
+  // A load that failed is tried again.
   const active = deliveries?.some((delivery) => delivery.status === "pending") ?? false;
   useEffect(() => {
     const timer = setInterval(
-      () => (active ? void load() : setNow(Date.now())),
+      () => (active || error ? void load() : setNow(Date.now())),
       active ? 3000 : 30_000
     );
     return () => clearInterval(timer);
-  }, [active, load]);
+  }, [active, error, load]);
 
   const takesKind = (destination: DashboardDestination) =>
     destination.enabled && (kind === "email" ? destination.email : destination.http);
@@ -751,7 +752,8 @@ export function DeliveriesPane({
       )}
       {error && <p className="text-sm text-destructive-ink">{error}</p>}
       {deliveries === null && !error && <p className="text-sm text-muted-foreground">Loading...</p>}
-      {groups.map((group) => {
+      {/* Until the deliveries are known, nothing says a destination got none. */}
+      {(deliveries ? groups : []).map((group) => {
         const settings = group.destination
           ? asDeliveryEndpoint(endpoint.slug, group.destination)
           : endpoint;

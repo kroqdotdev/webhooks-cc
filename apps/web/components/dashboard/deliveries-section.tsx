@@ -34,12 +34,14 @@ import { Button } from "@/components/ui/button";
 
 const PAGE_SIZE = 50;
 
-/** Newer rows first, then the rows already loaded, each id once. */
+/**
+ * The rows just read, then the loaded ones older than them. A loaded row that
+ * is missing among them left the list: it finished, or was sent again.
+ */
 function mergeRows(fresh: LogDelivery[], existing: LogDelivery[]): LogDelivery[] {
-  const byId = new Map(fresh.map((row) => [row.id, row]));
-  const merged = [...fresh];
-  for (const row of existing) if (!byId.has(row.id)) merged.push(row);
-  return merged;
+  const ids = new Set(fresh.map((row) => row.id));
+  const oldest = fresh.at(-1)?.createdAt ?? -Infinity;
+  return [...fresh, ...existing.filter((row) => !ids.has(row.id) && row.createdAt <= oldest)];
 }
 
 function DeliveredAfter({ row, now }: { row: LogDelivery; now: number }) {
@@ -109,35 +111,58 @@ export function DeliveriesSection({
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [exhausted, setExhausted] = useState(false);
   const [now, setNow] = useState(() => Date.now());
-  // Whether older pages were loaded: a ref for the pollers, state for the footer.
-  const loadedOlder = useRef(false);
+  // How many rows are shown once older pages were loaded, else 0: a ref for
+  // the pollers, state for the footer.
+  const shown = useRef(0);
   const [olderLoaded, setOlderLoaded] = useState(false);
+  // What the list shows; an answer for anything else came too late.
+  const view = `${endpoint.slug}|${filter}|${destinationId}`;
+  const viewRef = useRef(view);
+
+  const loadPage = useCallback(
+    (token: string, before?: string) =>
+      fetchDeliveryLog(token, endpoint.slug, {
+        limit: PAGE_SIZE,
+        status: filter,
+        before,
+        destinationId: destinationId || null,
+      }),
+    [endpoint.slug, filter, destinationId]
+  );
 
   const loadNewest = useCallback(async () => {
     if (!accessToken) return;
     try {
-      const fresh = await fetchDeliveryLog(accessToken, endpoint.slug, {
-        limit: PAGE_SIZE,
-        status: filter,
-        destinationId: destinationId || null,
-      });
-      setRows((prev) => (prev && loadedOlder.current ? mergeRows(fresh, prev) : fresh));
-      if (!loadedOlder.current) setExhausted(fresh.length < PAGE_SIZE);
+      let page = await loadPage(accessToken);
+      const fresh = page;
+      // Any of these rows may leave the list (finished, or sent again), so all are read again.
+      const leaves = filter === "pending" || filter === "failed";
+      while (leaves && page.length === PAGE_SIZE && fresh.length < shown.current) {
+        page = await loadPage(accessToken, fresh[fresh.length - 1].cursor);
+        fresh.push(...page);
+      }
+      if (viewRef.current !== view) return;
+      const complete = page.length < PAGE_SIZE;
+      setRows((prev) => (prev && shown.current && !complete ? mergeRows(fresh, prev) : fresh));
+      if (complete || !shown.current) setExhausted(complete);
       setError(null);
     } catch (err) {
+      if (viewRef.current !== view) return;
       setError(err instanceof Error ? err.message : "Deliveries could not be loaded.");
     }
     setNow(Date.now());
-  }, [accessToken, endpoint.slug, filter, destinationId]);
+  }, [accessToken, loadPage, filter, view]);
 
   // A new filter starts over.
   useEffect(() => {
+    viewRef.current = view;
     setRows(null);
     setExhausted(false);
-    loadedOlder.current = false;
+    shown.current = 0;
     setOlderLoaded(false);
+    setLoadingOlder(false);
     void loadNewest();
-  }, [loadNewest]);
+  }, [loadNewest, view]);
 
   useEffect(() => {
     if (!active) return;
@@ -149,21 +174,17 @@ export function DeliveriesSection({
     if (!accessToken || !rows || rows.length === 0 || loadingOlder) return;
     setLoadingOlder(true);
     try {
-      const older = await fetchDeliveryLog(accessToken, endpoint.slug, {
-        limit: PAGE_SIZE,
-        status: filter,
-        before: rows[rows.length - 1].cursor,
-        destinationId: destinationId || null,
-      });
-      loadedOlder.current = true;
+      const older = await loadPage(accessToken, rows[rows.length - 1].cursor);
+      if (viewRef.current !== view) return;
+      shown.current = rows.length + older.length;
       setOlderLoaded(true);
       setRows((prev) => (prev ? mergeRows(prev, older) : older));
       if (older.length < PAGE_SIZE) setExhausted(true);
     } catch (err) {
+      if (viewRef.current !== view) return;
       setError(err instanceof Error ? err.message : "Older deliveries could not be loaded.");
-    } finally {
-      setLoadingOlder(false);
     }
+    setLoadingOlder(false);
   };
 
   // Redeliver all failed: a small inline confirmation, then the count queued.

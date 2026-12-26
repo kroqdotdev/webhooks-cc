@@ -43,6 +43,7 @@ function toStreamRequest(record: RequestRecord) {
     body: record.body,
     bodyRaw: record.bodyRaw,
     queryParams: record.queryParams,
+    queryRaw: record.queryRaw,
     contentType: record.contentType,
     ip: record.ip,
     size: record.size,

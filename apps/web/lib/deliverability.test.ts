@@ -455,9 +455,11 @@ describe("deliverabilityReport", () => {
     expect(spfFindings.find((f) => f.id === "spf-lookups")?.detail).toContain("at least 4");
 
     // A signature that does not verify is a finding of its own.
-    const failed = email();
-    failed.auth!.dkim = [{ result: "fail", domain: "acme.example", selector: "s1" }];
-    expect(byId(report(failed).findings)["dkim-signature-0-acme.example-s1"]).toBe("fail");
+    for (const result of ["fail", "neutral"]) {
+      const failed = email();
+      failed.auth!.dkim = [{ result, domain: "acme.example", selector: "s1" }];
+      expect(byId(report(failed).findings)["dkim-signature-0-acme.example-s1"]).toBe("fail");
+    }
     const extra = email();
     extra.auth!.dkim = [
       { result: "pass", domain: "acme.example", selector: "s1" },

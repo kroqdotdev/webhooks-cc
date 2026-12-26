@@ -188,10 +188,40 @@ function verdictOf(result: string | null | undefined): Verdict {
   return "none";
 }
 
-function dkimVerdict(auth: EmailAuth): Verdict {
-  if (auth.dkim.some((signature) => signature.result === "pass")) return "pass";
-  if (auth.dkim.some((signature) => signature.result === "fail")) return "fail";
-  return "none";
+/**
+ * All of an email's DKIM signatures as one result: one that passes is enough.
+ * A body changed on the way and an expired signature are "neutral", a missing
+ * key "permerror": the signature does not hold.
+ */
+function dkimResult(auth: EmailAuth): string | undefined {
+  const results = auth.dkim.map((signature) => signature.result);
+  if (results.includes("pass")) return "pass";
+  if (results.some((r) => r === "fail" || r === "neutral" || r === "permerror")) return "fail";
+  return results[0];
+}
+
+function resultLabel(result: string | null | undefined): string {
+  const verdict = verdictOf(result);
+  if (verdict !== "none") return verdict === "pass" ? "Passed" : "Failed";
+  if (!result || result === "none") return "None";
+  return result === "neutral" ? "Neutral" : "Not checked";
+}
+
+/** A check's chip: "SPF", "SPF failed", "No SPF", or "SPF not checked" when it did not finish. */
+function CheckBadge({ name, result }: { name: string; result: string | null | undefined }) {
+  const label = resultLabel(result);
+  return (
+    <VerdictBadge
+      verdict={verdictOf(result)}
+      label={
+        label === "Passed"
+          ? name
+          : label === "None"
+            ? `No ${name}`
+            : `${name} ${label.toLowerCase()}`
+      }
+    />
+  );
 }
 
 function tlsLabel(smtp: EmailSmtp | null): string | null {
@@ -240,9 +270,6 @@ function Verdicts({
       </div>
     );
   }
-  const spf = verdictOf(auth.spf?.result);
-  const dkim = dkimVerdict(auth);
-  const dmarc = verdictOf(auth.dmarc?.result);
   const tls = tlsLabel(email.smtp);
   return (
     <button
@@ -251,18 +278,9 @@ function Verdicts({
       className="flex flex-wrap items-center gap-x-3 gap-y-1.5 cursor-pointer text-left"
       title="Show the authentication details"
     >
-      <VerdictBadge
-        verdict={spf}
-        label={spf === "pass" ? "SPF" : spf === "fail" ? "SPF failed" : "No SPF"}
-      />
-      <VerdictBadge
-        verdict={dkim}
-        label={dkim === "pass" ? "DKIM" : dkim === "fail" ? "DKIM failed" : "No DKIM"}
-      />
-      <VerdictBadge
-        verdict={dmarc}
-        label={dmarc === "pass" ? "DMARC" : dmarc === "fail" ? "DMARC failed" : "No DMARC"}
-      />
+      <CheckBadge name="SPF" result={auth.spf?.result} />
+      <CheckBadge name="DKIM" result={dkimResult(auth)} />
+      <CheckBadge name="DMARC" result={auth.dmarc?.result} />
       <VerdictBadge verdict={tls ? "pass" : "none"} label={tls ?? "No TLS"} />
       {spam && <VerdictBadge verdict={spam.verdict} label={spam.label} />}
       {issues && <VerdictBadge verdict={issues.verdict} label={issues.label} />}
@@ -747,8 +765,6 @@ function AuthenticationPane({
   const dmarc = auth?.dmarc;
   const iprev = auth?.iprev;
   const tls = tlsLabel(smtp);
-  const resultLabel = (verdict: Verdict) =>
-    verdict === "pass" ? "Passed" : verdict === "fail" ? "Failed" : "None";
 
   return (
     <div className="grid gap-4 max-w-[860px]">
@@ -765,11 +781,7 @@ function AuthenticationPane({
           </p>
         ) : (
           <>
-            <CheckRow
-              name="SPF"
-              verdict={verdictOf(spf?.result)}
-              label={resultLabel(verdictOf(spf?.result))}
-            >
+            <CheckRow name="SPF" verdict={verdictOf(spf?.result)} label={resultLabel(spf?.result)}>
               {!spf || spf.result === "none"
                 ? `${spf?.domain ?? "The sender's domain"} publishes no SPF record that covers ${clientIp}.`
                 : spf.result === "pass"
@@ -778,12 +790,14 @@ function AuthenticationPane({
                     ? `${spf.domain} does not list ${clientIp} as a server allowed to send its mail.`
                     : spf.result === "softfail"
                       ? `${spf.domain} says ${clientIp} is probably not allowed to send its mail.`
-                      : `The SPF record of ${spf.domain ?? "the sender's domain"} could not be checked (${spf.result}).`}
+                      : spf.result === "neutral"
+                        ? `${spf.domain} does not say whether ${clientIp} may send its mail.`
+                        : `The SPF record of ${spf.domain ?? "the sender's domain"} could not be checked (${spf.result}).`}
             </CheckRow>
             <CheckRow
               name="DKIM"
-              verdict={dkimVerdict(auth)}
-              label={resultLabel(dkimVerdict(auth))}
+              verdict={verdictOf(dkimResult(auth))}
+              label={resultLabel(dkimResult(auth))}
             >
               {auth.dkim.length === 0
                 ? "The email carries no DKIM signature, so nothing could be checked."
@@ -791,14 +805,16 @@ function AuthenticationPane({
                     .map((signature) =>
                       signature.result === "pass"
                         ? `Signed by ${signature.domain}${signature.selector ? ` (selector ${signature.selector})` : ""} and the signature matches.`
-                        : `Signed by ${signature.domain ?? "an unknown domain"}, but the signature does not check out (${signature.result}).`
+                        : signature.result === "temperror"
+                          ? `Signed by ${signature.domain ?? "an unknown domain"}, but the signature could not be checked when the email arrived (temperror).`
+                          : `Signed by ${signature.domain ?? "an unknown domain"}, but the signature does not check out (${signature.result}).`
                     )
                     .join(" ")}
             </CheckRow>
             <CheckRow
               name="DMARC"
               verdict={verdictOf(dmarc?.result)}
-              label={resultLabel(verdictOf(dmarc?.result))}
+              label={resultLabel(dmarc?.result)}
             >
               {!dmarc || dmarc.result === "none"
                 ? `${dmarc?.domain ?? "The sender's domain"} publishes no DMARC policy, so nothing was enforced.`
@@ -814,12 +830,8 @@ function AuthenticationPane({
             </CheckRow>
             <CheckRow
               name="Reverse DNS"
-              verdict={iprevUnchecked(iprev?.result) ? "none" : verdictOf(iprev?.result)}
-              label={
-                iprevUnchecked(iprev?.result)
-                  ? "Not checked"
-                  : resultLabel(verdictOf(iprev?.result))
-              }
+              verdict={verdictOf(iprev?.result)}
+              label={resultLabel(iprev?.result)}
             >
               {iprev?.result === "pass" && iprev.ptr
                 ? `${clientIp} resolves to ${iprev.ptr} and back.`
@@ -828,11 +840,7 @@ function AuthenticationPane({
                   : `${clientIp} has no reverse DNS name that resolves back to it.`}
             </CheckRow>
             {arc && (arc.sets > 0 || arc.result === "skipped") && (
-              <CheckRow
-                name="ARC"
-                verdict={verdictOf(arc.result)}
-                label={resultLabel(verdictOf(arc.result))}
-              >
+              <CheckRow name="ARC" verdict={verdictOf(arc.result)} label={resultLabel(arc.result)}>
                 {arc.result === "pass"
                   ? `Forwarded by ${arc.sealers.join(", ") || `${arc.sets} ${arc.sets === 1 ? "server" : "servers"}`}; every hop sealed what it received.`
                   : arc.result === "skipped"

@@ -7241,6 +7241,11 @@ components:
           type: object
           additionalProperties:
             type: string
+        queryRaw:
+          type: string
+          description: |
+            The query string exactly as sent, up to its first 8,192 characters. Absent when the
+            request had no query, and in search results.
         contentType:
           type: string
           description: Content-Type of the request; `message/rfc822` for an email
@@ -7702,6 +7707,11 @@ components:
           type: object
           additionalProperties:
             type: string
+        queryRaw:
+          type: string
+          description: |
+            The query string exactly as sent, up to its first 8,192 characters. Absent when the
+            request had no query.
         contentType:
           type: string
         ip:

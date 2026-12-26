@@ -92,7 +92,7 @@ export interface RequestRecord {
   /** True in a list read with `bodies=false`: the body was left out, not empty. */
   bodyOmitted?: true;
   queryParams: Record<string, string>;
-  /** The query string exactly as sent (since migration 00058; only where loaded for forwarding). */
+  /** The query string exactly as sent (since migration 00058), on reads that load it. */
   queryRaw?: string;
   contentType?: string;
   ip: string;
@@ -615,7 +615,7 @@ export async function getRetainedRequestsByIds(
 
 /** The columns the live stream sends (see toStreamRequest in app/api/stream). */
 const STREAM_REQUEST_COLUMNS =
-  "id, endpoint_id, method, path, headers, body, body_raw, query_params, content_type, ip, size, received_at, team_id, signature_verified, signature_error, signing_provider, response_status, response_rule, live_response, kind, email";
+  "id, endpoint_id, method, path, headers, body, body_raw, query_params, query_raw, content_type, ip, size, received_at, team_id, signature_verified, signature_error, signing_provider, response_status, response_rule, live_response, kind, email";
 
 /** An endpoint's retained requests among `ids`, with only what the live stream sends. */
 export async function getStreamRequestsByIds(
@@ -629,7 +629,7 @@ export async function getStreamRequestsByIds(
     .eq("endpoint_id", endpointId)
     .in("id", ids);
   await applyRequestRetention(query, endpointId);
-  const { data, error } = await query.returns<SelectedRequestRow[]>();
+  const { data, error } = await query.returns<SelectedRequestRowWithQuery[]>();
   if (error) throw error;
   return (data ?? []).map(normalizeRequest);
 }
@@ -766,7 +766,7 @@ export async function getRequestByIdForUser(
   const { data, error } = await admin
     .from("requests")
     .select(
-      "id, endpoint_id, method, path, headers, body, body_raw, query_params, content_type, ip, size, received_at, team_id, signature_verified, signature_error, signing_provider, response_status, response_rule, live_response, kind, email, request_parses(status, result)"
+      "id, endpoint_id, method, path, headers, body, body_raw, query_params, query_raw, content_type, ip, size, received_at, team_id, signature_verified, signature_error, signing_provider, response_status, response_rule, live_response, kind, email, request_parses(status, result)"
     )
     .eq("id", requestId)
     .returns<SelectedRequestRow>()
@@ -819,16 +819,13 @@ export async function requestScope(userId: string, slug: string): Promise<Reques
 }
 
 const LIST_REQUEST_COLUMNS =
-  "id, endpoint_id, method, path, headers, body, body_raw, query_params, content_type, ip, size, received_at, team_id, signature_verified, signature_error, signing_provider, response_status, response_rule, live_response, kind, email, request_parses(status, summary)";
+  "id, endpoint_id, method, path, headers, body, body_raw, query_params, query_raw, content_type, ip, size, received_at, team_id, signature_verified, signature_error, signing_provider, response_status, response_rule, live_response, kind, email, request_parses(status, summary)";
 
 /** The same without what was sent and what a local app answered: most of a page's weight. */
 const LIST_COLUMNS_WITHOUT_BODIES =
-  "id, endpoint_id, method, path, headers, query_params, content_type, ip, size, received_at, team_id, signature_verified, signature_error, signing_provider, response_status, response_rule, live_status:live_response->status, live_headers:live_response->headers, live_truncated:live_response->bodyTruncated, live_encoding:live_response->bodyEncoding, live_ms:live_response->ms, live_outcome:live_response->outcome, kind, email, request_parses(status, summary)";
+  "id, endpoint_id, method, path, headers, query_params, query_raw, content_type, ip, size, received_at, team_id, signature_verified, signature_error, signing_provider, response_status, response_rule, live_status:live_response->status, live_headers:live_response->headers, live_truncated:live_response->bodyTruncated, live_encoding:live_response->bodyEncoding, live_ms:live_response->ms, live_outcome:live_response->outcome, kind, email, request_parses(status, summary)";
 
-type RowWithoutBody = Omit<
-  SelectedRequestRowWithQuery,
-  "body" | "body_raw" | "live_response" | "query_raw"
-> &
+type RowWithoutBody = Omit<SelectedRequestRowWithQuery, "body" | "body_raw" | "live_response"> &
   Record<
     | "live_status"
     | "live_headers"
@@ -1158,7 +1155,7 @@ export async function listRequestsAfterCursorForEndpointByUser(input: {
   const query = admin
     .from("requests")
     .select(
-      "id, endpoint_id, method, path, headers, body, body_raw, query_params, content_type, ip, size, received_at, team_id, signature_verified, signature_error, signing_provider, response_status, response_rule, live_response, kind, email, request_parses(status, summary)"
+      "id, endpoint_id, method, path, headers, body, body_raw, query_params, query_raw, content_type, ip, size, received_at, team_id, signature_verified, signature_error, signing_provider, response_status, response_rule, live_response, kind, email, request_parses(status, summary)"
     )
     .eq("endpoint_id", endpoint.id);
 
@@ -1326,7 +1323,7 @@ export async function listRequestsForSandboxEndpoint(
   const query = admin
     .from("requests")
     .select(
-      "id, endpoint_id, method, path, headers, body, body_raw, query_params, content_type, ip, size, received_at, team_id, signature_verified, signature_error, signing_provider, response_status, response_rule, live_response, kind, email, request_parses(status, summary)"
+      "id, endpoint_id, method, path, headers, body, body_raw, query_params, query_raw, content_type, ip, size, received_at, team_id, signature_verified, signature_error, signing_provider, response_status, response_rule, live_response, kind, email, request_parses(status, summary)"
     )
     .eq("endpoint_id", endpointId);
   if (input.since !== undefined) {
@@ -1349,7 +1346,7 @@ export async function getSandboxRequest(
   const { data, error } = await admin
     .from("requests")
     .select(
-      "id, endpoint_id, method, path, headers, body, body_raw, query_params, content_type, ip, size, received_at, team_id, signature_verified, signature_error, signing_provider, response_status, response_rule, live_response, kind, email, request_parses(status, result)"
+      "id, endpoint_id, method, path, headers, body, body_raw, query_params, query_raw, content_type, ip, size, received_at, team_id, signature_verified, signature_error, signing_provider, response_status, response_rule, live_response, kind, email, request_parses(status, result)"
     )
     .eq("id", requestId)
     .returns<SelectedRequestRow>()

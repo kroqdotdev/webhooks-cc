@@ -19,7 +19,13 @@ function countNodes(value: unknown, limit: number): number {
   while (stack.length > 0 && count <= limit) {
     const next = stack.pop();
     count += 1;
-    if (next && typeof next === "object") stack.push(...Object.values(next as object));
+    if (next && typeof next === "object") {
+      // One at a time: a long array spread into push() overflows the call stack.
+      for (const child of Object.values(next)) {
+        if (stack.length > limit) break;
+        stack.push(child);
+      }
+    }
   }
   return count;
 }
@@ -104,8 +110,10 @@ function JsonNode({
   copiedPath,
 }: JsonNodeProps) {
   const isExpandable = value !== null && typeof value === "object";
-  const defaultOpen = depth < defaultExpandDepth;
-  const [isOpen, setIsOpen] = useState(defaultOpen);
+  // A node that first shows after Expand all or Collapse all follows that.
+  const [isOpen, setIsOpen] = useState(
+    expandVersion > 0 ? expandTarget : depth < defaultExpandDepth
+  );
 
   // Sync to expand/collapse all; only fires when version bumps (not on mount)
   const prevVersion = useRef(expandVersion);

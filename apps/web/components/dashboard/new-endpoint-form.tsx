@@ -8,7 +8,7 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@/components/
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { StatusCodePicker } from "./status-code-picker";
-import { parseStatusCode } from "@/lib/http";
+import { statusCodeProblem } from "@/lib/http";
 import { trackEndpointCreated } from "@/lib/analytics";
 import { createDashboardEndpoint, emitDashboardEndpointsChanged } from "@/lib/dashboard-api";
 import { useSite } from "@/components/providers/site-provider";
@@ -65,13 +65,15 @@ export function NewEndpointForm({
       if (!accessToken) {
         throw new Error("Not authenticated");
       }
+      const statusProblem = statusCodeProblem(mockStatus);
+      if (statusProblem) throw new Error(statusProblem);
 
       const result = await createDashboardEndpoint(accessToken, {
         name: name || undefined,
         ...(twoSites() ? { site: listedOn } : {}),
         mockResponse: mockBody
           ? {
-              status: parseStatusCode(mockStatus, 200),
+              status: Number(mockStatus),
               body: mockBody,
               headers: {},
             }

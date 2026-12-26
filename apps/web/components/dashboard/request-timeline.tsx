@@ -150,7 +150,10 @@ export function RequestTimeline({ requests, selectedId, onSelect }: RequestTimel
 
   if (requests.length === 0) {
     return (
-      <div className="flex items-center justify-center h-full text-xs text-muted-foreground font-bold">
+      <div
+        ref={containerRef}
+        className="flex items-center justify-center h-full text-xs text-muted-foreground font-bold"
+      >
         No requests to display
       </div>
     );

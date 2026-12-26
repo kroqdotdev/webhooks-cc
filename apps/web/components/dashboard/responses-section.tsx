@@ -65,10 +65,12 @@ interface RuleDraft {
 const randomId = () => Math.random().toString(36).slice(2, 10);
 
 /** A saved rule as a draft; a legacy body_contains reads as body text. */
-function toRuleDraft(rule: ResponseRule): RuleDraft {
+function toRuleDraft(rule: ResponseRule, index: number, all: ResponseRule[]): RuleDraft {
+  const id = rule.id || randomId();
   return {
-    key: randomId(),
-    id: rule.id || randomId(),
+    // The saved id, so an open rule stays open when a save brings the list back.
+    key: all.findIndex((other) => other.id === rule.id) === index ? id : randomId(),
+    id,
     name: rule.name ?? "",
     enabled: rule.enabled !== false,
     logic: rule.logic === "or" ? "or" : "and",
@@ -425,9 +427,10 @@ export function ResponsesSection({ endpoint }: { endpoint: DashboardEndpoint }) 
   // A rule just added opens with its name field focused and in view.
   const focusRule = useRef<string | null>(null);
   const addRule = () => {
+    const id = randomId();
     const rule: RuleDraft = {
-      key: randomId(),
-      id: randomId(),
+      key: id,
+      id,
       name: "",
       enabled: true,
       logic: "and",
