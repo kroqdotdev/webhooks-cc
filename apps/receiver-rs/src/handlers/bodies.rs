@@ -18,11 +18,11 @@ use tokio::time::{Instant, timeout};
 
 use super::held_answers::{Place, Room};
 
-/// This needs a receiver that may take 1 GB of memory: the most it took in tests
-/// was about 850 MB. With 512 MB the kernel ends it while 3,500 requests of 100
-/// KB arrive, and this has to be 128 MiB, which refuses some of a burst that
-/// large.
-const ARRIVED_BYTES: usize = 384 * 1024 * 1024;
+/// This needs a receiver that may take 1 GB of memory, of which it took up to
+/// 785 MB in the worst case we could make; 352 MiB took 882. With 512 MB of
+/// memory a flood ends the receiver, and this has to be 128 MiB, which refuses
+/// part of a burst of about 100 MB.
+const ARRIVED_BYTES: usize = 320 * 1024 * 1024;
 /// What a request that waits takes with its connection, beyond its own bytes.
 const WAITING: usize = 40 * 1024;
 const WORK_BYTES: usize = 72 * 1024 * 1024;
