@@ -5,7 +5,6 @@
  * refused cleanly by every path that would ask Polar.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/supabase/database";
 
 // Nothing here may reach Polar: a call fails the test.
@@ -32,28 +31,19 @@ import {
   updateTeamSeats,
 } from "@/lib/supabase/team-billing";
 import { createOneTimeBlocksCheckout, getCapacityState } from "@/lib/supabase/capacity-billing";
+import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
-
-const admin = createClient<Database>(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient<Database>();
 
 const ts = Date.now();
 const userIds: string[] = [];
 const COMPLIMENTARY = "This team is complimentary and has no subscription to change";
 
 async function createUser(label: string): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-staff-team-${label}-${ts}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
+  return createTestAccount(`test-staff-team-${label}-${ts}@webhooks-test.local`, {
+    track: userIds,
   });
-  if (error) throw error;
-  userIds.push(data.user.id);
-  return data.user.id;
 }
 
 async function team(id: string) {

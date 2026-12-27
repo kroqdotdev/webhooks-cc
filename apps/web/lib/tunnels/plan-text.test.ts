@@ -24,7 +24,7 @@ describe("plan text for sharing", () => {
 
   it("reads the comparison rows from the entitlements", () => {
     const rows = shareComparisonRows();
-    expect(rows).toHaveLength(5);
+    expect(rows).toHaveLength(6);
     const data = rows.find((r) => r.label === "Preview data")!;
     expect(data.free).toBe(dataText(ENTITLEMENTS.free.shareDataGb));
     expect(data.business).toBe(dataText(ENTITLEMENTS.business.shareDataGb));

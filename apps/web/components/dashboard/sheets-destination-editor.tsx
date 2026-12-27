@@ -7,7 +7,6 @@ import { useAuth } from "@/components/providers/supabase-auth-provider";
 import {
   createDestination,
   createGoogleSpreadsheet,
-  deleteDestination,
   fetchGoogleConnections,
   fetchSpreadsheetTabs,
   startDrivePick,
@@ -322,16 +321,6 @@ export function SheetsDestinationEditor({
   // An edited destination counts as unsaved settings, like a section's own form.
   useReportDirty(dirty, save);
 
-  const remove = async () => {
-    if (!accessToken || !destination) return;
-    try {
-      await deleteDestination(accessToken, slug, destination.id);
-      onDeleted?.();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "The destination could not be removed.");
-    }
-  };
-
   if (google && !google.available) {
     // The picker no longer offers Sheets then; this is for a destination made before.
     return (
@@ -584,7 +573,14 @@ export function SheetsDestinationEditor({
             Cancel
           </button>
         )}
-        {destination && <RemoveDestination onRemove={() => void remove()} />}
+        {destination && (
+          <RemoveDestination
+            slug={slug}
+            id={destination.id}
+            onDeleted={onDeleted}
+            onError={setError}
+          />
+        )}
         {saved && !dirty && <span className="text-xs text-muted-foreground">Saved.</span>}
         {error && <p className="w-full text-sm text-destructive-ink">{error}</p>}
       </div>

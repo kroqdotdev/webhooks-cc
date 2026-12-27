@@ -392,7 +392,7 @@ fn head(text: &str, max: usize) -> &str {
         if next >= text.len() {
             return text;
         }
-        let next = values::char_end(text, next);
+        let next = text.ceil_char_boundary(next);
         units += utf16_len(&text[end..next]);
         end = next;
     }

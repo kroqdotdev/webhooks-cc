@@ -12,9 +12,7 @@
  */
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import {
-  adminClient,
   APP,
   bearer,
   cleanupRegistrations,
@@ -25,12 +23,14 @@ import {
   registerAnonymous,
   type AgentRoutes,
 } from "./agent-helpers";
+import { createTestAccount, signIn } from "./helpers/accounts";
+import { adminClient } from "./helpers/clients";
+import { createTestTeam } from "./helpers/teams";
 
 configureAgentEnv();
 
 const admin = adminClient();
 const RUN = Date.now();
-const PASSWORD = "TestPassword123!";
 const CLAIM_GRANT = "urn:workos:agent-auth:grant-type:claim";
 const REDIRECT = "http://127.0.0.1:50123/callback";
 
@@ -53,19 +53,8 @@ const registrations = new Set<string>();
 
 async function account(label: string): Promise<Account> {
   const email = `suspended-credentials-${label}-${RUN}@webhooks-test.local`;
-  const { data, error } = await admin.auth.admin.createUser({
-    email,
-    password: PASSWORD,
-    email_confirm: true,
-  });
-  if (error) throw error;
-  accounts.push(data.user!.id);
-  const anon = createClient(process.env.SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-  const signedIn = await anon.auth.signInWithPassword({ email, password: PASSWORD });
-  if (signedIn.error) throw signedIn.error;
-  return { id: data.user!.id, email, session: signedIn.data.session!.access_token };
+  const id = await createTestAccount(email, { track: accounts });
+  return { id, email, session: await signIn(email) };
 }
 
 /** The staff action's own function, which also ends the account's sessions. */
@@ -308,12 +297,7 @@ describe("credentials approved before a suspension", () => {
 
   it("a team issuer's connect window binds nothing", async () => {
     const who = await account("window");
-    const { data: team, error } = await admin.rpc("create_team_with_owner", {
-      p_user_id: who.id,
-      p_name: `Suspension ${RUN}`,
-    });
-    if (error) throw error;
-    const teamId = (team as { id: string }).id;
+    const teamId = await createTestTeam(who.id);
     const issuer = `https://identity.idjag-test.local/issuers/suspended-${RUN}`;
     const { data: trust, error: trustError } = await admin
       .from("team_idjag_issuers")

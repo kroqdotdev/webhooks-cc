@@ -84,6 +84,7 @@ export function mapAuthError(error: unknown): string {
 export const LOGIN_ERROR_CODES = {
   auth_callback_error: "Sign in failed. Please try again.",
   oauth_denied: "Sign in was cancelled. Try again when you're ready.",
+  user_banned: AUTH_ERROR_MESSAGES.user_banned,
   oauth_error: "The sign-in provider returned an error. Please try again.",
   link_invalid: "That link is invalid or has expired. Sign in, or request a new link.",
   switch_failed: "Your sign-in could not be carried over from the other site. Sign in here.",

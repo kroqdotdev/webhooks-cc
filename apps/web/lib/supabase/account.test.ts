@@ -14,7 +14,10 @@ vi.mock("@/lib/billing/refunds", () => ({ recordRefund: mockFns.recordRefund }))
 vi.mock("./capacity-billing", () => ({ revokeAllAddons: mockFns.revokeAllAddons }));
 vi.mock("./team-billing", () => ({ revokePlanSubscription: mockFns.revoke }));
 vi.mock("@/lib/tunnels/access", () => ({ closeRunsWithoutAccess: vi.fn() }));
-vi.mock("@/lib/tunnels/names", () => ({ stopSharesUnderTeamNames: vi.fn() }));
+vi.mock("@/lib/tunnels/names", () => ({
+  removeDomainsOf: vi.fn(),
+  stopSharesUnderTeamNames: vi.fn(),
+}));
 
 // A query builder that answers every read with no rows, and the users row
 // with the account the test sets.

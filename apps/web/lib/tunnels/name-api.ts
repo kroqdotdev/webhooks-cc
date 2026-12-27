@@ -11,6 +11,8 @@ export interface ApiName {
   reservedBy: { id: string; email: string } | null;
   mine: boolean;
   password: boolean;
+  /** Its own domain (PUT /api/tunnel-names/{name}/domain), if it has one. */
+  domain: string | null;
   live: boolean;
   /**
    * Whether it can be shared under now: false for one's own names past the
@@ -48,6 +50,7 @@ export async function apiNames(names: UsableName[]): Promise<ApiName[]> {
     reservedBy: n.reservedBy,
     mine: n.mine,
     password: n.password,
+    domain: n.domain,
     live: running.has(n.name),
     usable: n.usable,
     createdAt: n.createdAt,

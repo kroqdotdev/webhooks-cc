@@ -1,15 +1,16 @@
 import { readFileSync } from "node:fs";
 import net from "node:net";
+import { promisify } from "node:util";
 import { AwsClient } from "aws4fetch";
-import { Client } from "ssh2";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { FileDropConfig } from "@/lib/drops/config";
 import { openDropTarget, testDropTarget } from "@/lib/drops/target";
+import { DROP_PASSWORD, reachable, sftp } from "./helpers/drop-servers";
 
 /**
  * File drops against real servers of each kind: SFTP (atmoz/sftp), FTP
  * (delfer/alpine-ftp-server) and the dev S3 (OBJECT_STORAGE_*). Start them
- * with the commands in docs/mailhooks; the suite is skipped when they are
+ * with the commands below; the suite is skipped when they are
  * not running. Local addresses pass because FORWARDING_ALLOW_PRIVATE_TARGETS
  * is set in development.
  *
@@ -22,17 +23,14 @@ import { openDropTarget, testDropTarget } from "@/lib/drops/target";
  *   docker run -d --name whdev-ftp -p 127.0.0.1:2121:21 -p 127.0.0.1:21000-21010:21000-21010 \
  *     -e USERS="acme|$PW|/home/acme|1001" -e ADDRESS=127.0.0.1 -e MIN_PORT=21000 -e MAX_PORT=21010 \
  *     delfer/alpine-ftp-server
+ *
+ * The FTPS server is the same with a self-signed certificate, whose SHA-256
+ * fingerprint the suite reads from /tmp/whdev/drops/tls/fingerprint.txt:
+ *   docker run -d --name whdev-ftps -p 127.0.0.1:2990:21 -p 127.0.0.1:21100-21110:21100-21110 \
+ *     -e USERS="acme|$PW|/home/acme|1001" -e ADDRESS=127.0.0.1 -e MIN_PORT=21100 -e MAX_PORT=21110 \
+ *     -v /tmp/whdev/drops/tls:/tls:ro -e TLS_CERT=/tls/cert.pem -e TLS_KEY=/tls/key.pem \
+ *     delfer/alpine-ftp-server
  */
-
-const PASSWORD =
-  process.env.DROP_TEST_PASSWORD ??
-  (() => {
-    try {
-      return readFileSync("/tmp/whdev/drops/test-password", "utf8").trim();
-    } catch {
-      return "";
-    }
-  })();
 
 /** Reads a file back from the FTP test server (USER, PASS, PASV, RETR). */
 function readFtp(name: string): Promise<string> {
@@ -60,7 +58,7 @@ function readFtp(name: string): Promise<string> {
         if (!/^\d{3} /.test(line)) continue;
         const code = Number(line.slice(0, 3));
         if (code === 220) send("USER acme");
-        else if (code === 331) send(`PASS ${PASSWORD}`);
+        else if (code === 331) send(`PASS ${DROP_PASSWORD}`);
         else if (code === 230) send("TYPE I");
         else if (code === 200) send("PASV");
         else if (code === 227) {
@@ -88,17 +86,6 @@ function readFtp(name: string): Promise<string> {
   });
 }
 
-function reachable(port: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    const socket = net.connect({ host: "127.0.0.1", port });
-    socket.once("connect", () => {
-      socket.destroy();
-      resolve(true);
-    });
-    socket.once("error", () => resolve(false));
-  });
-}
-
 const base = {
   folder: "",
   hostKey: null,
@@ -114,26 +101,6 @@ const base = {
   batch: false,
 };
 
-/** Reads a file back over SFTP, to check what was written. */
-function readSftp(path: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const client = new Client();
-    client
-      .on("ready", () => {
-        client.sftp((error, sftp) => {
-          if (error) return reject(error);
-          sftp.readFile(path, (readError, data) => {
-            client.end();
-            if (readError) reject(readError);
-            else resolve(data.toString("utf8"));
-          });
-        });
-      })
-      .on("error", reject)
-      .connect({ host: "127.0.0.1", port: 2222, username: "acme", password: PASSWORD });
-  });
-}
-
 let servers = { sftp: false, ftp: false, ftps: false, s3: false };
 
 const FTPS_FINGERPRINT = (() => {
@@ -146,9 +113,9 @@ const FTPS_FINGERPRINT = (() => {
 
 beforeAll(async () => {
   servers = {
-    sftp: PASSWORD !== "" && (await reachable(2222)),
-    ftp: PASSWORD !== "" && (await reachable(2121)),
-    ftps: PASSWORD !== "" && FTPS_FINGERPRINT !== "" && (await reachable(2990)),
+    sftp: DROP_PASSWORD !== "" && (await reachable(2222)),
+    ftp: DROP_PASSWORD !== "" && (await reachable(2121)),
+    ftps: DROP_PASSWORD !== "" && FTPS_FINGERPRINT !== "" && (await reachable(2990)),
     s3: !!process.env.OBJECT_STORAGE_ENDPOINT && !!process.env.OBJECT_STORAGE_SECRET_ACCESS_KEY,
   };
 });
@@ -164,23 +131,26 @@ describe("file drops to real servers", () => {
       username: "acme",
       folder: "upload",
     };
-    const tested = await testDropTarget(config, { password: PASSWORD });
+    const tested = await testDropTarget(config, { password: DROP_PASSWORD });
     expect(tested.hostKey).toMatch(/^SHA256:[A-Za-z0-9+/]{43}$/);
 
     const target = await openDropTarget(
       { ...config, hostKey: tested.hostKey },
-      { password: PASSWORD }
+      { password: DROP_PASSWORD }
     );
     await target.put("orders.csv", Buffer.from("a,b\r\n1,2\r\n"), "text/csv");
     // Written again (a retry): replaced, not refused.
     await target.put("orders.csv", Buffer.from("a,b\r\n3,4\r\n"), "text/csv");
     await target.close();
-    expect(await readSftp("upload/orders.csv")).toBe("a,b\r\n3,4\r\n");
+    const written = await sftp((session) =>
+      promisify(session.readFile).call(session, "upload/orders.csv")
+    );
+    expect(String(written)).toBe("a,b\r\n3,4\r\n");
 
     await expect(
       openDropTarget(
         { ...config, hostKey: "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" },
-        { password: PASSWORD }
+        { password: DROP_PASSWORD }
       )
     ).rejects.toMatchObject({ retry: false, message: expect.stringContaining("host key changed") });
     await expect(openDropTarget(config, { password: "wrong" })).rejects.toMatchObject({
@@ -188,7 +158,7 @@ describe("file drops to real servers", () => {
       message: "The login was refused.",
     });
     await expect(
-      openDropTarget({ ...config, folder: "missing" }, { password: PASSWORD })
+      openDropTarget({ ...config, folder: "missing" }, { password: DROP_PASSWORD })
     ).rejects.toMatchObject({ retry: false });
   });
 
@@ -201,8 +171,8 @@ describe("file drops to real servers", () => {
       port: 2121,
       username: "acme",
     };
-    await testDropTarget(config, { password: PASSWORD });
-    const target = await openDropTarget(config, { password: PASSWORD });
+    await testDropTarget(config, { password: DROP_PASSWORD });
+    const target = await openDropTarget(config, { password: DROP_PASSWORD });
     await target.put("batch.xml", Buffer.from("<rows/>\n"), "application/xml");
     await target.put("batch.xml", Buffer.from("<rows></rows>\n"), "application/xml");
     await target.close();
@@ -223,17 +193,17 @@ describe("file drops to real servers", () => {
       username: "acme",
     };
     // Not trusted, and no fingerprint on the drop.
-    await expect(openDropTarget(config, { password: PASSWORD })).rejects.toMatchObject({
+    await expect(openDropTarget(config, { password: DROP_PASSWORD })).rejects.toMatchObject({
       retry: false,
       message: expect.stringContaining("not trusted"),
     });
     await expect(
-      openDropTarget({ ...config, tlsFingerprint: "00".repeat(32) }, { password: PASSWORD })
+      openDropTarget({ ...config, tlsFingerprint: "00".repeat(32) }, { password: DROP_PASSWORD })
     ).rejects.toMatchObject({ message: expect.stringContaining("does not match") });
 
     const pinned = { ...config, tlsFingerprint: FTPS_FINGERPRINT };
-    await testDropTarget(pinned, { password: PASSWORD });
-    const target = await openDropTarget(pinned, { password: PASSWORD });
+    await testDropTarget(pinned, { password: DROP_PASSWORD });
+    const target = await openDropTarget(pinned, { password: DROP_PASSWORD });
     await target.put("secure.csv", Buffer.from("a\r\n1\r\n"), "text/csv");
     await target.close();
   });

@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 
 /**
  * Business billing (migration 00070) against the local database: the plan
@@ -49,21 +48,17 @@ import {
   reconcileAddonsWithPlan,
   setOverage,
 } from "@/lib/supabase/capacity-billing";
+import { polarWebhookRequest } from "./helpers/polar";
+import { adminClient } from "./helpers/clients";
+import { createTestAccount, signIn } from "./helpers/accounts";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
-
-const admin = createClient(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 const ts = Date.now();
 let counter = 0;
 const userIds: string[] = [];
 const teamIds: string[] = [];
 const DAY = 86_400_000;
-const saved: Record<string, string | undefined> = {};
 
 beforeAll(() => {
   for (const [key, value] of Object.entries({
@@ -80,35 +75,22 @@ beforeAll(() => {
     POLAR_PAGE_OVERAGE_PRODUCT_ID: "prod_page_overage_test",
     POLAR_DOMAINS_ADD_PRODUCT_ID: "prod_domains_add_test",
   })) {
-    saved[key] = process.env[key];
-    process.env[key] = value;
+    vi.stubEnv(key, value);
   }
 });
 
 afterAll(async () => {
-  for (const [key, value] of Object.entries(saved)) {
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  }
+  vi.unstubAllEnvs();
   for (const id of teamIds) await admin.from("teams").delete().eq("id", id);
   for (const id of userIds) await admin.auth.admin.deleteUser(id);
 });
 
 async function createUser(fields: Record<string, unknown> = {}): Promise<string> {
   counter += 1;
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-business-${counter}-${ts}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
+  return createTestAccount(`test-business-${counter}-${ts}@webhooks-test.local`, {
+    track: userIds,
+    fields,
   });
-  if (error) throw error;
-  const id = data.user!.id;
-  userIds.push(id);
-  if (Object.keys(fields).length > 0) {
-    const { error: updateError } = await admin.from("users").update(fields).eq("id", id);
-    if (updateError) throw updateError;
-  }
-  return id;
 }
 
 async function user(id: string) {
@@ -119,18 +101,7 @@ async function user(id: string) {
 
 async function deliver(type: string, data: Record<string, unknown>) {
   polarMocks.validateEvent.mockResolvedValueOnce({ type, data });
-  const response = await polarWebhookRoute(
-    new Request("https://webhooks.cc/api/polar-webhook", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "webhook-id": `evt_${Math.random()}`,
-        "webhook-signature": "sig",
-        "webhook-timestamp": `${Math.floor(Date.now() / 1000)}`,
-      },
-      body: "{}",
-    })
-  );
+  const response = await polarWebhookRoute(polarWebhookRequest());
   expect(response.status).toBe(200);
 }
 
@@ -402,20 +373,11 @@ describe("the Business plan webhook", () => {
       subscriptions: { update, get: vi.fn(), revoke: vi.fn() },
     });
     const { data: created } = await admin.auth.admin.getUserById(userId);
-    const client = createClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL ?? process.env.SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? process.env.SUPABASE_ANON_KEY!,
-      { auth: { autoRefreshToken: false, persistSession: false } }
-    );
-    const { data: session, error } = await client.auth.signInWithPassword({
-      email: created.user!.email!,
-      password: "TestPassword123!",
-    });
-    if (error) throw error;
+    const token = await signIn(created.user!.email!);
     const response = await keepPlanRoute(
       new Request("https://webhooks.cc/api/billing/change-plan", {
         method: "DELETE",
-        headers: { authorization: `Bearer ${session.session!.access_token}` },
+        headers: { authorization: `Bearer ${token}` },
       })
     );
     expect(response.status).toBe(200);
@@ -966,14 +928,6 @@ describe("extra inbound domains", () => {
       });
     } finally {
       polarMocks.createPolarClient.mockReset();
-      polarMocks.createPolarClient.mockImplementation(() => ({
-        subscriptions: {
-          update: vi.fn(),
-          get: vi.fn(),
-          revoke: vi.fn(),
-          list: vi.fn(async () => ({ items: [] })),
-        },
-      }));
     }
     const { data: purchase } = await admin
       .from("capacity_purchases")
@@ -1100,14 +1054,6 @@ describe("extra inbound domains", () => {
       expect((await user(userId)).credit_pages).toBe(0);
     } finally {
       polarMocks.createPolarClient.mockReset();
-      polarMocks.createPolarClient.mockImplementation(() => ({
-        subscriptions: {
-          update: vi.fn(),
-          get: vi.fn(),
-          revoke: vi.fn(),
-          list: vi.fn(async () => ({ items: [] })),
-        },
-      }));
     }
   });
 

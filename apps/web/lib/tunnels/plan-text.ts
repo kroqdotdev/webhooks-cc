@@ -55,6 +55,8 @@ export function shareComparisonRows(): ShareRow[] {
     row("Preview session length", (e) => sessionText(e.shareSessionMinutes)),
     row("Preview data", (e) => dataText(e.shareDataGb)),
     row("Passwords on previews", (e) => (e.sharePasswords ? "Yes" : "No")),
+    // A domain sits on a reserved name, one per name.
+    row("Your own domain on previews", (e) => (e.reservedNames > 0 ? "One per name" : "No")),
   ];
 }
 
@@ -69,6 +71,6 @@ export function shareFeatureLines(plan: SharePlan): string[] {
   const names = reservedNamesText(e.reservedNames).toLowerCase();
   return [
     `${e.shareSlots} shared previews at once, ${names} of your own`,
-    `${dataText(e.shareDataGb)} of preview data, passwords on links`,
+    `${dataText(e.shareDataGb)} of preview data, passwords and your own domain on links`,
   ];
 }

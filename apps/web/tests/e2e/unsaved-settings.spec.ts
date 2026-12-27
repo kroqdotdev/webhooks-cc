@@ -41,11 +41,7 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  if (alphaId) await admin.from("endpoint_destinations").delete().eq("endpoint_id", alphaId);
-  if (user) {
-    await admin.from("endpoints").delete().eq("user_id", user.id);
-    await deleteTestUser(user.id);
-  }
+  if (user) await deleteTestUser(user.id);
 });
 
 test.beforeEach(async () => {

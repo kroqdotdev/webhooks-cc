@@ -1,12 +1,8 @@
 import { createServer, type Server } from "node:http";
 import { test, expect, type Page } from "@playwright/test";
-import {
-  admin,
-  createTestUser,
-  deleteTestUser,
-  signInTestUser,
-  type TestUser,
-} from "./helpers/auth";
+import { admin, createTestUser, deleteTestUsers, type TestUser } from "./helpers/auth";
+import { captureEmail, createEndpoint, updateUser } from "./helpers/seed";
+import { openEndpoint, openSettings } from "./helpers/dashboard";
 
 /**
  * AI setup in the dashboard (lib/ai): draft a layout from picked emails and
@@ -20,7 +16,6 @@ import {
 const FAKE_PORT = 3199;
 let server: Server;
 const users: TestUser[] = [];
-const endpointIds: string[] = [];
 const LAYOUT = {
   fields: [
     { name: "order", from: "subject", header: null, pattern: "Order #(\\d+)" },
@@ -82,8 +77,7 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   server?.close();
-  for (const id of endpointIds) await admin.from("endpoints").delete().eq("id", id);
-  for (const user of users) await deleteTestUser(user.id);
+  await deleteTestUsers(...users);
 });
 
 /** A Business account with an endpoint that has two order emails. */
@@ -92,64 +86,23 @@ async function setup(
 ): Promise<{ user: TestUser; endpointId: string; endpointSlug: string }> {
   const user = await createTestUser();
   users.push(user);
-  await admin
-    .from("users")
-    .update({ plan: "business", subscription_status: "active" })
-    .eq("id", user.id);
-  const { data, error } = await admin
-    .from("endpoints")
-    .insert({ slug: `e2e-ai-${Date.now()}`, name: "AI E2E", user_id: user.id })
-    .select("id, slug")
-    .single();
-  if (error) throw error;
-  const endpointId = data.id;
-  const endpointSlug = data.slug;
-  endpointIds.push(endpointId);
+  await updateUser(user.id, { plan: "business", subscription_status: "active" });
+  const { id: endpointId, slug: endpointSlug } = await createEndpoint(user.id, "e2e-ai", "AI E2E");
   for (const [subject, total] of [
     [subjects[0], "12.50"],
     [subjects[1], "8.00"],
   ]) {
-    const { error: captureError } = await admin.rpc("capture_webhook", {
-      p_slug: endpointSlug,
-      p_method: "EMAIL",
-      p_path: `${endpointSlug}@mailhooks.cc`,
-      p_headers: { subject },
-      p_body: "raw",
-      p_query_params: {},
-      p_content_type: "message/rfc822",
-      p_ip: "192.0.2.10",
-      p_received_at: new Date().toISOString(),
-      p_kind: "email",
-      p_email: {
-        subject,
-        text: `Thanks for your order.\nTotal: $${total}\n`,
-        from: [{ name: "Acme Store", address: "orders@acme.example" }],
-      },
-    });
-    if (captureError) throw captureError;
+    await captureEmail(endpointSlug, subject, `Thanks for your order.\nTotal: $${total}\n`);
   }
   return { user, endpointId, endpointSlug };
 }
 
-async function openSettings(page: Page, user: TestUser, endpointSlug: string) {
-  await signInTestUser(page, user, `/dashboard?endpoint=${endpointSlug}`);
-  await expect(page.getByRole("heading", { level: 1, name: "AI E2E" })).toBeVisible({
-    timeout: 15000,
-  });
-  await page
-    .getByRole("navigation", { name: "Endpoint" })
-    .getByRole("button", { name: "Settings" })
-    .click();
-}
-
 async function openLayouts(page: Page, user: TestUser, endpointSlug: string) {
-  await openSettings(page, user, endpointSlug);
-  const section = page.getByRole("region", { name: "Layouts" });
-  await expect(section).toBeVisible();
-  return section;
+  await openEndpoint(page, user, endpointSlug, "AI E2E");
+  return openSettings(page, "Layouts");
 }
 
-async function draftAndFind(page: Page) {
+test("draft a layout from emails, then find another field for it", async ({ page }) => {
   const { user, endpointId, endpointSlug } = await setup();
   const section = await openLayouts(page, user, endpointSlug);
   await section.getByRole("button", { name: "Add layout" }).click();
@@ -219,10 +172,6 @@ async function draftAndFind(page: Page) {
         ],
       },
     ]);
-}
-
-test("draft a layout from emails, then find another field for it", async ({ page }) => {
-  await draftAndFind(page);
 });
 
 test("fix a field an open alert names, in the layout the email matched", async ({ page }) => {
@@ -245,8 +194,8 @@ test("fix a field an open alert names, in the layout the email matched", async (
   });
   if (error) throw error;
 
-  await openSettings(page, user, endpointSlug);
-  const alerts = page.getByRole("region", { name: "Alerts" });
+  await openEndpoint(page, user, endpointSlug, "AI E2E");
+  const alerts = await openSettings(page, "Alerts");
   const fix = alerts.getByRole("button", { name: "Fix order with AI" });
   const offered = await fix.waitFor({ timeout: 15000 }).then(
     () => true,

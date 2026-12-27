@@ -77,11 +77,13 @@ function LoginContent() {
         onModeChange={(next) => {
           setMode(next);
           // The address says which form is open, so it can be shared or reloaded.
+          // Not router.replace(): when its request fails, Next loads the page
+          // anew, without the email typed so far.
           const params = new URLSearchParams(searchParams.toString());
           if (next === "sign-up") params.set("mode", "sign-up");
           else params.delete("mode");
           const query = params.toString();
-          router.replace(query ? `/login?${query}` : "/login", { scroll: false });
+          window.history.replaceState(null, "", query ? `/login?${query}` : "/login");
         }}
       />
 

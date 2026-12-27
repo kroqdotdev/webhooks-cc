@@ -50,6 +50,7 @@ const RETRY_PAUSES: [Duration; 2] = [Duration::from_millis(500), Duration::from_
 #[cfg(test)]
 const RETRY_PAUSES: [Duration; 2] = [Duration::from_millis(10), Duration::from_millis(20)];
 
+/// No `Debug`, which would print its secrets.
 #[derive(Clone)]
 pub struct ObjectStoreConfig {
     /// Base URL without a trailing slash, e.g. `https://fsn1.your-objectstorage.com`.
@@ -58,18 +59,6 @@ pub struct ObjectStoreConfig {
     pub bucket: String,
     pub access_key_id: String,
     pub secret_access_key: String,
-}
-
-impl std::fmt::Debug for ObjectStoreConfig {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ObjectStoreConfig")
-            .field("endpoint", &self.endpoint)
-            .field("region", &self.region)
-            .field("bucket", &self.bucket)
-            .field("access_key_id", &"[REDACTED]")
-            .field("secret_access_key", &"[REDACTED]")
-            .finish()
-    }
 }
 
 #[derive(Debug)]

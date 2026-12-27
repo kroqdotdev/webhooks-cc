@@ -1,14 +1,14 @@
-import { readFileSync } from "node:fs";
-import net from "node:net";
 import { AwsClient } from "aws4fetch";
-import { Client } from "ssh2";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { createDestination } from "@/lib/supabase/destinations";
-import { runForwardingBatch } from "@/lib/forwarding/worker";
 import { fileDropProblem, parseDestinationInput } from "@/lib/forwarding/destination-input";
 import { dropFileName } from "@/lib/drops/files";
+import { DROP_PASSWORD, reachable, sftp } from "./helpers/drop-servers";
+import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
+import { captureMail } from "./helpers/capture";
+import { deliveries, drainForwarding } from "./helpers/forwarding";
 
 /**
  * File drop destinations (migration 00074) end to end: captures queue
@@ -18,37 +18,16 @@ import { dropFileName } from "@/lib/drops/files";
  * without file drops. Skipped when the test servers are not running.
  */
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const admin = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
-const PASSWORD = (() => {
-  try {
-    return readFileSync("/tmp/whdev/drops/test-password", "utf8").trim();
-  } catch {
-    return process.env.DROP_TEST_PASSWORD ?? "";
-  }
-})();
 const ts = Date.now();
 const userIds: string[] = [];
 const endpointIds: string[] = [];
 let sftpUp = false;
 let s3Up = false;
 
-function reachable(port: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    const socket = net.connect({ host: "127.0.0.1", port });
-    socket.once("connect", () => {
-      socket.destroy();
-      resolve(true);
-    });
-    socket.once("error", () => resolve(false));
-  });
-}
-
 beforeAll(async () => {
-  sftpUp = PASSWORD !== "" && (await reachable(2222));
+  sftpUp = DROP_PASSWORD !== "" && (await reachable(2222));
   s3Up = !!process.env.OBJECT_STORAGE_ENDPOINT && !!process.env.OBJECT_STORAGE_SECRET_ACCESS_KEY;
 });
 
@@ -61,72 +40,20 @@ afterAll(async () => {
 });
 
 async function createUser(plan: string): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-drops-${userIds.length}-${ts}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  const id = data.user!.id;
-  userIds.push(id);
-  await admin.from("users").update({ plan, subscription_status: "active" }).eq("id", id);
-  return id;
-}
-
-async function capture(slug: string, subject: string) {
-  const { error } = await admin.rpc("capture_webhook", {
-    p_slug: slug,
-    p_method: "EMAIL",
-    p_path: `${slug}@mailhooks.cc`,
-    p_headers: { subject },
-    p_body: "raw",
-    p_query_params: {},
-    p_content_type: "message/rfc822",
-    p_ip: "192.0.2.10",
-    p_received_at: new Date().toISOString(),
-    p_kind: "email",
-    p_email: { subject, text: "body", from: [{ name: null, address: "orders@acme.example" }] },
-  });
-  if (error) throw error;
-}
-
-async function drain(endpointId: string) {
-  for (let i = 0; i < 10; i++) {
-    await runForwardingBatch(16);
-    const { data } = await admin
-      .from("email_deliveries")
-      .select("id")
-      .eq("endpoint_id", endpointId)
-      .eq("status", "pending")
-      .lte("next_attempt_at", new Date().toISOString());
-    if (!data || data.length === 0) return;
-  }
-}
-
-async function deliveries(endpointId: string) {
-  const { data } = await admin
-    .from("email_deliveries")
-    .select("status, format, last_error")
-    .eq("endpoint_id", endpointId);
-  return data ?? [];
-}
-
-function sftp<T>(work: (sftp: import("ssh2").SFTPWrapper) => Promise<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const client = new Client();
-    client
-      .on("ready", () =>
-        client.sftp((error, wrapper) => {
-          if (error) return reject(error);
-          work(wrapper)
-            .then(resolve, reject)
-            .finally(() => client.end());
-        })
-      )
-      .on("error", reject)
-      .connect({ host: "127.0.0.1", port: 2222, username: "acme", password: PASSWORD });
+  return createTestAccount(`test-drops-${userIds.length}-${ts}@webhooks-test.local`, {
+    track: userIds,
+    fields: { plan, subscription_status: "active" },
   });
 }
+
+const capture = (slug: string, subject: string) =>
+  captureMail(slug, {
+    subject,
+    text: "body",
+    from: [{ name: null, address: "orders@acme.example" }],
+  });
+
+const drain = (endpointId: string) => drainForwarding(endpointId, { dueOnly: true });
 
 const sftpConfig = (folder: string) => ({
   protocol: "sftp",
@@ -161,7 +88,7 @@ describe("file drop destinations", () => {
       email: true,
       http: false,
       config: sftpConfig(folder),
-      dropSecret: { password: PASSWORD },
+      dropSecret: { password: DROP_PASSWORD },
     });
     await capture(endpoint.slug, "Order #1");
     await capture(endpoint.slug, "Order, #2");
@@ -310,7 +237,7 @@ describe("file drop destinations", () => {
       email: true,
       http: false,
       config: sftpConfig("upload"),
-      dropSecret: { password: PASSWORD },
+      dropSecret: { password: DROP_PASSWORD },
     });
     await capture(endpoint.slug, "Paused");
     await drain(endpoint.id);

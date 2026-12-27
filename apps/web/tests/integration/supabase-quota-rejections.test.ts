@@ -1,20 +1,13 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { getQuotaRejections } from "@/lib/supabase/quota-rejections";
 import { getUsageForUser } from "@/lib/supabase/usage";
+import { adminClient, anonClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
+import { captureWebhook as capture } from "./helpers/capture";
+import { activateTeam, createTestTeam, shareEndpoint } from "./helpers/teams";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-
-if (!SERVICE_ROLE_KEY) {
-  throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required for integration tests");
-}
-
-const admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 const ts = Date.now();
 const createdUserIds: string[] = [];
@@ -22,39 +15,15 @@ const createdTeamIds: string[] = [];
 const createdEndpointIds: string[] = [];
 
 async function createTestUser(label: string): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-quota-rej-${label}-${ts}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
+  return createTestAccount(`test-quota-rej-${label}-${ts}@webhooks-test.local`, {
+    track: createdUserIds,
   });
-  if (error) throw error;
-  createdUserIds.push(data.user!.id);
-  return data.user!.id;
 }
 
 async function createTestEndpoint(userId: string) {
   const endpoint = await createEndpointForUser({ userId, name: "quota rejection endpoint" });
   createdEndpointIds.push(endpoint.id);
   return endpoint;
-}
-
-// All 10 parameters are named: the dev database still carries a legacy
-// 9-argument overload (see supabase-team-quota.test.ts).
-async function capture(slug: string) {
-  const { data, error } = await admin.rpc("capture_webhook", {
-    p_slug: slug,
-    p_method: "POST",
-    p_path: "/",
-    p_headers: { "content-type": "application/json" },
-    p_body: '{"n":1}',
-    p_query_params: {},
-    p_content_type: "application/json",
-    p_ip: "127.0.0.1",
-    p_received_at: new Date().toISOString(),
-    p_body_raw: null,
-  });
-  if (error) throw error;
-  return data as { status: string };
 }
 
 /** Puts a user at their free limit with a period that began a moment ago. */
@@ -182,32 +151,10 @@ describe("get_quota_rejections", () => {
   });
 
   it("leaves out endpoints billed to a subscribed team", async () => {
-    const { data, error } = await admin.rpc("create_team_with_owner", {
-      p_user_id: userId,
-      p_name: `QuotaRej ${ts}`,
-    });
-    if (error) throw error;
-    const teamId = (data as { id: string }).id;
-    createdTeamIds.push(teamId);
+    const teamId = await createTestTeam(userId, { track: createdTeamIds });
+    await activateTeam(teamId, 1);
 
-    const { error: activateError } = await admin
-      .from("teams")
-      .update({
-        subscription_status: "active",
-        seats: 1,
-        request_limit: 100_000,
-        requests_used: 0,
-        period_start: new Date().toISOString(),
-        period_end: new Date(Date.now() + 30 * 86_400_000).toISOString(),
-        polar_subscription_id: `sub_quota_rej_${ts}`,
-      })
-      .eq("id", teamId);
-    if (activateError) throw activateError;
-
-    const { error: shareError } = await admin
-      .from("team_endpoints")
-      .insert({ team_id: teamId, endpoint_id: shared.id, shared_by: userId });
-    if (shareError) throw shareError;
+    await shareEndpoint(teamId, shared.id, userId);
 
     expect(await rejections(userId)).toEqual([
       { slug: busy.slug, quota_rejected: 3, total_rejected: 4, endpoint_count: 2 },
@@ -231,12 +178,8 @@ describe("get_quota_rejections", () => {
 });
 
 describe("get_quota_rejections access", () => {
-  const anonKey = process.env.SUPABASE_ANON_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-
-  it.skipIf(!anonKey)("is not callable by anon or authenticated clients", async () => {
-    const anon = createClient(SUPABASE_URL, anonKey!, {
-      auth: { autoRefreshToken: false, persistSession: false },
-    });
+  it("is not callable by anon or authenticated clients", async () => {
+    const anon = anonClient();
     const { error } = await anon.rpc("get_quota_rejections", {
       p_user_id: "00000000-0000-0000-0000-000000000000",
       p_limit: 1,

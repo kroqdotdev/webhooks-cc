@@ -11,9 +11,7 @@
  *   cd apps/web && npx vitest run --config vitest.config.ts tests/integration/agent-sandbox.test.ts
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import {
-  adminClient,
   bearer,
   cleanupRegistrations,
   configureAgentEnv,
@@ -23,13 +21,15 @@ import {
   type AgentRoutes,
   loadAgentRoutes,
 } from "./agent-helpers";
+import { adminClient } from "./helpers/clients";
+import { createApiKey, createTestAccount, signIn } from "./helpers/accounts";
+import { captureWebhook } from "./helpers/capture";
 
 configureAgentEnv();
 
 const admin = adminClient();
 const RUN = Date.now();
 const USER_EMAIL = `agent-sandbox-user-${RUN}@webhooks-test.local`;
-const PASSWORD = "TestPassword123!";
 const RECEIVER = process.env.NEXT_PUBLIC_WEBHOOK_URL ?? "http://localhost:3001";
 const SANDBOX = "/api/agent/sandbox/endpoints";
 
@@ -49,21 +49,8 @@ async function createEndpoint(agent: Agent) {
   return { status: res.status, body: await res.json() };
 }
 
-async function capture(slug: string, path = "/hook") {
-  const { data, error } = await admin.rpc("capture_webhook", {
-    p_slug: slug,
-    p_method: "POST",
-    p_path: path,
-    p_headers: { "content-type": "application/json" },
-    p_body: JSON.stringify({ path }),
-    p_query_params: {},
-    p_content_type: "application/json",
-    p_ip: "203.0.113.9",
-    p_received_at: new Date().toISOString(),
-  });
-  if (error) throw error;
-  return data as { status: string; billing_key?: string; request_id?: string };
-}
+const capture = (slug: string, path = "/hook") =>
+  captureWebhook(slug, { p_path: path, p_body: JSON.stringify({ path }) });
 
 async function registration(id: string) {
   const { data } = await admin.from("agent_registrations").select("*").eq("id", id).single();
@@ -85,34 +72,9 @@ describe("agent sandbox", () => {
     guestRequests = guestReq.GET;
     claimPost = claim.POST;
 
-    const { data: user, error } = await admin.auth.admin.createUser({
-      email: USER_EMAIL,
-      password: PASSWORD,
-      email_confirm: true,
-    });
-    if (error) throw error;
-    userId = user.user!.id;
-    const anon = createClient(
-      process.env.SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-      {
-        auth: { autoRefreshToken: false, persistSession: false },
-      }
-    );
-    const { data: signIn, error: signInError } = await anon.auth.signInWithPassword({
-      email: USER_EMAIL,
-      password: PASSWORD,
-    });
-    if (signInError) throw signInError;
-    userSession = signIn.session!.access_token;
-    const { generateApiKey, hashApiKey } = await import("@/lib/supabase/api-keys");
-    userApiKey = generateApiKey();
-    await admin.from("api_keys").insert({
-      user_id: userId,
-      key_hash: hashApiKey(userApiKey),
-      key_prefix: userApiKey.slice(0, 12),
-      name: "agent-sandbox test key",
-    });
+    userId = await createTestAccount(USER_EMAIL);
+    userSession = await signIn(USER_EMAIL);
+    userApiKey = (await createApiKey(userId)).raw;
 
     alice = await sandboxAgent(routes, created, "alice");
     bob = await sandboxAgent(routes, created, "bob");
@@ -189,15 +151,10 @@ describe("agent sandbox", () => {
     const body = await res.json();
     const { data: row } = await admin
       .from("endpoints")
-      .select("name, mock_response")
+      .select("name, mock_response, endpoint_destinations(id)")
       .eq("id", body.id)
       .single();
-    expect(row).toEqual({ name: null, mock_response: null });
-    const { data: destinations } = await admin
-      .from("endpoint_destinations")
-      .select("id")
-      .eq("endpoint_id", body.id);
-    expect(destinations).toEqual([]);
+    expect(row).toEqual({ name: null, mock_response: null, endpoint_destinations: [] });
   });
 
   it("holds three endpoints, and a delete frees a slot", async () => {
@@ -276,11 +233,7 @@ describe("agent sandbox", () => {
     expect((await guestGet(plain, slugParams(mine.slug))).status).toBe(404);
     expect((await guestRequests(plain, slugParams(mine.slug))).status).toBe(404);
     const claim = await claimPost(
-      new Request("https://webhooks.cc/api/endpoints/claim", {
-        method: "POST",
-        headers: { authorization: `Bearer ${userSession}`, "content-type": "application/json" },
-        body: JSON.stringify({ slug: mine.slug }),
-      })
+      bearer("POST", "/api/endpoints/claim", userSession, { slug: mine.slug })
     );
     expect(claim.status).toBe(404);
     const { data: still } = await admin

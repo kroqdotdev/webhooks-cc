@@ -239,6 +239,9 @@ pub struct TunnelName {
     pub mine: bool,
     #[serde(default)]
     pub password: bool,
+    /// The keeper's own domain on it.
+    #[serde(default)]
+    pub domain: Option<String>,
     #[serde(default)]
     pub live: bool,
     /// False for a name the plan no longer covers (past its count after a
@@ -296,6 +299,16 @@ pub struct NamePassword {
     pub ok: bool,
     #[serde(default)]
     pub password: bool,
+}
+
+/// `PUT /api/tunnel-names/{name}/domain`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NameDomain {
+    pub domain: String,
+    /// What the domain's CNAME record must point at.
+    pub cname: String,
+    /// "dns" (no record yet), "pending" (its certificate) or "active".
+    pub status: String,
 }
 
 #[cfg(test)]

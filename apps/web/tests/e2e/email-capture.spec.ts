@@ -1,11 +1,7 @@
-import { test, expect, type Locator, type Page } from "@playwright/test";
-import {
-  createTestUser,
-  deleteTestUser,
-  signInTestUser,
-  admin,
-  type TestUser,
-} from "./helpers/auth";
+import { test, expect, type Page } from "@playwright/test";
+import { createTestUser, deleteTestUser, admin, type TestUser } from "./helpers/auth";
+import { createEndpoint, makePro } from "./helpers/seed";
+import { openEndpoint, shown } from "./helpers/dashboard";
 
 // Tests share one endpoint and one of them flips an endpoint setting.
 test.describe.configure({ mode: "serial" });
@@ -156,24 +152,12 @@ async function insertEmail(slug: string) {
 
 test.beforeAll(async () => {
   testUser = await createTestUser();
-  await admin
-    .from("users")
-    .update({
-      plan: "pro",
-      request_limit: 10000,
-      requests_used: 0,
-      period_end: new Date(Date.now() + 86400000).toISOString(),
-    })
-    .eq("id", testUser.id);
-
-  const { data, error } = await admin
-    .from("endpoints")
-    .insert({ slug: `e2e-mail-${Date.now()}`, name: "Mail E2E", user_id: testUser.id })
-    .select("id, slug")
-    .single();
-  if (error) throw error;
-  endpointSlug = data.slug;
-  endpointId = data.id;
+  await makePro(testUser.id);
+  ({ id: endpointId, slug: endpointSlug } = await createEndpoint(
+    testUser.id,
+    "e2e-mail",
+    "Mail E2E"
+  ));
 
   const { error: httpError } = await admin.from("requests").insert({
     endpoint_id: endpointId,
@@ -193,10 +177,6 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  if (endpointId) {
-    await admin.from("requests").delete().eq("endpoint_id", endpointId);
-    await admin.from("endpoints").delete().eq("id", endpointId);
-  }
   if (testUser) await deleteTestUser(testUser.id);
 });
 
@@ -204,15 +184,7 @@ async function openDashboard(page: Page, theme: "light" | "dark" = "light") {
   await page.addInitScript((theme) => {
     localStorage.setItem("theme", theme);
   }, theme);
-  await signInTestUser(page, testUser, `/dashboard?endpoint=${endpointSlug}`);
-  await expect(page.getByRole("heading", { level: 1, name: "Mail E2E" })).toBeVisible({
-    timeout: 15000,
-  });
-}
-
-/** The dashboard renders the detail for desktop and mobile; only one is shown. */
-function shown(locator: Locator) {
-  return locator.filter({ visible: true });
+  await openEndpoint(page, testUser, endpointSlug, "Mail E2E");
 }
 
 function httpRow(page: Page) {

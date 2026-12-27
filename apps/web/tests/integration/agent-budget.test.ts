@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 
 // Polar is faked: a team subscription the routes read and change, so
 // nothing reaches Polar (sandbox included) and nothing is charged. The dev
@@ -121,12 +120,11 @@ import {
 } from "@/lib/billing/agent-budget";
 import { getLastMessageForEmail, __resetEmailTestStore } from "@/lib/email/dev-transport";
 import { removeTwoFactor } from "@/lib/mfa-recovery";
-import { generateApiKey, hashApiKey } from "@/lib/supabase/api-keys";
+import { adminClient } from "./helpers/clients";
+import { createApiKey, createTestAccount } from "./helpers/accounts";
+import { activateTeam, createTestTeam } from "./helpers/teams";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const admin = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 const ts = Date.now();
 const SUB = `sub_ab_${ts}`;
@@ -141,24 +139,7 @@ function email(label: string) {
 }
 
 async function makeUser(label: string): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: email(label),
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  return data.user!.id;
-}
-
-async function makeKey(userId: string, name: string): Promise<string> {
-  const raw = generateApiKey();
-  const { data, error } = await admin
-    .from("api_keys")
-    .insert({ user_id: userId, name, key_hash: hashApiKey(raw), key_prefix: raw.slice(0, 12) })
-    .select("id")
-    .single();
-  if (error) throw error;
-  return data.id as string;
+  return createTestAccount(email(label));
 }
 
 function resetSubscription() {
@@ -214,6 +195,16 @@ async function setBudget(cents: number) {
   await admin.from("teams").update({ agent_budget_cents: cents }).eq("id", teamId);
 }
 
+async function budgetOf() {
+  const { data, error } = await admin
+    .from("teams")
+    .select("agent_budget_cents")
+    .eq("id", teamId)
+    .single();
+  if (error) throw error;
+  return data.agent_budget_cents;
+}
+
 async function spends() {
   const { data } = await admin
     .from("agent_budget_spends")
@@ -227,27 +218,15 @@ describe("agent spend budget", () => {
   beforeAll(async () => {
     owner = await makeUser("owner");
     member = await makeUser("member");
-    ownerKey = await makeKey(owner, "deploy bot");
-    memberKey = await makeKey(member, "member bot");
-    const { data, error } = await admin.rpc("create_team_with_owner", {
-      p_user_id: owner,
-      p_name: "Acme budget",
+    ownerKey = (await createApiKey(owner, "deploy bot")).id;
+    memberKey = (await createApiKey(member, "member bot")).id;
+    teamId = await createTestTeam(owner, { members: [member] });
+    await activateTeam(teamId, 3, {
+      polar_customer_id: `cus_ab_${ts}`,
+      polar_subscription_id: SUB,
+      period_start: new Date(Date.now() - 10 * 86_400_000).toISOString(),
+      period_end: new Date(Date.now() + 20 * 86_400_000).toISOString(),
     });
-    if (error) throw error;
-    teamId = (data as { id: string }).id;
-    const { error: teamError } = await admin
-      .from("teams")
-      .update({
-        polar_customer_id: `cus_ab_${ts}`,
-        polar_subscription_id: SUB,
-        subscription_status: "active",
-        seats: 3,
-        period_start: new Date(Date.now() - 10 * 86_400_000).toISOString(),
-        period_end: new Date(Date.now() + 20 * 86_400_000).toISOString(),
-      })
-      .eq("id", teamId);
-    if (teamError) throw teamError;
-    await admin.from("team_members").insert({ team_id: teamId, user_id: member, role: "member" });
   });
 
   beforeEach(async () => {
@@ -318,10 +297,9 @@ describe("agent spend budget", () => {
       new Set(["billing.agent_budget_spent", "team.seats_changed"])
     );
 
-    // The same request again (same derived key) is the same spend: the
-    // seats it changed moved the key on, so it reaches the usual path.
+    // Asking for the seats the team now has sends nothing more to Polar.
     const again = await seats(5, { "idempotency-key": "seats-to-five-0001" });
-    expect(again.status).not.toBe(200);
+    expect(again.status).toBe(409);
     expect(fake.updates).toHaveLength(1);
   });
 
@@ -365,12 +343,7 @@ describe("agent spend budget", () => {
     expect(approval.action).toBe("billing.agent_budget");
     // Without the team's name, which the asking key can change.
     expect(approval.summary).toBe("Set the agent budget of a team you own to $200.00 per 30 days.");
-    let { data: team } = await admin
-      .from("teams")
-      .select("agent_budget_cents")
-      .eq("id", teamId)
-      .single();
-    expect(team!.agent_budget_cents).toBe(0);
+    expect(await budgetOf()).toBe(0);
 
     // What the budget is now is read when the page renders, not when asked.
     await setBudget(1500);
@@ -380,12 +353,7 @@ describe("agent spend budget", () => {
     // against: refused for good, and the budget stays as it is. The
     // asker's poll says the budget changed, so it asks again.
     await expect(decideApproval(approval.code, owner, true)).rejects.toThrow(/changed since/);
-    ({ data: team } = await admin
-      .from("teams")
-      .select("agent_budget_cents")
-      .eq("id", teamId)
-      .single());
-    expect(team!.agent_budget_cents).toBe(1500);
+    expect(await budgetOf()).toBe(1500);
     const { data: refused } = await admin
       .from("approvals")
       .select("status, result")
@@ -400,12 +368,7 @@ describe("agent spend budget", () => {
     const asked = ((await again.json()) as Answer).approval;
     const decided = await decideApproval(asked.code, owner, true);
     expect(decided.done).toBe(true);
-    ({ data: team } = await admin
-      .from("teams")
-      .select("agent_budget_cents")
-      .eq("id", teamId)
-      .single());
-    expect(team!.agent_budget_cents).toBe(20_000);
+    expect(await budgetOf()).toBe(20_000);
     const mail = getLastMessageForEmail(email("owner"));
     expect(mail?.kind).toBe("agent_budget_set");
     expect(mail?.text).toContain("deploy bot");
@@ -423,12 +386,7 @@ describe("agent spend budget", () => {
       expect(lowered.status).toBe(200);
       // The raise asked for before can no longer be given.
       await expect(decideApproval(approval.code, owner, true)).rejects.toThrow(/expired/);
-      const { data: team } = await admin
-        .from("teams")
-        .select("agent_budget_cents")
-        .eq("id", teamId)
-        .single();
-      expect(team!.agent_budget_cents).toBe(1000);
+      expect(await budgetOf()).toBe(1000);
     }
   });
 
@@ -928,12 +886,7 @@ describe("agent spend budget", () => {
       .update({ role: "owner" })
       .eq("team_id", teamId)
       .eq("user_id", member);
-    const { data: team } = await admin
-      .from("teams")
-      .select("agent_budget_cents")
-      .eq("id", teamId)
-      .single();
-    expect(team!.agent_budget_cents).toBe(0);
+    expect(await budgetOf()).toBe(0);
     await admin
       .from("team_members")
       .update({ role: "member" })

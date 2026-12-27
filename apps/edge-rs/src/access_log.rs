@@ -15,6 +15,7 @@
 //! them cannot fill the day and leave a phishing share served afterwards
 //! unrecorded.
 
+use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -33,7 +34,8 @@ pub const KEEP_DAYS: u64 = 14;
 /// Lines waiting for the disk before new ones are dropped.
 const QUEUE: usize = 10_000;
 /// A day's lines about requests that reached a share stop here; a flood
-/// fills it, not the box's disk.
+/// fills it, not the box's disk. An account gets no more of it than it
+/// leaves free ([`Shares`]).
 const DAY_LIMIT: u64 = 224 * 1024 * 1024;
 /// The same for the rest ([`Reach::Elsewhere`]), kept apart so they never
 /// eat into [`DAY_LIMIT`].
@@ -42,11 +44,11 @@ const ELSEWHERE_DAY_LIMIT: u64 = 32 * 1024 * 1024;
 pub const SAMPLE_EVERY: u64 = 100;
 
 /// Whether a request reached a share.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reach {
     /// It reached a share (or was answered at its door, a password or the
-    /// notice): what a case is looked into with.
-    Share,
+    /// notice): what a case is looked into with. Holds the account's id.
+    Share(String),
     /// A name nothing is shared under, or a visitor turned away by the
     /// limits.
     Elsewhere,
@@ -174,9 +176,33 @@ impl Entry {
     }
 }
 
+/// What today's file holds about requests that reached a share, and whose.
+/// An account writes only while it has written less than is still free, so
+/// a flood at one account's shares leaves room for the others', though less
+/// with each account flooded after another. A restart forgets whose lines
+/// the file holds, not how many bytes.
+#[derive(Default)]
+struct Shares {
+    size: u64,
+    accounts: HashMap<String, u64>,
+}
+
+impl Shares {
+    /// Counts a line for `account`, unless the account has had its part.
+    fn take(&mut self, account: String, line: u64) -> bool {
+        let own = self.accounts.entry(account).or_default();
+        if *own >= DAY_LIMIT.saturating_sub(self.size) {
+            return false;
+        }
+        *own += line;
+        self.size += line;
+        true
+    }
+}
+
 fn write_days(dir: &Path, lines: Receiver<(Reach, String)>, dropped: &AtomicU64) {
     let mut day = String::new();
-    let mut file: Option<(BufWriter<File>, u64)> = None;
+    let mut file: Option<(BufWriter<File>, Shares)> = None;
     let mut full_warned = false;
     // Today's lines about requests that reached no share, apart.
     let mut elsewhere = 0u64;
@@ -217,22 +243,19 @@ fn write_days(dir: &Path, lines: Receiver<(Reach, String)>, dropped: &AtomicU64)
                     Err(e) => not_written(&e, &mut failing),
                 }
             }
-            Ok((Reach::Share, line)) => {
-                let Some((w, size)) = file.as_mut() else {
+            Ok((Reach::Share(account), line)) => {
+                let Some((w, shares)) = file.as_mut() else {
                     continue;
                 };
-                // On a restart within the day, what the file holds counts
-                // here.
-                if *size >= DAY_LIMIT {
+                if !shares.take(account, line.len() as u64 + 1) {
                     if !full_warned {
-                        tracing::warn!(day, "access log full for the day");
+                        tracing::warn!(day, "access log full for the day for an account");
                         full_warned = true;
                     }
                     continue;
                 }
-                match writeln!(w, "{line}") {
-                    Ok(()) => *size += line.len() as u64 + 1,
-                    Err(e) => not_written(&e, &mut failing),
+                if let Err(e) = writeln!(w, "{line}") {
+                    not_written(&e, &mut failing);
                 }
             }
             Err(RecvTimeoutError::Timeout) => {
@@ -270,12 +293,16 @@ fn not_written(e: &io::Error, failing: &mut bool) {
     }
 }
 
-fn open_day(dir: &Path, day: &str) -> Option<(BufWriter<File>, u64)> {
+fn open_day(dir: &Path, day: &str) -> Option<(BufWriter<File>, Shares)> {
     let path = dir.join(format!("access-{day}.jsonl"));
     match OpenOptions::new().create(true).append(true).open(&path) {
         Ok(f) => {
             let size = f.metadata().map(|m| m.len()).unwrap_or(0);
-            Some((BufWriter::new(f), size))
+            let shares = Shares {
+                size,
+                ..Shares::default()
+            };
+            Some((BufWriter::new(f), shares))
         }
         Err(e) => {
             tracing::error!(error = %e, path = %path.display(), "access log not written");
@@ -391,8 +418,8 @@ mod tests {
     fn the_writer_puts_lines_in_todays_file() {
         let dir = std::env::temp_dir().join(format!("whk-edge-access-w-{}", std::process::id()));
         let log = AccessLog::open(Some(dir.clone()));
-        log.record("{\"a\":1}".into(), Reach::Share);
-        log.record("{\"a\":2}".into(), Reach::Share);
+        log.record("{\"a\":1}".into(), Reach::Share("u1".into()));
+        log.record("{\"a\":2}".into(), Reach::Share("u1".into()));
         drop(log);
         // The writer ends once the last sender is gone.
         let file = dir.join(format!("access-{}.jsonl", date(SystemTime::now())));
@@ -410,13 +437,39 @@ mod tests {
     }
 
     #[test]
+    fn an_account_leaves_room_in_the_day_for_the_others() {
+        const LINE: u64 = 1024;
+        let mut day = Shares::default();
+        let mut fill = |account: &str| {
+            let mut bytes = 0;
+            while day.take(account.into(), LINE) {
+                bytes += LINE;
+            }
+            bytes
+        };
+        assert_eq!(fill("u1"), DAY_LIMIT / 2);
+        assert_eq!(fill("u2"), DAY_LIMIT / 4);
+        for flood in 0..5 {
+            fill(&format!("flood-{flood}"));
+        }
+        assert!(fill("quiet") > 500 * LINE);
+
+        // After a restart the file's size still counts.
+        let mut full = Shares {
+            size: DAY_LIMIT,
+            ..Shares::default()
+        };
+        assert!(!full.take("u1".into(), LINE));
+    }
+
+    #[test]
     fn requests_that_reached_no_share_are_sampled_and_never_crowd_out_the_rest() {
         let dir = std::env::temp_dir().join(format!("whk-edge-access-s-{}", std::process::id()));
         let log = AccessLog::open(Some(dir.clone()));
         for i in 0..(SAMPLE_EVERY * 3) {
             log.record(format!("{{\"elsewhere\":{i}}}"), Reach::Elsewhere);
         }
-        log.record("{\"share\":1}".into(), Reach::Share);
+        log.record("{\"share\":1}".into(), Reach::Share("u1".into()));
         drop(log);
         let file = dir.join(format!("access-{}.jsonl", date(SystemTime::now())));
         let deadline = Instant::now() + Duration::from_secs(5);

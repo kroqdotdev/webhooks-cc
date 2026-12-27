@@ -1,17 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
+import { adminClient, anonClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-
-if (!SERVICE_ROLE_KEY) {
-  throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required for integration tests");
-}
-
-const admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 const ts = Date.now();
 const MINUTE_MS = 60_000;
@@ -38,21 +29,11 @@ async function createAccount(
   age: number,
   options: { confirmed?: boolean; state?: Record<string, unknown> } = {}
 ): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: emailOf(label),
-    password: "TestPassword123!",
-    email_confirm: options.confirmed ?? true,
+  return createTestAccount(emailOf(label), {
+    confirmed: options.confirmed,
+    track: createdUserIds,
+    fields: { created_at: ago(age), ...options.state },
   });
-  if (error) throw error;
-  const userId = data.user!.id;
-  createdUserIds.push(userId);
-
-  const { error: updateError } = await admin
-    .from("users")
-    .update({ created_at: ago(age), ...options.state })
-    .eq("id", userId);
-  if (updateError) throw updateError;
-  return userId;
 }
 
 async function stateOf(userId: string) {
@@ -206,12 +187,8 @@ describe("claim_welcome_email_users", () => {
     expect((await stateOf(ids.due)).welcome_email_sent_at).toBe(state.welcome_email_sent_at);
   });
 
-  const anonKey = process.env.SUPABASE_ANON_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-
-  it.skipIf(!anonKey)("is not callable by anon clients", async () => {
-    const anon = createClient(SUPABASE_URL, anonKey!, {
-      auth: { autoRefreshToken: false, persistSession: false },
-    });
+  it("is not callable by anon clients", async () => {
+    const anon = anonClient();
     const claim = await anon.rpc("claim_welcome_email_users", { p_limit: 1 });
     expect(claim.error).not.toBeNull();
     const mark = await anon.rpc("mark_welcome_email_sent", { p_user_id: ids.fresh });

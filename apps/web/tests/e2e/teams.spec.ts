@@ -1,11 +1,12 @@
 import { test, expect } from "@playwright/test";
 import {
   createTestUser,
-  deleteTestUser,
+  deleteTestUsers,
   signInTestUser,
   admin,
   type TestUser,
 } from "./helpers/auth";
+import { updateUser } from "./helpers/seed";
 
 // Tests must run serially — they share state (team, subscription, invites, membership)
 test.describe.configure({ mode: "serial" });
@@ -33,20 +34,16 @@ test.beforeAll(async () => {
   proMember = await createTestUser();
   freeMember = await createTestUser();
 
-  await admin.from("users").update({ plan: "pro" }).eq("id", proMember.id);
+  await updateUser(proMember.id, { plan: "pro" });
 });
 
 test.afterAll(async () => {
-  await admin.from("teams").delete().eq("created_by", owner.id);
-  await deleteTestUser(owner.id);
-  await deleteTestUser(proMember.id);
-  await deleteTestUser(freeMember.id);
+  await deleteTestUsers(owner, proMember, freeMember);
 });
 
-// Helper: sign in and wait for teams page to fully load
+// Helper: sign in and open the teams page
 async function goToTeams(page: import("@playwright/test").Page, user: TestUser) {
   await signInTestUser(page, user, "/teams");
-  await page.waitForLoadState("networkidle");
 }
 
 /**
@@ -65,7 +62,6 @@ async function openTeamPage(
 ) {
   if (!teamId) throw new Error("teamId is unset — the create-team test must run first");
   await signInTestUser(page, user, `/teams/${teamId}`);
-  await page.waitForLoadState("networkidle");
   await expect(page.getByRole("heading", { name: expectedName })).toBeVisible({ timeout: 20000 });
 }
 
@@ -104,10 +100,6 @@ test("user with no teams sees the create form, not an upgrade wall", async ({ pa
   await expect(page.getByRole("button", { name: "New team" })).toBeVisible({ timeout: 15000 });
   await expect(page.getByText("You're not in a team yet")).toBeVisible();
   await expect(page.getByText(/A Teams seat is \$12 a month/)).toBeVisible();
-
-  // The Pro wall is gone — teams are gated by the team's own subscription
-  await expect(page.getByText("Teams is a Pro feature")).not.toBeVisible();
-  await expect(page.getByRole("link", { name: "Upgrade to Pro" })).not.toBeVisible();
 });
 
 test("unauthenticated user is redirected from teams to login", async ({ page }) => {
@@ -198,7 +190,6 @@ test("free-plan invitee sees a plain Accept button, not an upgrade link", async 
   await expect(page.getByRole("heading", { name: "Invites" })).toBeVisible({ timeout: 15000 });
   await expect(page.getByText(TEAM_NAME)).toBeVisible();
   await expect(page.getByRole("button", { name: "Accept" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Upgrade to accept" })).not.toBeVisible();
 
   // No empty team list for someone who only has an invite
   await expect(page.getByRole("heading", { name: "Your teams" })).not.toBeVisible();

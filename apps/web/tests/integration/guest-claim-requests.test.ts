@@ -1,32 +1,21 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { claimGuestEndpoint, createGuestEndpoint } from "@/lib/supabase/endpoints";
+import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 /**
  * Claiming a guest endpoint hands its earlier requests to the new owner
  * (migration 00053), so search and free-plan retention see them.
  */
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
-
-const admin = createClient(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 let userId: string;
 let otherUserId: string;
 const endpointIds: string[] = [];
 
 async function createUser(label: string): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-guest-claim-${label}-${Date.now()}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  return data.user!.id;
+  return createTestAccount(`test-guest-claim-${label}-${Date.now()}@webhooks-test.local`);
 }
 
 async function insertRequest(endpointId: string, owner: string | null, path: string) {

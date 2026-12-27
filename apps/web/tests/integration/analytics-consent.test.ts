@@ -1,9 +1,10 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import {
   getAccountAnalyticsConsent,
   setAccountAnalyticsConsent,
 } from "@/lib/supabase/analytics-consent";
+import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 /**
  * The analytics choice on the account (migration 00082): every save moves
@@ -12,13 +13,7 @@ import {
  * anything but granted or denied.
  */
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
-
-const admin = createClient(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 const userIds: string[] = [];
 
 afterAll(async () => {
@@ -26,14 +21,9 @@ afterAll(async () => {
 });
 
 async function account(): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-analytics-consent-${Date.now()}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
+  return createTestAccount(`test-analytics-consent-${Date.now()}@webhooks-test.local`, {
+    track: userIds,
   });
-  if (error) throw error;
-  userIds.push(data.user!.id);
-  return data.user!.id;
 }
 
 describe("account analytics consent", () => {

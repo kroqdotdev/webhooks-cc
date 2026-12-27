@@ -1,12 +1,13 @@
 import { publicEnv, serverEnv } from "@/lib/env";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { tunnelConfig } from "@/lib/tunnels/config";
+import { nameAtDomain } from "@/lib/tunnels/domains";
 import { previewNameOf } from "@/lib/tunnels/name-rules";
 
 /*
  * What a report of abuse is about, from the address the reporter pasted:
- * a shared preview (sharehooks.cc), a capture endpoint by its URL
- * (go.webhooks.cc/w/<slug> and anything under it), an address it receives
+ * a shared preview (at sharehooks.cc or its customer's own domain), a
+ * capture endpoint by its URL (go.webhooks.cc/w/<slug> and anything under it), an address it receives
  * mail at (<slug>@mailhooks.cc, with or without a +tag), or an address at a
  * customer's verified inbound domain, resolved the way the receiver routes
  * mail to it.
@@ -16,6 +17,8 @@ const SLUG = /^[a-z0-9_-]{1,50}$/;
 
 export type ParsedAddress =
   | { kind: "preview"; name: string }
+  /** Some other site: a preview at its customer's domain, or none of ours. */
+  | { kind: "other_site"; host: string }
   | { kind: "capture_url"; slug: string }
   | { kind: "capture_email"; slug: string }
   | { kind: "domain_email"; domain: string; local: string };
@@ -68,7 +71,8 @@ export function parseReportedAddress(input: string, hosts: AddressHosts): Parsed
     const name = previewNameOf(url.href, hosts.previewHost);
     if (name) return { kind: "preview", name };
   }
-  if (url.host.toLowerCase() !== new URL(hosts.captureOrigin).host.toLowerCase()) return null;
+  if (url.host.toLowerCase() !== new URL(hosts.captureOrigin).host.toLowerCase())
+    return hosts.previewHost ? { kind: "other_site", host: trimTrailingDots(url.hostname) } : null;
   const path = /^\/w\/([^/?#]+)(?:\/|$)/.exec(url.pathname);
   if (!path) return null;
   let slug: string;
@@ -112,6 +116,10 @@ export async function resolveReportTarget(
   const parsed = parseReportedAddress(input, hosts);
   if (!parsed) return { problem: "not_ours" };
   if (parsed.kind === "preview") return { target: "preview", name: parsed.name };
+  if (parsed.kind === "other_site") {
+    const name = await nameAtDomain(parsed.host);
+    return name ? { target: "preview", name } : { problem: "not_ours" };
+  }
 
   const admin = createAdminClient();
   let slug: string;

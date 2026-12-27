@@ -1,0 +1,6 @@
+{
+  "title": "Previews share their room between accounts",
+  "items": [
+    "Requests through whk share previews now also have a limit over all accounts together. When that limit is close, each account gets no more than it leaves free, so one account cannot take the room of the others. A request that finds no place waits its turn for up to 30 seconds, as requests past the other limits already do. Speed is the same as before."
+  ]
+}

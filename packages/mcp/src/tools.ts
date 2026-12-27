@@ -3723,7 +3723,9 @@ export function registerTools(
       url: httpUrlSchema
         .nullable()
         .optional()
-        .describe("https URL on a public host name, or null to remove it (forwarding must be off)"),
+        .describe(
+          "https URL on a public host name, or null to delete the destination with its settings and signing secret (forwarding must be off)"
+        ),
       enabled: z
         .boolean()
         .optional()
@@ -4556,6 +4558,30 @@ export function registerTools(
     withErrorHandling(async ({ name }) => {
       await client.names.clearPassword(name);
       return jsonContent({ name, password: false });
+    })
+  );
+
+  server.tool(
+    "set_name_domain",
+    "Show the previews under a reserved name at your own subdomain too, such as preview.example.com (Pro and Business). Status dns: add a CNAME record from domain to cname (DNS only, not proxied), then call again. pending: the certificate is being made, about a minute. active: ready.",
+    {
+      name: z.string().min(1).max(63).describe("The name, from list_names"),
+      domain: z.string().min(1).max(253).describe("The subdomain, such as preview.example.com"),
+    },
+    withErrorHandling(async ({ name, domain }) => {
+      return jsonContent(await client.names.setDomain(name, domain));
+    })
+  );
+
+  server.tool(
+    "clear_name_domain",
+    "Take your own domain off a reserved name; its sharehooks.cc link keeps working.",
+    {
+      name: z.string().min(1).max(63).describe("The name, from list_names"),
+    },
+    withErrorHandling(async ({ name }) => {
+      await client.names.clearDomain(name);
+      return jsonContent({ name, domain: null });
     })
   );
 

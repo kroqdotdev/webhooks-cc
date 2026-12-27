@@ -6,7 +6,6 @@ import { useAuth } from "@/components/providers/supabase-auth-provider";
 import { cn } from "@/lib/utils";
 import {
   createDestination,
-  deleteDestination,
   testFileDrop,
   updateDestination,
   type DashboardDestination,
@@ -232,16 +231,6 @@ export function FileDropDestinationEditor({
       setError(err instanceof Error ? err.message : "The test failed.");
     } finally {
       setBusy(null);
-    }
-  };
-
-  const remove = async () => {
-    if (!accessToken || !destination) return;
-    try {
-      await deleteDestination(accessToken, slug, destination.id);
-      onDeleted?.();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "The destination could not be removed.");
     }
   };
 
@@ -593,7 +582,14 @@ export function FileDropDestinationEditor({
             Cancel
           </button>
         )}
-        {destination && <RemoveDestination onRemove={() => void remove()} />}
+        {destination && (
+          <RemoveDestination
+            slug={slug}
+            id={destination.id}
+            onDeleted={onDeleted}
+            onError={setError}
+          />
+        )}
         {destination && dirty && !busy && (
           <span className="w-full text-xs text-muted-foreground">
             Save first: the connection test uses the saved settings.

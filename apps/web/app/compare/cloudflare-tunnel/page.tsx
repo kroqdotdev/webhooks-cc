@@ -35,7 +35,7 @@ const FAQ_ITEMS = [
   {
     question: "Does webhooks.cc support my own domain, TCP or SSH like Cloudflare Tunnel?",
     answer:
-      "No. Shares live on sharehooks.cc and serve web pages only, webhooks arrive on go.webhooks.cc, and there are no TCP or SSH tunnels; your own domain is supported for inbound email only, on Business. If you need a service on your own hostname, or SSH and RDP, Cloudflare Tunnel is the right tool.",
+      "For shares, yes: on Pro and up, the shares under a reserved name can also show at a subdomain of yours, with one CNAME record. Shares serve web pages only, webhooks arrive on go.webhooks.cc, and there are no TCP or SSH tunnels. If you need a service that stays up on your own hostname, or SSH and RDP, Cloudflare Tunnel is the right tool.",
   },
   {
     question: "Is Cloudflare Tunnel free?",
@@ -66,7 +66,7 @@ const ROWS = [
     "Pro ($8/mo): 3 reserved names on sharehooks.cc",
     "A hostname on your own domain on Cloudflare",
   ],
-  ["Your own domain", "No (inbound email only, on Business)", "Yes, needed to publish"],
+  ["Your own domain", "Optional, from Pro: a subdomain for shares", "Yes, needed to publish"],
   [
     "Restricting who gets in",
     "Passwords on Pro and up (whk share --password)",
@@ -196,8 +196,8 @@ export default function CompareCloudflareTunnelPage() {
             A lasting address on Cloudflare Tunnel is a hostname on a domain you keep on Cloudflare,
             which suits a service you run for good and is more than a demo needs. webhooks.cc has no
             DNS step: webhook URLs live on go.webhooks.cc and shares on sharehooks.cc, and a
-            reserved name such as acme.sharehooks.cc stays yours between sessions. It cannot put a
-            share on your own domain.
+            reserved name such as acme.sharehooks.cc stays yours between sessions. On Pro and up, a
+            reserved name can also show at a subdomain of yours, with one CNAME record.
           </p>
         </Card>
 

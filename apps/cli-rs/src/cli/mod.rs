@@ -708,6 +708,17 @@ pub enum NamesAction {
         #[arg(long)]
         clear: bool,
     },
+    /// Show the shares under a name at your own subdomain too; run it again to see how far it is
+    Domain {
+        /// The name
+        name: String,
+        /// Your subdomain, such as preview.example.com
+        #[arg(required_unless_present = "clear", conflicts_with = "clear")]
+        domain: Option<String>,
+        /// Take the domain off instead
+        #[arg(long)]
+        clear: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]

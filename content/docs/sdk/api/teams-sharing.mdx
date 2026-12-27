@@ -200,6 +200,18 @@ clearPassword(name: string): Promise<void>
 
 </ApiMethod>
 
+<ApiMethod method="PUT" path="/tunnel-names/:name/domain" title="client.names.setDomain">
+
+Show the previews under the name at your own subdomain as well. Call it again to see how far it is: `dns` until a CNAME record (DNS only) points from `domain` to `cname`, `pending` while the certificate is made (about a minute), then `active`. `clearDomain` takes the domain off. See [Your own domain](/docs/share#your-own-domain).
+
+```ts
+setDomain(name: string, domain: string): Promise<TunnelNameDomain>
+// Returns: { domain, cname, status: "dns" | "pending" | "active" }
+clearDomain(name: string): Promise<void>
+```
+
+</ApiMethod>
+
 Requests captured while `whk tunnel --live` ran carry `liveResponse`: what the local app answered and the sender got. See [Requests](/docs/sdk/api/requests#requests) and the [`LiveResponse` type](/docs/sdk/api/types#types).
 
 ## Flow Builder

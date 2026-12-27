@@ -95,7 +95,7 @@ const ROWS = [
   ["Licence", "MIT", "Hosted; not stated", "MIT", "MIT", "Not stated"],
   [
     "Tools",
-    "104 local, 101 remote",
+    "106 local, 103 remote",
     "69 to 73 (its pages differ)",
     "31",
     "13",

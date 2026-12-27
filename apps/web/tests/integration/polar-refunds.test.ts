@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
-import { createClient } from "@supabase/supabase-js";
 
 /**
  * Refunds for charges that bought nothing (migration 00086) against the local
@@ -41,23 +40,20 @@ vi.mock("@polar-sh/sdk/2026-10", async (importOriginal) => {
 import { POST as polarWebhookRoute } from "@/app/api/polar-webhook/route";
 import { applyCapacityWebhookEvent } from "@/lib/supabase/capacity-billing";
 import { claimLiveRechecks } from "@/lib/billing/refunds";
+import { polarWebhookRequest } from "./helpers/polar";
+import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
 if (!process.env.SUPABASE_DB_URL) throw new Error("SUPABASE_DB_URL env var required");
 const DB_URL = process.env.SUPABASE_DB_URL;
 
-const admin = createClient(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 const ts = Date.now();
 let counter = 0;
 const userIds: string[] = [];
 const teamIds: string[] = [];
 const targets: string[] = [];
-const saved: Record<string, string | undefined> = {};
 
 beforeAll(() => {
   for (const [key, value] of Object.entries({
@@ -68,16 +64,12 @@ beforeAll(() => {
     POLAR_MONTHLY_BLOCKS_ADD_PRODUCT_ID: "prod_monthly_blocks_add_test",
     POLAR_OVERAGE_PRODUCT_ID: "prod_overage_test",
   })) {
-    saved[key] = process.env[key];
-    process.env[key] = value;
+    vi.stubEnv(key, value);
   }
 });
 
 afterAll(async () => {
-  for (const [key, value] of Object.entries(saved)) {
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  }
+  vi.unstubAllEnvs();
   if (targets.length > 0) await admin.from("polar_refunds").delete().in("target", targets);
   for (const id of teamIds) await admin.from("teams").delete().eq("id", id);
   for (const id of userIds) await admin.auth.admin.deleteUser(id);
@@ -85,35 +77,15 @@ afterAll(async () => {
 
 async function createUser(fields: Record<string, unknown> = {}): Promise<string> {
   counter += 1;
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-refunds-${counter}-${ts}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
+  return createTestAccount(`test-refunds-${counter}-${ts}@webhooks-test.local`, {
+    track: userIds,
+    fields,
   });
-  if (error) throw error;
-  const id = data.user!.id;
-  userIds.push(id);
-  if (Object.keys(fields).length > 0) {
-    const { error: updateError } = await admin.from("users").update(fields).eq("id", id);
-    if (updateError) throw updateError;
-  }
-  return id;
 }
 
 async function deliver(type: string, data: Record<string, unknown>) {
   polarMocks.validateEvent.mockResolvedValueOnce({ type, data });
-  const response = await polarWebhookRoute(
-    new Request("https://webhooks.cc/api/polar-webhook", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "webhook-id": `evt_${Math.random()}`,
-        "webhook-signature": "sig",
-        "webhook-timestamp": `${Math.floor(Date.now() / 1000)}`,
-      },
-      body: "{}",
-    })
-  );
+  const response = await polarWebhookRoute(polarWebhookRequest());
   expect(response.status).toBe(200);
 }
 

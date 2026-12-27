@@ -36,6 +36,7 @@ mod posthog;
 mod registry;
 mod relay;
 mod slow;
+mod turns;
 mod web;
 mod words;
 
@@ -86,6 +87,10 @@ pub struct State {
     held: Arc<held::Held>,
     /// Pages being decoded at once (decode.rs).
     decodes: Arc<decode::Decodes>,
+    /// Requests waiting for their turn (turns.rs).
+    waiting: Arc<limits::Streams>,
+    /// Visitors' streams in flight, every account's (limits.rs, EDGE_STREAMS).
+    streams: Arc<limits::Streams>,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -124,6 +129,8 @@ async fn run() -> anyhow::Result<()> {
         connects: Arc::default(),
         meter: Arc::default(),
         decodes: Arc::default(),
+        waiting: Arc::new(limits::Streams::new(turns::WAITING)),
+        streams: Arc::new(limits::Streams::new(limits::EDGE_STREAMS)),
     };
     // Before listening: the start closes every share the web app had open,
     // which must not include ones opened here.
@@ -185,7 +192,7 @@ async fn run() -> anyhow::Result<()> {
 /// among the answers held up when it falls behind, closed when it takes
 /// nothing.
 async fn serve(state: State, stream: tokio::net::TcpStream, remote: SocketAddr) {
-    let conn = Arc::new(held::Conn::default());
+    let conn = Arc::new(held::Conn::of(&stream));
     let stream = held::Watched::new(stream, conn.clone(), state.held.clone());
     let service = service_fn(move |req| {
         let state = state.clone();
@@ -203,9 +210,12 @@ async fn serve(state: State, stream: tokio::net::TcpStream, remote: SocketAddr) 
 /// slow, and the container's memory counts it; next to Caddy on the same
 /// host, this much keeps any one connection at full speed.
 const SEND_BUFFER: u32 = 64 * 1024;
+/// The same for the receive buffer, which holds what is not read yet of a
+/// request's body.
+const RECV_BUFFER: u32 = 32 * 1024;
 
-/// The visitors' and tunnels' listener; what it accepts inherits its send
-/// buffer.
+/// The visitors' and tunnels' listener; what it accepts inherits its
+/// buffers.
 fn listen(address: SocketAddr) -> std::io::Result<TcpListener> {
     let socket = if address.is_ipv4() {
         tokio::net::TcpSocket::new_v4()?
@@ -214,6 +224,7 @@ fn listen(address: SocketAddr) -> std::io::Result<TcpListener> {
     };
     socket.set_reuseaddr(true)?;
     socket.set_send_buffer_size(SEND_BUFFER)?;
+    socket.set_recv_buffer_size(RECV_BUFFER)?;
     socket.bind(address)?;
     socket.listen(1024)
 }
@@ -275,7 +286,8 @@ async fn handle(
 ) -> Response<Body> {
     let host = host_of(req.headers(), req.uri());
     // A preview's every path is the shared site's, the health one included.
-    if let Some(name) = state.config.name_of(&host) {
+    let name = state.config.name_of(&host);
+    if let Some(name) = name.or_else(|| state.registry.name_at(&host)) {
         conn.serves_visitors();
         let address = visitor_address(req.headers(), remote);
         let key = visitor_key(&address);
@@ -297,10 +309,9 @@ async fn handle(
             .extensions()
             .get::<meter::OwnPage>()
             .is_some_and(|p| p.0 == pages::TOO_MANY);
-        let reach = if owner.is_some() && !turned_away {
-            access_log::Reach::Share
-        } else {
-            access_log::Reach::Elsewhere
+        let reach = match &owner {
+            Some(owner) if !turned_away => access_log::Reach::Share(owner.user_id.clone()),
+            _ => access_log::Reach::Elsewhere,
         };
         access.record(
             entry.answered(
@@ -344,7 +355,10 @@ async fn handle(
     if req.uri().path() == CONNECT_PATH {
         return connect(state, req, remote).await;
     }
-    pages::unknown_host()
+    // Most likely a customer's own domain with no share open since the edge
+    // started (registry.rs).
+    let page = format!("{}://{host}/", state.config.public_scheme);
+    pages::nothing_shared(&host, &report_url(&state.config.app_url, &page))
 }
 
 /// The public health check on the control host (tunnel.webhooks.cc), for
@@ -582,6 +596,11 @@ async fn run_session(state: State, upgrade: OnUpgrade, opened: Opened, port: u16
         // Stopped while it was opening: it ends below without serving.
         Err(reason) => session.close(&reason),
     }
+    if session.endpoint_id.is_none() {
+        state
+            .registry
+            .set_domain(&session.id, opened.domain.clone());
+    }
     tracing::info!(
         name = %session.name,
         user = %session.user_id,
@@ -609,8 +628,10 @@ async fn run_session(state: State, upgrade: OnUpgrade, opened: Opened, port: u16
             (why.clone(), Some(why))
         }
     };
-    // Visitors find nothing at once, while the CLI is still being told.
+    // Visitors find nothing at once, while the CLI is still being told, and
+    // those whose requests wait for their turn hear so.
     state.registry.remove(&session);
+    session.ended.cancel();
     if let Some(why) = tell {
         // Waits for room behind queued traffic rather than dropping it, so
         // the CLI hears why and stops instead of reconnecting.
@@ -827,8 +848,7 @@ async fn proxy(
         page_visit,
         upgrading,
         gated,
-        guard,
-        socket,
+        turn,
         paces,
     } = entered;
 
@@ -848,7 +868,7 @@ async fn proxy(
     else {
         return pages::laptop_gone(&report);
     };
-    let held = guard.clone();
+    let held = turn.clone();
     tokio::spawn(async move {
         let _ = connection.with_upgrades().await;
         drop(held);
@@ -1014,8 +1034,7 @@ async fn proxy(
                         _ = idle_for(&activity, SOCKET_IDLE) => {}
                     }
                 }
-                drop(socket);
-                drop(guard);
+                drop(turn);
             });
         }
         let (mut parts, _) = response.into_parts();
@@ -1186,15 +1205,10 @@ pub(crate) struct Entered {
     pub upgrading: bool,
     /// The password version, when the door has one (the visitor had it).
     pub gated: Option<String>,
-    /// The visitor's and the account's counts, held until the answer ends.
-    pub guard: Arc<(
-        limits::StreamGuard,
-        limits::StreamGuard,
-        limits::StreamGuard,
-    )>,
-    /// For a WebSocket, the visitor's count of open sockets, held while it
-    /// is open.
-    pub socket: Option<limits::StreamGuard>,
+    /// Counted against the visitor, the share and the account until the
+    /// response or WebSocket ends: the connection task and the upgrade's
+    /// copy each hold it.
+    pub turn: Arc<turns::Turn>,
     /// How fast the answer may go to the visitor (pace.rs).
     pub paces: pace::Paces,
 }
@@ -1223,27 +1237,82 @@ pub(crate) async fn front_door(
     if state.meter.visitor_spent(&door.id, &key) {
         return Admission::Answered(pages::visitor_spent(visit.report));
     }
-    match req.uri().path() {
-        notice::CONTINUE_PATH => {
-            return Admission::Answered(
-                continue_visit(state, door, req, visit.public_origin).await,
-            );
-        }
-        inject::BADGE_PATH => return Admission::Answered(badge(state)),
-        inject::FLAG_PATH => {
-            return Admission::Answered(
-                browser_flag(state, door, req, visit.public_origin, &key).await,
-            );
-        }
-        gate::UNLOCK_PATH => {
-            return Admission::Answered(
-                unlock(state, door, req, visit.host, visit.public_origin, &key).await,
-            );
-        }
-        _ => {}
+    let path = req.uri().path();
+    if path == inject::BADGE_PATH {
+        return Admission::Answered(badge(state));
+    }
+    // The forms the edge reads itself, counted like any request meanwhile.
+    if [notice::CONTINUE_PATH, inject::FLAG_PATH, gate::UNLOCK_PATH].contains(&path) {
+        let Some(_turn) = turns::now(&state.streams, door, &key) else {
+            on_limited();
+            return Admission::Answered(pages::too_many(visit.report));
+        };
+        return Admission::Answered(match path {
+            notice::CONTINUE_PATH => continue_visit(state, door, req, visit.public_origin).await,
+            inject::FLAG_PATH => browser_flag(state, door, req, visit.public_origin, &key).await,
+            _ => unlock(state, door, req, visit.host, visit.public_origin, &key).await,
+        });
     }
     let upgrading = wants_upgrade(req.headers());
     let page_visit = notice::is_page_visit(req.headers(), upgrading);
+    let mut gated = match let_in(state, door, &req, visit, page_visit, upgrading) {
+        Ok(gated) => gated,
+        Err(answer) => return Admission::Answered(answer),
+    };
+    let left = visit.conn.hung_up();
+    let places = turns::places_of(&req);
+    let rooms = (&*state.waiting, &*state.streams);
+    let turn = match turns::turn(rooms, door, &key, upgrading, places, left).await {
+        Ok(turn) => turn,
+        Err(turns::NoTurn::TooMany) => {
+            on_limited();
+            return Admission::Answered(pages::too_many(visit.report));
+        }
+        Err(turns::NoTurn::Ended) => {
+            return Admission::Answered(pages::nothing_shared(visit.host, visit.report));
+        }
+        // Nobody is there to read it.
+        Err(turns::NoTurn::Left) => {
+            return Admission::Answered(meter::own_page(Response::new(empty()), meter::INTERNAL));
+        }
+    };
+    if turn.waited {
+        // Meanwhile the share may have ended, got a password, or used up its
+        // data, or the visitor their day's.
+        if door.ended.is_cancelled() {
+            return Admission::Answered(pages::nothing_shared(visit.host, visit.report));
+        }
+        if state.meter.visitor_spent(&door.id, &key) {
+            return Admission::Answered(pages::visitor_spent(visit.report));
+        }
+        gated = match let_in(state, door, &req, visit, page_visit, upgrading) {
+            Ok(gated) => gated,
+            Err(answer) => return Admission::Answered(answer),
+        };
+    }
+    Admission::Entered(
+        req,
+        Box::new(Entered {
+            visitor,
+            page_visit,
+            upgrading,
+            gated,
+            turn: Arc::new(turn),
+            paces: door.paces.clone().on(visit.conn.clone()),
+        }),
+    )
+}
+
+/// The password, the month's data and the notice: the password version, if
+/// the share has one and the visitor had it, or the page to answer with.
+fn let_in(
+    state: &State,
+    door: &door::Door,
+    req: &Request<Incoming>,
+    visit: &Visit<'_>,
+    page_visit: bool,
+    upgrading: bool,
+) -> Result<Option<String>, Response<Body>> {
     // What the SameSite=None cookies count for (gate.rs).
     let top_level = notice::top_level_page_load(req.headers(), req.method(), upgrading);
     let secret = state.config.edge_secret.as_bytes();
@@ -1262,7 +1331,7 @@ pub(crate) async fn front_door(
     {
         // A form sent here (a POST, say) is never carried over the
         // password (gate.rs): the page asks for it again instead.
-        return Admission::Answered(if !page_visit {
+        return Err(if !page_visit {
             pages::locked()
         } else if matches!(*req.method(), Method::GET | Method::HEAD) {
             pages::password_page(
@@ -1280,7 +1349,7 @@ pub(crate) async fn front_door(
     // The account used its plan's data for the month (meter.rs). After the
     // password: a locked preview says no more than before to a stranger.
     if state.meter.is_over(&door.user_id) {
-        return Admission::Answered(pages::over_allowance(visit.report));
+        return Err(pages::over_allowance(visit.report));
     }
     if door.notice
         && page_visit
@@ -1294,49 +1363,13 @@ pub(crate) async fn front_door(
         )
     {
         // As with the password: a form sent here is not carried over.
-        return Admission::Answered(if matches!(*req.method(), Method::GET | Method::HEAD) {
+        return Err(if matches!(*req.method(), Method::GET | Method::HEAD) {
             pages::visitor_notice(visit.host, visit.path, visit.report)
         } else {
             pages::visitor_notice_for_form(visit.host, visit.report)
         });
     }
-    // Counted against the visitor and the account until the response or
-    // WebSocket ends: the connection task and the upgrade's copy each hold
-    // the guards.
-    let Some(visitor_hold) = door.limits.enter_visitor(&key) else {
-        on_limited();
-        return Admission::Answered(pages::too_many(visit.report));
-    };
-    let Some(account_hold) = door.streams.enter(limits::ACCOUNT_STREAMS) else {
-        on_limited();
-        return Admission::Answered(pages::too_many(visit.report));
-    };
-    let Some(share_hold) = door.share_streams.enter(limits::SHARE_STREAMS) else {
-        on_limited();
-        return Admission::Answered(pages::too_many(visit.report));
-    };
-    // A WebSocket stays open, so one visitor may hold only a few.
-    let socket = if upgrading {
-        let Some(socket) = door.limits.enter_socket(&key) else {
-            on_limited();
-            return Admission::Answered(pages::too_many(visit.report));
-        };
-        Some(socket)
-    } else {
-        None
-    };
-    Admission::Entered(
-        req,
-        Box::new(Entered {
-            visitor,
-            page_visit,
-            upgrading,
-            gated,
-            guard: Arc::new((visitor_hold, account_hold, share_hold)),
-            socket,
-            paces: door.paces.clone().on(visit.conn.clone()),
-        }),
-    )
+    Ok(gated)
 }
 
 /// A page with the report button added, and a look at its start for
@@ -1430,6 +1463,21 @@ fn redirect(to: &str) -> Response<Body> {
     )
 }
 
+/// How long a form the edge reads itself may take to arrive: a few hundred
+/// bytes, that a browser sends at once.
+const FORM_TIME: Duration = if cfg!(test) {
+    Duration::from_millis(500)
+} else {
+    Duration::from_secs(10)
+};
+
+/// The body of such a form, unless it is too large or too slow.
+async fn form_body(req: Request<Incoming>) -> Option<Bytes> {
+    let body = Limited::new(req.into_body(), 4096).collect();
+    let body = tokio::time::timeout(FORM_TIME, body).await.ok()?.ok()?;
+    Some(body.to_bytes())
+}
+
 /// A visitor typed a password on the password page (gate.rs). Only the
 /// page's own form counts, tries are limited, and the web app says whether
 /// it is right. The version it answers with is the one in force, so a
@@ -1461,14 +1509,14 @@ async fn unlock(
             false,
         );
     }
-    let Ok(body) = Limited::new(req.into_body(), 4096).collect().await else {
+    let Some(body) = form_body(req).await else {
         return again(StatusCode::OK, "/", None, false);
     };
     let gate::Form {
         password,
         to,
         form_sent,
-    } = gate::form(&body.to_bytes());
+    } = gate::form(&body);
     match state.web.unlock(door, &password).await {
         Some(Some(version)) => {
             door.set_gate(Some(version.clone()));
@@ -1522,10 +1570,10 @@ async fn browser_flag(
     if !same_origin || !door.limits.try_flag(visitor, Instant::now()) {
         return answer();
     }
-    let Ok(body) = Limited::new(req.into_body(), 4096).collect().await else {
+    let Some(body) = form_body(req).await else {
         return answer();
     };
-    let Some((why, url)) = inject::browser_signals(&body.to_bytes()) else {
+    let Some((why, url)) = inject::browser_signals(&body) else {
         return answer();
     };
     if door.flag_once() {
@@ -1582,11 +1630,7 @@ async fn continue_visit(
             meter::INTERNAL,
         );
     }
-    let body = Limited::new(req.into_body(), 4096)
-        .collect()
-        .await
-        .map(|c| c.to_bytes())
-        .unwrap_or_default();
+    let body = form_body(req).await.unwrap_or_default();
     let to = notice::form_target(&body);
     let cookies = notice::seen_cookies(
         state.config.edge_secret.as_bytes(),
@@ -1637,6 +1681,7 @@ pub(crate) fn empty() -> Body {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::sync::Semaphore;
 
     const PUBLIC: &str = "https://calm-otter.sharehooks.cc";
     const LOCAL: &str = "http://localhost:3000";
@@ -1739,7 +1784,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn accepted_connections_keep_a_small_send_buffer() {
+    async fn accepted_connections_keep_small_buffers() {
         let listener = listen("127.0.0.1:0".parse().unwrap()).unwrap();
         let address = listener.local_addr().unwrap();
         let _client = tokio::net::TcpStream::connect(address).await.unwrap();
@@ -1748,6 +1793,8 @@ mod tests {
         // Linux reports twice what was asked, for its bookkeeping.
         let size = socket.send_buffer_size().unwrap();
         assert!((SEND_BUFFER..=2 * SEND_BUFFER).contains(&size), "{size}");
+        let size = socket.recv_buffer_size().unwrap();
+        assert!((RECV_BUFFER..=2 * RECV_BUFFER).contains(&size), "{size}");
     }
 
     /// The status a visitor gets for a request whose Cookie header is this long.
@@ -1796,6 +1843,8 @@ mod tests {
             connects: Arc::default(),
             meter: Arc::default(),
             decodes: Arc::default(),
+            waiting: Arc::new(limits::Streams::new(turns::WAITING)),
+            streams: Arc::new(limits::Streams::new(limits::EDGE_STREAMS)),
         };
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -1891,7 +1940,14 @@ mod tests {
             "http://localhost:3000/.well-known/security.txt"
         );
         let other = get(&base, "example.com", "/").await;
-        assert_eq!(other.status(), 421);
+        assert_eq!(other.status(), 404);
+        assert!(
+            other
+                .text()
+                .await
+                .unwrap()
+                .contains("Nothing is shared here")
+        );
     }
 
     #[tokio::test]
@@ -1985,32 +2041,23 @@ mod tests {
         gate: Option<String>,
         notice: bool,
     ) -> Arc<std::sync::Mutex<Vec<String>>> {
-        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let record = seen.clone();
-        use tokio::io::AsyncWriteExt;
+        let answers = Arc::new(Semaphore::new(Semaphore::MAX_PERMITS));
+        share_holding(state, raw, gate, notice, answers).await
+    }
+
+    /// The same, one answer for each permit in `answers`.
+    async fn share_holding(
+        state: &State,
+        raw: Vec<u8>,
+        gate: Option<String>,
+        notice: bool,
+        answers: Arc<Semaphore>,
+    ) -> Arc<std::sync::Mutex<Vec<String>>> {
         let (edge_io, cli_io) = tokio::io::duplex(1 << 20);
         let (opener, inbound, task) = mux::spawn(edge_io, yamux::Mode::Client);
         drop(inbound);
         std::mem::forget(task);
-        let (cli_opener, mut streams, cli_task) = mux::spawn(cli_io, yamux::Mode::Server);
-        std::mem::forget(cli_opener);
-        std::mem::forget(cli_task);
-        let raw = Arc::new(raw);
-        tokio::spawn(async move {
-            while let Some(mut stream) = streams.recv().await {
-                let raw = raw.clone();
-                let record = record.clone();
-                tokio::spawn(async move {
-                    let got = read_request(&mut stream).await;
-                    record
-                        .lock()
-                        .unwrap()
-                        .push(String::from_utf8_lossy(&got).into_owned());
-                    let _ = stream.write_all(&raw).await;
-                    let _ = stream.shutdown().await;
-                });
-            }
-        });
+        let seen = laptop(cli_io, raw, answers);
         let (text_io, other) = tokio::io::duplex(1 << 16);
         std::mem::forget(other);
         let socket = WebSocketStream::from_raw_socket(text_io, Role::Server, None).await;
@@ -2036,6 +2083,76 @@ mod tests {
         seen
     }
 
+    /// The laptop's end of a tunnel: answers each request with `raw`, one
+    /// for each permit in `answers`.
+    fn laptop(
+        cli_io: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+        raw: Vec<u8>,
+        answers: Arc<Semaphore>,
+    ) -> Arc<std::sync::Mutex<Vec<String>>> {
+        use tokio::io::AsyncWriteExt;
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let record = seen.clone();
+        let (cli_opener, mut streams, cli_task) = mux::spawn(cli_io, yamux::Mode::Server);
+        std::mem::forget(cli_opener);
+        std::mem::forget(cli_task);
+        let raw = Arc::new(raw);
+        tokio::spawn(async move {
+            while let Some(mut stream) = streams.recv().await {
+                let raw = raw.clone();
+                let record = record.clone();
+                let answers = answers.clone();
+                tokio::spawn(async move {
+                    let got = read_request(&mut stream).await;
+                    record
+                        .lock()
+                        .unwrap()
+                        .push(String::from_utf8_lossy(&got).into_owned());
+                    answers.acquire().await.unwrap().forget();
+                    let _ = stream.write_all(&raw).await;
+                    let _ = stream.shutdown().await;
+                });
+            }
+        });
+        seen
+    }
+
+    /// `acme` opened the way the CLI does, over the edge's own listener.
+    async fn share_opened(
+        base: &str,
+        state: &State,
+        raw: Vec<u8>,
+        answers: Arc<Semaphore>,
+    ) -> Arc<std::sync::Mutex<Vec<String>>> {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        let url = format!("{}{CONNECT_PATH}", base.replace("http://", "ws://"));
+        let mut request = url.into_client_request().unwrap();
+        for (name, value) in [
+            ("authorization", "Bearer whcc_test"),
+            (HEADER_PORT, "3000"),
+            (HEADER_INSTANCE, "run-1"),
+        ] {
+            let value = HeaderValue::from_static(value);
+            request.headers_mut().insert(name, value);
+        }
+        request
+            .headers_mut()
+            .insert(header::HOST, HeaderValue::from_static("tunnel.webhooks.cc"));
+        let address = base.strip_prefix("http://").unwrap();
+        let stream = tokio::net::TcpStream::connect(address).await.unwrap();
+        let (socket, _) =
+            tokio_tungstenite::client_async_with_config(request, stream, Some(ws::config()))
+                .await
+                .unwrap();
+        let (bytes, mut text) = ws::split(socket);
+        // Nobody reads what the edge tells the CLI.
+        text.incoming.close();
+        std::mem::forget(text);
+        let seen = laptop(bytes, raw, answers);
+        until("it is open", || state.registry.get("acme").is_some()).await;
+        seen
+    }
+
     /// A page load of `acme` against a laptop answering `head` and `body`.
     async fn visit(head: &str, body: &[u8]) -> (u16, HeaderMap, Vec<u8>) {
         let (base, state) = edge().await;
@@ -2057,6 +2174,30 @@ mod tests {
     }
 
     const PAGE: &str = "<html><head><title>Acme</title></head><body>hi</body></html>";
+
+    #[tokio::test]
+    async fn a_share_shows_at_its_own_domain_too() {
+        let (base, state) = edge().await;
+        let raw = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\nconnection: close\r\n\r\n{PAGE}"
+        );
+        share_answering(&state, raw.into_bytes()).await;
+        let id = state.registry.get("acme").unwrap().id.clone();
+        let page = || async {
+            get(&base, "preview.example.com", "/")
+                .await
+                .text()
+                .await
+                .unwrap()
+        };
+        assert!(!page().await.contains("<title>Acme"));
+        state
+            .registry
+            .set_domain(&id, Some("preview.example.com".into()));
+        assert!(page().await.contains("<title>Acme"));
+        state.registry.set_domain(&id, None);
+        assert!(!page().await.contains("<title>Acme"));
+    }
 
     /// A request to `acme`'s `/cb` with fetch metadata `mode` and `dest`.
     async fn send(
@@ -2411,6 +2552,154 @@ mod tests {
             assert!(headers.get("content-length").is_none_or(|l| {
                 l.to_str().unwrap().parse::<usize>().unwrap() <= content::MAX_REDIRECT_BODY
             }));
+        }
+    }
+
+    const HOST: &str = "acme.sharehooks.localhost:4000";
+    const OK: &[u8] = b"HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: 2\r\n\r\nok";
+
+    /// Until `now` says so, or the test fails.
+    async fn until(what: &str, now: impl Fn() -> bool) {
+        for _ in 0..500 {
+            if now() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("not so: {what}");
+    }
+
+    /// `acme` with an app answering once for each permit, and one visitor's
+    /// 100 requests to it: 64 at the app, 36 waiting.
+    async fn page_waiting() -> (
+        String,
+        State,
+        Arc<Semaphore>,
+        Arc<std::sync::Mutex<Vec<String>>>,
+        tokio::task::JoinSet<u16>,
+    ) {
+        let web = web_answering(
+            r#"{"shareId":"s1","userId":"u1","name":"acme","url":"http://acme.sharehooks.localhost:4000"}"#,
+        )
+        .await;
+        let (base, state) = edge_asking(&web).await;
+        let answers = Arc::new(Semaphore::new(0));
+        let seen = share_opened(&base, &state, OK.to_vec(), answers.clone()).await;
+        let mut page = tokio::task::JoinSet::new();
+        for i in 0..100 {
+            let base = base.clone();
+            page.spawn(async move {
+                let path = format!("/m{i}.js");
+                get(&base, HOST, &path).await.status().as_u16()
+            });
+        }
+        until("36 wait", || state.waiting.count() == 36).await;
+        until("64 at the app", || seen.lock().unwrap().len() == 64).await;
+        (base, state, answers, seen, page)
+    }
+
+    #[tokio::test]
+    async fn what_passes_the_streams_waits_and_reaches_the_app_once() {
+        let (_base, state, answers, seen, page) = page_waiting().await;
+        answers.add_permits(100);
+        assert!(page.join_all().await.iter().all(|status| *status == 200));
+        let paths: std::collections::HashSet<String> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|r| r.split(' ').nth(1).unwrap().to_string())
+            .collect();
+        assert_eq!(paths.len(), 100);
+        assert_eq!(seen.lock().unwrap().len(), 100, "none sent twice");
+        assert_eq!(state.waiting.count(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_visitor_who_hangs_up_leaves_the_line_at_once() {
+        use tokio::io::AsyncWriteExt;
+        let (base, state, answers, seen, page) = page_waiting().await;
+        let address = base.strip_prefix("http://").unwrap();
+        for (body, places) in [
+            // hyper takes this in with the head, and sees the end itself.
+            (0, 1),
+            // Of this it takes the start, and the rest waits in the kernel.
+            (60_000, 3),
+        ] {
+            let mut visitor = tokio::net::TcpStream::connect(address).await.unwrap();
+            let mut request =
+                format!("POST /gone HTTP/1.1\r\nhost: {HOST}\r\ncontent-length: {body}\r\n\r\n")
+                    .into_bytes();
+            request.resize(request.len() + body, b'a');
+            visitor.write_all(&request).await.unwrap();
+            until("it waits", || state.waiting.count() == 36 + places).await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            assert_eq!(state.waiting.count(), 36 + places, "a body is no hang-up");
+            drop(visitor);
+            until("it left", || state.waiting.count() == 36).await;
+        }
+        answers.add_permits(100);
+        assert_eq!(page.join_all().await.len(), 100);
+        assert!(!seen.lock().unwrap().iter().any(|r| r.contains("/gone")));
+    }
+
+    #[tokio::test]
+    async fn a_share_that_ends_sends_those_waiting_away() {
+        let (_base, state, _answers, seen, page) = page_waiting().await;
+        assert!(state.registry.close_share("s1", "stopped"));
+        let statuses = page.join_all().await;
+        assert_eq!(statuses.iter().filter(|s| **s == 404).count(), 36);
+        assert_eq!(state.waiting.count(), 0);
+        assert_eq!(seen.lock().unwrap().len(), 64);
+    }
+
+    #[tokio::test]
+    async fn a_password_set_meanwhile_stops_those_waiting() {
+        let (_base, state, answers, seen, page) = page_waiting().await;
+        state.registry.set_gate("s1", Some("v1".into()));
+        answers.add_permits(100);
+        let statuses = page.join_all().await;
+        assert_eq!(statuses.iter().filter(|s| **s == 401).count(), 36);
+        assert_eq!(seen.lock().unwrap().len(), 64);
+    }
+
+    #[tokio::test]
+    async fn a_form_for_the_edge_holds_a_stream_and_not_for_long() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        for path in [notice::CONTINUE_PATH, inject::FLAG_PATH, gate::UNLOCK_PATH] {
+            let (base, state) = edge().await;
+            share_answering_behind(&state, Vec::new(), Some("v1".into()), true).await;
+            let session = state.registry.get("acme").unwrap();
+            let visitor = session.limits.visitor("127.0.0.1");
+            let counts =
+                || [&visitor.requests, &session.share_streams, &session.streams].map(|s| s.count());
+            let half_a_form = async || {
+                let address = base.strip_prefix("http://").unwrap();
+                let mut sent = tokio::net::TcpStream::connect(address).await.unwrap();
+                let form = format!(
+                    "POST {path} HTTP/1.1\r\nhost: {HOST}\r\norigin: http://{HOST}\r\ncontent-length: 100\r\n\r\nto=%2F"
+                );
+                sent.write_all(form.as_bytes()).await.unwrap();
+                sent
+            };
+            let answer = async |mut sent: tokio::net::TcpStream| {
+                let mut answer = String::new();
+                let end = sent.read_to_string(&mut answer);
+                let ended = tokio::time::timeout(Duration::from_secs(5), end).await;
+                assert!(ended.is_ok(), "{path}: the connection ends");
+                answer[9..12].to_string()
+            };
+
+            let sent = half_a_form().await;
+            until("it is counted", || counts() == [1, 1, 1]).await;
+            assert_ne!(answer(sent).await, "429", "{path}");
+            assert_eq!(counts(), [0, 0, 0], "{path}");
+
+            // None is read while the visitor, the share or the account has
+            // no stream left.
+            for full in [&visitor.requests, &session.share_streams, &session.streams] {
+                let _held: Vec<_> = std::iter::from_fn(|| full.enter()).collect();
+                assert_eq!(answer(half_a_form().await).await, "429", "{path}");
+            }
         }
     }
 }

@@ -2,7 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import {
   admin,
   createTestUser,
-  deleteTestUser,
+  deleteTestUsers,
   signInTestUser,
   type TestUser,
 } from "./helpers/auth";
@@ -98,10 +98,7 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  await admin.from("teams").delete().eq("created_by", owner.id);
-  await admin.from("endpoints").delete().in("id", [ownerEndpointId, memberEndpointId]);
-  await deleteTestUser(owner.id);
-  await deleteTestUser(member.id);
+  await deleteTestUsers(owner, member);
 });
 
 // ── Account ──────────────────────────────────────────────────────────
@@ -142,6 +139,11 @@ test("a display name is saved, survives a reload, and clears back to the provide
 });
 
 test("old account links land on the pages that took their content", async ({ page }) => {
+  // The welcome stays when the server cannot be asked for the page once more.
+  await page.route(
+    (url) => url.pathname === "/account/plan" && !url.searchParams.has("upgraded"),
+    (route) => route.abort()
+  );
   await signInTestUser(page, owner, "/account?upgraded=true");
   await expect(page).toHaveURL(/\/account\/plan$/, { timeout: 15000 });
   await expect(page.getByText("Welcome to Pro")).toBeVisible();

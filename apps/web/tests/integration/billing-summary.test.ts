@@ -1,23 +1,15 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { getBillingSummary } from "@/lib/billing/summary";
+import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const admin = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 let userId: string;
 
 describe("getBillingSummary", () => {
   beforeAll(async () => {
-    const { data, error } = await admin.auth.admin.createUser({
-      email: `test-billing-summary-${Date.now()}@webhooks-test.local`,
-      password: "TestPassword123!",
-      email_confirm: true,
-    });
-    if (error) throw error;
-    userId = data.user!.id;
+    userId = await createTestAccount(`test-billing-summary-${Date.now()}@webhooks-test.local`);
   });
 
   afterAll(async () => {

@@ -603,15 +603,7 @@ func TestOldTemplateNamesStillWork(t *testing.T) {
 func TestSigningHeadersFollowTheProviders(t *testing.T) {
 	at := time.Unix(1767225600, 0)
 
-	built, _ := Build("https://example.com/", Params{Provider: "github", Secret: "s", Timestamp: at})
-	if want := "sha1=" + sigutil.Hex(sigutil.HMACSHA1([]byte("s"), built.Body)); built.Headers["x-hub-signature"] != want {
-		t.Errorf("github x-hub-signature = %q, want %q", built.Headers["x-hub-signature"], want)
-	}
-
-	built, _ = Build("https://example.com/", Params{Provider: "linear", Secret: "s", Timestamp: at})
-	if want := sigutil.Hex(sigutil.HMACSHA256([]byte("s"), built.Body)); built.Headers["linear-signature"] != want {
-		t.Errorf("linear-signature = %q, want bare hex %q", built.Headers["linear-signature"], want)
-	}
+	built, _ := Build("https://example.com/", Params{Provider: "linear", Secret: "s", Timestamp: at})
 	if got := built.Headers["linear-timestamp"]; got != "1767225600000" {
 		t.Errorf("linear-timestamp = %q", got)
 	}

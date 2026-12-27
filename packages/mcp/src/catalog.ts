@@ -206,6 +206,8 @@ export const TOOL_CATALOG: Record<string, CatalogEntry> = {
     set_name_password: update,
     // Opens the name to anyone again.
     clear_name_password: { destructive: true, idempotent: true },
+    set_name_domain: update,
+    clear_name_domain: { destructive: true, idempotent: true },
   }),
 };
 

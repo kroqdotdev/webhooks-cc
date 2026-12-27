@@ -17,7 +17,7 @@ import { CodeSample, Verdict } from "./tool-parts";
  * call to /api/tools/send and the panel that shows what came back.
  */
 
-export type SendOutcome =
+type SendOutcome =
   | { kind: "answer"; answer: SenderAnswer }
   | { kind: "no-answer"; result: SenderNoAnswer }
   | { kind: "refused"; refusal: SenderRefusal }

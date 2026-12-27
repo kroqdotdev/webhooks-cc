@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import {
   cancelRequestSearch,
@@ -8,18 +7,14 @@ import {
   searchRequestPage,
   type SearchRequestRecord,
 } from "@/lib/supabase/search";
+import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 // search_requests_page() (migration 00100): a search reads within a time
 // budget and pages backwards through time with a cursor. These tests force
 // small budgets so a few thousand rows take several pages.
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
-
-const admin = createClient(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 const RUN = Date.now();
 let ownerId: string;
@@ -36,13 +31,7 @@ const NEEDLE = `needle-${RUN}`;
 const NEEDLE_AT = [5, 777, 1500, 2222, 2999];
 
 async function createUser(label: string): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-search-bounded-${label}-${RUN}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  return data.user!.id;
+  return createTestAccount(`test-search-bounded-${label}-${RUN}@webhooks-test.local`);
 }
 
 function row(

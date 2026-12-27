@@ -1,35 +1,15 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/supabase/database";
 import { POST as createEndpointRoute } from "@/app/api/endpoints/route";
 import { POST as createGuestEndpointRoute } from "@/app/api/go/endpoint/route";
 import { GET as getGuestEndpointRoute } from "@/app/api/go/endpoint/[slug]/route";
 import { GET as getGuestRequestsRoute } from "@/app/api/go/endpoint/[slug]/requests/route";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
+import { adminClient, anonClient } from "./helpers/clients";
+import { createTestAccount, signIn } from "./helpers/accounts";
+import { bearerRequest } from "./helpers/request";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-const ANON_KEY = process.env.SUPABASE_ANON_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
-const TEST_PASSWORD = "TestPassword123!";
-
-if (!SERVICE_ROLE_KEY) {
-  throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required for integration tests");
-}
-
-if (!ANON_KEY) {
-  throw new Error("SUPABASE_ANON_KEY env var required for integration tests");
-}
-
-const admin = createClient<Database>(SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
-
-function createAnonClient() {
-  return createClient<Database>(SUPABASE_URL, ANON_KEY, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-}
+const admin = adminClient<Database>();
 
 const BROWSER_UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -45,17 +25,6 @@ function guestRequest(ip: string, userAgent: string | null = BROWSER_UA): Reques
   });
 }
 
-function authRequest(path: string, accessToken: string, body: unknown): Request {
-  return new Request(`https://webhooks.cc${path}`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(body),
-  });
-}
-
 describe("Supabase Guest Endpoint Integration", () => {
   let testUserId = "";
   let testEmail = "";
@@ -65,26 +34,11 @@ describe("Supabase Guest Endpoint Integration", () => {
   beforeAll(async () => {
     testEmail = `test-go-endpoint-${Date.now()}@webhooks-test.local`;
 
-    const { data, error } = await admin.auth.admin.createUser({
-      email: testEmail,
-      password: TEST_PASSWORD,
-      email_confirm: true,
-      user_metadata: {
-        full_name: "Guest Endpoint Test User",
-      },
+    testUserId = await createTestAccount(testEmail, {
+      name: "Guest Endpoint Test User",
     });
 
-    expect(error).toBeNull();
-    testUserId = data.user!.id;
-
-    const anonClient = createAnonClient();
-    const signIn = await anonClient.auth.signInWithPassword({
-      email: testEmail,
-      password: TEST_PASSWORD,
-    });
-
-    expect(signIn.error).toBeNull();
-    accessToken = signIn.data.session!.access_token;
+    accessToken = await signIn(testEmail);
   });
 
   afterAll(async () => {
@@ -133,8 +87,8 @@ describe("Supabase Guest Endpoint Integration", () => {
     });
 
     // Anonymous direct reads should be blocked by RLS
-    const anonClient = createAnonClient();
-    const { data: anonEndpoint } = await anonClient
+    const anon = anonClient<Database>();
+    const { data: anonEndpoint } = await anon
       .from("endpoints")
       .select("id")
       .eq("id", endpoint.id)
@@ -159,7 +113,7 @@ describe("Supabase Guest Endpoint Integration", () => {
     expect(requestInsertError).toBeNull();
 
     // Anonymous direct request reads should also be blocked
-    const { data: anonRequests } = await anonClient
+    const { data: anonRequests } = await anon
       .from("requests")
       .select("endpoint_id")
       .eq("endpoint_id", endpoint.id);
@@ -208,11 +162,15 @@ describe("Supabase Guest Endpoint Integration", () => {
   it("rate limits authenticated endpoint creation by user", async () => {
     // ENDPOINT_CREATE_RATE_LIMIT is 30 by default (lib/env.ts)
     for (let i = 0; i < 30; i += 1) {
-      const response = await createEndpointRoute(authRequest("/api/endpoints", accessToken, {}));
+      const response = await createEndpointRoute(
+        bearerRequest("/api/endpoints", accessToken, { method: "POST", body: "{}" })
+      );
       expect(response.status).toBe(200);
     }
 
-    const rateLimited = await createEndpointRoute(authRequest("/api/endpoints", accessToken, {}));
+    const rateLimited = await createEndpointRoute(
+      bearerRequest("/api/endpoints", accessToken, { method: "POST", body: "{}" })
+    );
     expect(rateLimited.status).toBe(429);
     await expect(rateLimited.json()).resolves.toEqual({ error: "Too many requests" });
   });

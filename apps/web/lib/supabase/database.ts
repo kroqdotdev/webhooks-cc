@@ -1585,6 +1585,7 @@ export interface Database {
           team_id: string | null;
           password_hash: string | null;
           password_version: string | null;
+          domain: string | null;
           created_at: string;
         };
         Insert: {
@@ -1599,6 +1600,7 @@ export interface Database {
           team_id?: string | null;
           password_hash?: string | null;
           password_version?: string | null;
+          domain?: string | null;
         };
         Relationships: [];
       };

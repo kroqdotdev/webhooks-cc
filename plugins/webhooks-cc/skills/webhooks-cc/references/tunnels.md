@@ -59,16 +59,21 @@ open every web file in the folder, so keep only the mockups in it.
 - Free: one share at a time, a random name ending in `-free`, 2 hours, 1 GB
   a month, and a notice page before the site. Say so when you hand over the
   link.
-- Pro, Business and teams: several shares, no time limit, reserved names and
-  passwords.
+- Pro, Business and teams: several shares, no time limit, reserved names,
+  passwords and an own domain per name.
 - `list_shares` (or `whk shares ls`) shows what runs, this month's data and
   the plan's limits; `share_requests` (`whk shares log <share>`) shows
   whether the person opened the link and what failed for them; `stop_share`
   (`whk shares stop <share>`) frees a slot.
 
-## Reserved names and passwords (names group)
+## Reserved names, passwords and own domains (names group)
 
 `list_names`, `reserve_name` (with `team` to share it with a team),
 `release_name`, `set_name_password`, `clear_name_password`; then
 `share_port` with that `name`, or `whk share <port> --name <name>`. The
 tools never echo a password: give it to the person yourself.
+
+`set_name_domain` (`whk names domain <name> <domain>`) shows every share
+under a name at the user's own subdomain too: the first call names a CNAME
+record (DNS only) for the user to add; call again until `status` is
+`active`. `clear_name_domain` (`--clear`) takes it off.

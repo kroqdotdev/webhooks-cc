@@ -35,7 +35,7 @@ export type SitemapFormat = "xml" | "txt" | "rss";
 // whose dates are visibly wrong. Provider and framework pages carry their own
 // dates, the /webhooks and /share hubs change whenever one of theirs does, and
 // /changelog with its newest entry.
-export async function webhooksSitemapEntries(): Promise<SitemapEntry[]> {
+async function webhooksSitemapEntries(): Promise<SitemapEntry[]> {
   const derivedLastModified: Record<string, Date> = {
     "/webhooks": getWebhookProvidersLastModified(),
     "/share": getShareFrameworksLastModified(),
@@ -133,7 +133,7 @@ const MAILHOOKS_SENDERS_UPDATED = "2026-10-29";
 /** The home and pricing pages: Business's domains, file drops and AI assists. */
 const MAILHOOKS_PLANS_UPDATED = "2026-11-03";
 
-export function mailhooksSitemapEntries(): SitemapEntry[] {
+function mailhooksSitemapEntries(): SitemapEntry[] {
   const pages = [
     { path: "/", updated: MAILHOOKS_PLANS_UPDATED },
     { path: "/pricing", updated: MAILHOOKS_PLANS_UPDATED },

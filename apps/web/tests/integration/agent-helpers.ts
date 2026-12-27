@@ -1,6 +1,5 @@
 /**
- * Shared setup for the agent registration suites (agent-identity,
- * agent-sandbox, agent-auth). Route handlers are called directly with real
+ * Shared setup for the suites that register agents. Route handlers are called directly with real
  * Requests against the local Supabase stack.
  *
  * Call `configureAgentEnv()` before anything reads serverEnv(): env is
@@ -9,7 +8,7 @@
  * .env.local; the difficulty is lowered so registrations solve instantly.
  */
 import { createHash } from "node:crypto";
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { solveChallenge, type PowChallenge } from "@webhooks-cc/sdk";
 
 export function configureAgentEnv(extra: Record<string, string> = {}): void {
@@ -35,22 +34,15 @@ export function configureAgentEnv(extra: Record<string, string> = {}): void {
   });
 }
 
-export function adminClient(): SupabaseClient {
-  const url = process.env.SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !key) throw new Error("SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required");
-  return createClient(url, key, { auth: { autoRefreshToken: false, persistSession: false } });
-}
-
 export function sha256Hex(input: string): string {
   return createHash("sha256").update(input).digest("hex");
 }
 
 /** A fresh client address per request, so per-IP limits never cross cases. */
 let ipCounter = 0;
-export function nextIp(prefix = "198.18"): string {
+export function nextIp(): string {
   ipCounter += 1;
-  return `${prefix}.${Math.floor(ipCounter / 250) % 250}.${ipCounter % 250}`;
+  return `198.18.${Math.floor(ipCounter / 250) % 250}.${ipCounter % 250}`;
 }
 
 /** The app URL every issuer, audience and advertised URL is built from. */

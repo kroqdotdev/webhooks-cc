@@ -23,6 +23,18 @@ const guestKey = (ip: string) => rateKey("guest-endpoint", ip, GUEST_WINDOW_MS);
 const BROWSER_UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
 
+function createGuestEndpoint(ip: string) {
+  return fetch(`${WEB_URL}/api/go/endpoint`, {
+    method: "POST",
+    headers: {
+      "User-Agent": BROWSER_UA,
+      "Content-Type": "application/json",
+      "X-Forwarded-For": ip,
+    },
+    body: JSON.stringify({}),
+  });
+}
+
 describe.skipIf(!REDIS_URL)("Redis rate limiting integration", () => {
   let redis: Redis;
 
@@ -52,27 +64,11 @@ describe.skipIf(!REDIS_URL)("Redis rate limiting integration", () => {
       await redis.del(guestKey(testIp));
 
       // First request warms up the Redis connection (may fall back to in-memory)
-      await fetch(`${WEB_URL}/api/go/endpoint`, {
-        method: "POST",
-        headers: {
-          "User-Agent": BROWSER_UA,
-          "Content-Type": "application/json",
-          "X-Forwarded-For": testIp,
-        },
-        body: JSON.stringify({}),
-      });
+      await createGuestEndpoint(testIp);
       await new Promise((r) => setTimeout(r, 500));
 
       // Second request should use Redis
-      const resp = await fetch(`${WEB_URL}/api/go/endpoint`, {
-        method: "POST",
-        headers: {
-          "User-Agent": BROWSER_UA,
-          "Content-Type": "application/json",
-          "X-Forwarded-For": testIp,
-        },
-        body: JSON.stringify({}),
-      });
+      const resp = await createGuestEndpoint(testIp);
       expect(resp.status).toBeLessThan(500);
 
       // Check Redis for the rate key
@@ -127,7 +123,7 @@ describe.skipIf(!REDIS_URL)("Redis rate limiting integration", () => {
       }
       for (let i = 10; i < 12; i++) {
         expect(responses[i].status).toBe(429);
-        expect(responses[i].retryAfter).toBeDefined();
+        expect(Number(responses[i].retryAfter)).toBeGreaterThan(0);
       }
 
       // Verify the sorted set has exactly 10 members
@@ -149,15 +145,7 @@ describe.skipIf(!REDIS_URL)("Redis rate limiting integration", () => {
       const poisonKey = guestKey(testIp);
 
       // Warmup
-      await fetch(`${WEB_URL}/api/go/endpoint`, {
-        method: "POST",
-        headers: {
-          "User-Agent": BROWSER_UA,
-          "Content-Type": "application/json",
-          "X-Forwarded-For": "10.77.77.99",
-        },
-        body: JSON.stringify({}),
-      });
+      await createGuestEndpoint("10.77.77.99");
       await new Promise((r) => setTimeout(r, 500));
       await redis.del(guestKey("10.77.77.99"));
 
@@ -165,15 +153,7 @@ describe.skipIf(!REDIS_URL)("Redis rate limiting integration", () => {
       await redis.set(poisonKey, "broken");
 
       // 2. Request falls back to in-memory
-      const resp1 = await fetch(`${WEB_URL}/api/go/endpoint`, {
-        method: "POST",
-        headers: {
-          "User-Agent": BROWSER_UA,
-          "Content-Type": "application/json",
-          "X-Forwarded-For": testIp,
-        },
-        body: JSON.stringify({}),
-      });
+      const resp1 = await createGuestEndpoint(testIp);
       expect(resp1.status).toBeLessThan(500);
 
       // Key should still be the poisoned string (Lua script failed, didn't overwrite)
@@ -184,15 +164,7 @@ describe.skipIf(!REDIS_URL)("Redis rate limiting integration", () => {
       await redis.del(poisonKey);
 
       // 4. Next request should use Redis again (creates a sorted set)
-      const resp2 = await fetch(`${WEB_URL}/api/go/endpoint`, {
-        method: "POST",
-        headers: {
-          "User-Agent": BROWSER_UA,
-          "Content-Type": "application/json",
-          "X-Forwarded-For": testIp,
-        },
-        body: JSON.stringify({}),
-      });
+      const resp2 = await createGuestEndpoint(testIp);
       expect(resp2.status).toBeLessThan(500);
 
       const type2 = await redis.type(poisonKey);

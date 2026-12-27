@@ -1,21 +1,16 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { BLOCK_REQUESTS } from "@/lib/capacity";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { getUsageForUser } from "@/lib/supabase/usage";
+import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
+import { captureWebhook } from "./helpers/capture";
+import { createTestTeam, shareEndpoint } from "./helpers/teams";
 
 // Extra request capacity (migration 00065): the order captures spend it in,
 // the email check that mirrors it, and the RPCs the Polar webhook calls.
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!SERVICE_ROLE_KEY) {
-  throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required for integration tests");
-}
-
-const admin = createClient(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 const ts = Date.now();
 const createdUserIds: string[] = [];
@@ -39,32 +34,15 @@ afterAll(async () => {
 });
 
 async function createTestUser(label: string): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-capacity-${label}-${ts}-${++sequence}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
+  return createTestAccount(`test-capacity-${label}-${ts}-${++sequence}@webhooks-test.local`, {
+    track: createdUserIds,
   });
-  if (error) throw error;
-  createdUserIds.push(data.user!.id);
-  return data.user!.id;
 }
 
 async function createTestEndpoint(userId: string) {
   const endpoint = await createEndpointForUser({ userId, name: "capacity endpoint" });
   createdEndpointIds.push(endpoint.id);
   return endpoint;
-}
-
-async function createTestTeam(ownerId: string): Promise<string> {
-  const { data, error } = await admin.rpc("create_team_with_owner", {
-    p_user_id: ownerId,
-    p_name: `Capacity ${ts}-${++sequence}`,
-  });
-  if (error) throw error;
-  const team = data as { id?: string; error?: string };
-  if (!team.id) throw new Error(`create_team_with_owner failed: ${team.error}`);
-  createdTeamIds.push(team.id);
-  return team.id;
 }
 
 const periodStart = () => new Date(Date.now() - 24 * 3600_000).toISOString();
@@ -87,22 +65,7 @@ async function makePro(userId: string, requestLimit: number) {
   if (error) throw error;
 }
 
-async function capture(slug: string): Promise<string> {
-  const { data, error } = await admin.rpc("capture_webhook", {
-    p_slug: slug,
-    p_method: "POST",
-    p_path: "/",
-    p_headers: { "content-type": "application/json" },
-    p_body: "{}",
-    p_query_params: {},
-    p_content_type: "application/json",
-    p_ip: "127.0.0.1",
-    p_received_at: new Date().toISOString(),
-    p_body_raw: null,
-  });
-  if (error) throw error;
-  return (data as { status: string }).status;
-}
+const capture = async (slug: string) => (await captureWebhook(slug)).status;
 
 async function emailCheck(slug: string): Promise<string> {
   const { data, error } = await admin.rpc("check_email_recipient", { p_slug: slug });
@@ -238,13 +201,9 @@ describe("captures past the allowance", () => {
 describe("a team pool past its allowance", () => {
   it("bills one-time blocks and overage to the team, and stops when the team is inactive", async () => {
     const ownerId = await createTestUser("team-owner");
-    const teamId = await createTestTeam(ownerId);
+    const teamId = await createTestTeam(ownerId, { track: createdTeamIds });
     const endpoint = await createTestEndpoint(ownerId);
-    await admin.from("team_endpoints").insert({
-      team_id: teamId,
-      endpoint_id: endpoint.id,
-      shared_by: ownerId,
-    });
+    await shareEndpoint(teamId, endpoint.id, ownerId);
     await admin
       .from("teams")
       .update({

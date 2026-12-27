@@ -109,6 +109,17 @@ const REQUESTS: Record<string, VectorRequest> = {
     contentType: null,
     size: 77,
   },
+  // Text cut inside an emoji, as JSON.stringify writes it, and keys that are
+  // array indices, which JavaScript puts first.
+  javascript: {
+    method: "POST",
+    path: "/js",
+    headers: {},
+    query: {},
+    body: '{"type":"note","cut":"hi \\ud83d","whole":"\\ud83d\\ude00","slash":"\\\\ud83d","m":{"b":1,"10":2,"02":3,"2":4}}',
+    contentType: null,
+    size: 106,
+  },
 };
 
 interface ConditionVector {
@@ -318,6 +329,30 @@ const CONDITION_VECTORS: ConditionVector[] = [
     "integer beyond 2^53",
     "bigIntegers",
     c("body_path", "eq", { path: "id", value: "12345678901234567000" }),
+    true
+  ),
+  one(
+    "body with half a surrogate pair",
+    "javascript",
+    c("body_path", "eq", { path: "type", value: "note" }),
+    true
+  ),
+  one(
+    "a whole surrogate pair beside it",
+    "javascript",
+    c("body_path", "eq", { path: "whole", value: "\u{1F600}" }),
+    true
+  ),
+  one(
+    "an escaped backslash is no surrogate",
+    "javascript",
+    c("body_path", "eq", { path: "slash", value: "\\ud83d" }),
+    true
+  ),
+  one(
+    "keys that are array indices come first",
+    "javascript",
+    c("body_path", "eq", { path: "m", value: '{"2":4,"10":2,"b":1,"02":3}' }),
     true
   ),
   one("negative decimal", "numbers", c("body_path", "lt", { path: "neg", value: "0" }), true),

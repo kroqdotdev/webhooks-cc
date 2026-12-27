@@ -124,8 +124,10 @@ function ApproveContent() {
   useEffect(() => {
     if (!isAuthenticated) return;
     if (code && googleBack) {
-      // The address keeps the code only, so a reload asks again.
-      router.replace(`/approve?code=${encodeURIComponent(code)}`);
+      // The address keeps the code only, so a reload asks again. Not
+      // router.replace(): when its request fails, Next loads the page anew,
+      // and what came back from Google is lost.
+      window.history.replaceState(null, "", `/approve?code=${encodeURIComponent(code)}`);
       if (googleBack === "connected") {
         setPhase({
           kind: "done",

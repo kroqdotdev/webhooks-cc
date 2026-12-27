@@ -28,9 +28,7 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  if (!user) return;
-  await admin.from("endpoints").delete().eq("user_id", user.id);
-  await deleteTestUser(user.id);
+  if (user) await deleteTestUser(user.id);
 });
 
 async function handOff(page: Page, url = DISCORD_URL) {

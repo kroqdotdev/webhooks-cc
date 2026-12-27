@@ -1,9 +1,9 @@
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
-import { createClient } from "@supabase/supabase-js";
 import {
   admin,
   createTestUser,
   deleteTestUser,
+  passwordSession,
   signInTestUser,
   type TestUser,
 } from "./helpers/auth";
@@ -39,10 +39,7 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  if (user) {
-    await admin.from("endpoints").delete().eq("user_id", user.id);
-    await deleteTestUser(user.id);
-  }
+  if (user) await deleteTestUser(user.id);
 });
 
 /** The names the header's endpoint switcher offers. */
@@ -95,21 +92,6 @@ test("the switcher carries the sign-in to mailhooks.cc and back", async ({ brows
   }
 });
 
-/** A session token for the test account, as the signed-in page holds one. */
-async function accessToken(of: TestUser): Promise<string> {
-  const client = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL ?? process.env.SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? process.env.SUPABASE_ANON_KEY!,
-    { auth: { autoRefreshToken: false, persistSession: false } }
-  );
-  const { data, error } = await client.auth.signInWithPassword({
-    email: of.email,
-    password: of.password,
-  });
-  if (error) throw error;
-  return data.session!.access_token;
-}
-
 /** The grant a signed-in page on webhooks.cc asks for: the other site's start URL. */
 async function grantStartUrl(request: APIRequestContext, token: string): Promise<string> {
   const response = await request.post("/api/site-switch", {
@@ -131,7 +113,7 @@ test("a ticket made in another browser signs no one in", async ({ browser }) => 
   const otherPage = await other.newPage();
   try {
     await signInTestUser(makerPage, user, "/dashboard");
-    const startUrl = await grantStartUrl(maker.request, await accessToken(user));
+    const startUrl = await grantStartUrl(maker.request, (await passwordSession(user)).access_token);
     const start = await maker.request.get(startUrl, { maxRedirects: 0 });
     expect(start.status()).toBe(303);
     const issue = await maker.request.get(start.headers().location, { maxRedirects: 0 });
@@ -180,7 +162,7 @@ test("a page elsewhere cannot have a ticket made for someone", async ({ browser 
 
     // With a grant for another account: nothing made either.
     const strangerGrant = new URL(
-      await grantStartUrl(page.request, await accessToken(stranger))
+      await grantStartUrl(page.request, (await passwordSession(stranger)).access_token)
     ).searchParams.get("g")!;
     await page.goto(
       `/auth/switch/issue?g=${encodeURIComponent(strangerGrant)}&n=${nonce}&next=%2Fdashboard`

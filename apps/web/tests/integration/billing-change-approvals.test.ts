@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 
 // Polar is faked: a subscription the routes read and change, so nothing
 // reaches Polar (sandbox included) and nothing is charged.
@@ -78,12 +77,11 @@ import {
   type ApprovalView,
 } from "@/lib/approvals/store";
 import type { BillingQuote } from "@/lib/billing/change";
-import { generateApiKey, hashApiKey } from "@/lib/supabase/api-keys";
+import { adminClient } from "./helpers/clients";
+import { createApiKey, createTestAccount } from "./helpers/accounts";
+import { activateTeam, createTestTeam } from "./helpers/teams";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const admin = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 const ts = Date.now();
 const SUB = `sub_bca_${ts}`;
@@ -95,29 +93,7 @@ let memberKey: string;
 let teamId: string;
 
 async function makeUser(label: string): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-bca-${label}-${ts}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  return data.user!.id;
-}
-
-async function makeKey(userId: string): Promise<string> {
-  const raw = generateApiKey();
-  const { data, error } = await admin
-    .from("api_keys")
-    .insert({
-      user_id: userId,
-      name: "agent",
-      key_hash: hashApiKey(raw),
-      key_prefix: raw.slice(0, 12),
-    })
-    .select("id")
-    .single();
-  if (error) throw error;
-  return data.id as string;
+  return createTestAccount(`test-bca-${label}-${ts}@webhooks-test.local`);
 }
 
 function periodNow() {
@@ -166,31 +142,16 @@ describe("billing changes an agent asks for", () => {
   beforeAll(async () => {
     owner = await makeUser("owner");
     member = await makeUser("member");
-    ownerKey = await makeKey(owner);
-    memberKey = await makeKey(member);
-    const { data, error } = await admin.rpc("create_team_with_owner", {
-      p_user_id: owner,
-      p_name: "Acme agents",
-    });
-    if (error) throw error;
-    teamId = (data as { id: string }).id;
+    ownerKey = (await createApiKey(owner)).id;
+    memberKey = (await createApiKey(member)).id;
+    teamId = await createTestTeam(owner, { name: "Acme agents", members: [member] });
     const { start, end } = periodNow();
-    const { error: teamError } = await admin
-      .from("teams")
-      .update({
-        polar_customer_id: `cus_bca_${ts}`,
-        polar_subscription_id: SUB,
-        subscription_status: "active",
-        seats: 3,
-        period_start: start,
-        period_end: end,
-      })
-      .eq("id", teamId);
-    if (teamError) throw teamError;
-    const { error: memberError } = await admin
-      .from("team_members")
-      .insert({ team_id: teamId, user_id: member, role: "member" });
-    if (memberError) throw memberError;
+    await activateTeam(teamId, 3, {
+      polar_customer_id: `cus_bca_${ts}`,
+      polar_subscription_id: SUB,
+      period_start: start,
+      period_end: end,
+    });
     const { error: userError } = await admin
       .from("users")
       .update({

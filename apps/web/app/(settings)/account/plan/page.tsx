@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { AgentBudgetPanel } from "@/components/billing/agent-budget-panel";
 import { CapacityPanel } from "@/components/billing/capacity-panel";
 import { CompPlanNotice } from "@/components/billing/comp-plan-notice";
@@ -66,7 +66,6 @@ function ResetCountdown({ periodEnd }: { periodEnd: string }) {
 
 function UpgradeSuccessNotice() {
   const searchParams = useSearchParams();
-  const router = useRouter();
   const [show, setShow] = useState<"pro" | "business" | null>(null);
 
   useEffect(() => {
@@ -74,9 +73,11 @@ function UpgradeSuccessNotice() {
     if (upgraded === "true" || upgraded === "pro" || upgraded === "business") {
       setShow(upgraded === "business" ? "business" : "pro");
       trackUpgradeCompleted();
-      router.replace("/account/plan", { scroll: false });
+      // Not router.replace(): it asks the server for the page again, and when
+      // that fails Next loads the page anew, without this notice.
+      window.history.replaceState(null, "", "/account/plan");
     }
-  }, [searchParams, router]);
+  }, [searchParams]);
 
   if (!show) return null;
 

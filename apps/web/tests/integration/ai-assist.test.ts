@@ -1,29 +1,22 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { GET, POST } from "@/app/api/endpoints/[slug]/layouts/assist/route";
 import { getUsageForUser } from "@/lib/supabase/usage";
 import { decideApproval, pollApproval, reviewApproval } from "@/lib/approvals/store";
-import { generateApiKey, hashApiKey } from "@/lib/supabase/api-keys";
 import { resetSwitchCache, setSwitch } from "@/lib/ops/switches";
 import { GET as opsSwitchesGet, POST as opsSwitchesPost } from "@/app/api/ops/switches/route";
+import { adminClient } from "./helpers/clients";
+import { createApiKey, createTestAccount, signIn } from "./helpers/accounts";
+import { captureMail } from "./helpers/capture";
+import { callOps } from "./helpers/staff";
 
 // Staff sign-in (a session past two-factor) is stood in for: the ops routes
 // admit the user id in x-test-staff. The switch is one row for everyone, so
 // its route is tested here, in the one suite that reads it, not beside it.
-vi.mock("@/lib/staff", async (importOriginal) => {
-  const real = await importOriginal<typeof import("@/lib/staff")>();
-  return {
-    ...real,
-    authenticateStaffRequest: async (request: Request) => {
-      const id = request.headers.get("x-test-staff");
-      return id
-        ? { success: true, userId: id }
-        : { success: false, response: Response.json({ error: "Not found" }, { status: 404 }) };
-    },
-  };
-});
+vi.mock("@/lib/staff", async (importOriginal) =>
+  (await import("./helpers/staff")).admitTestStaff(importOriginal)
+);
 
 /**
  * AI setup and repair (migration 00075, lib/ai) against the local database
@@ -32,10 +25,7 @@ vi.mock("@/lib/staff", async (importOriginal) => {
  * consent and the plan's quota are all exercised without a real model.
  */
 
-const admin = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
-const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? process.env.SUPABASE_ANON_KEY!;
+const admin = adminClient();
 
 let server: Server;
 const asked: { body: Record<string, unknown>; beta: string | undefined }[] = [];
@@ -43,7 +33,6 @@ const asked: { body: Record<string, unknown>; beta: string | undefined }[] = [];
 let answers: ({ proposal: unknown } | { status: number } | { refusal: true })[] = [];
 /** Run while the model "thinks", before it answers. */
 let beforeAnswer: (() => Promise<void>) | null = null;
-const saved: Record<string, string | undefined> = {};
 const userIds: string[] = [];
 const ts = Date.now();
 
@@ -89,8 +78,7 @@ beforeAll(async () => {
     ANTHROPIC_API_KEY: "test-key",
     AI_API_BASE_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
   })) {
-    saved[key] = process.env[key];
-    process.env[key] = value;
+    vi.stubEnv(key, value);
   }
 });
 
@@ -99,10 +87,7 @@ afterAll(async () => {
   // A run cut short inside a test that turned AI assists off must not leave
   // the dev database with them off.
   await admin.from("ops_switches").update({ off: false }).eq("name", "ai_assists");
-  for (const [key, value] of Object.entries(saved)) {
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  }
+  vi.unstubAllEnvs();
   for (const id of userIds) await admin.auth.admin.deleteUser(id);
 });
 
@@ -114,62 +99,30 @@ beforeEach(() => {
 
 async function signedIn(plan = "business") {
   const email = `test-ai-${userIds.length}-${ts}@webhooks-test.local`;
-  const { data, error } = await admin.auth.admin.createUser({
-    email,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  userIds.push(data.user!.id);
-  await admin.from("users").update({ plan }).eq("id", data.user!.id);
-  const client = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL ?? process.env.SUPABASE_URL!,
-    anonKey,
-    {
-      auth: { autoRefreshToken: false, persistSession: false },
-    }
-  );
-  const { data: session, error: signInError } = await client.auth.signInWithPassword({
-    email,
-    password: "TestPassword123!",
-  });
-  if (signInError) throw signInError;
+  const userId = await createTestAccount(email, { track: userIds, fields: { plan } });
   const slug = `ai-${userIds.length}-${ts}`;
   const { data: endpoint, error: endpointError } = await admin
     .from("endpoints")
-    .insert({ slug, name: "AI", user_id: data.user!.id })
+    .insert({ slug, name: "AI", user_id: userId })
     .select("id")
     .single();
   if (endpointError) throw endpointError;
   return {
-    userId: data.user!.id,
-    token: session.session!.access_token,
+    userId,
+    token: await signIn(email),
     slug,
     endpointId: endpoint.id,
   };
 }
 
 async function capture(slug: string, subject: string, text: string): Promise<string> {
-  const { data, error } = await admin.rpc("capture_webhook", {
-    p_slug: slug,
-    p_method: "EMAIL",
-    p_path: `${slug}@mailhooks.cc`,
-    p_headers: { subject },
-    p_body: "raw",
-    p_query_params: {},
-    p_content_type: "message/rfc822",
-    p_ip: "192.0.2.10",
-    p_received_at: new Date().toISOString(),
-    p_kind: "email",
-    p_email: {
-      subject,
-      text,
-      from: [{ name: "Acme Store", address: "orders@acme.example" }],
-      attachments: [{ filename: "invoice.pdf", contentType: "application/pdf", size: 1200 }],
-    },
+  const { request_id } = await captureMail(slug, {
+    subject,
+    text,
+    from: [{ name: "Acme Store", address: "orders@acme.example" }],
+    attachments: [{ filename: "invoice.pdf", contentType: "application/pdf", size: 1200 }],
   });
-  if (error) throw error;
-  return (data as { request_id: string }).request_id;
+  return request_id;
 }
 
 function call(method: "GET" | "POST", slug: string, token: string, body?: unknown) {
@@ -270,18 +223,7 @@ describe("AI setup and repair", () => {
 
   it("asks the owner when an API key wants it, lists the emails, and runs on approval", async () => {
     const owner = await signedIn();
-    const raw = generateApiKey();
-    const { data: key, error } = await admin
-      .from("api_keys")
-      .insert({
-        user_id: owner.userId,
-        name: "agent",
-        key_hash: hashApiKey(raw),
-        key_prefix: raw.slice(0, 12),
-      })
-      .select("id")
-      .single();
-    if (error) throw error;
+    const { raw, id: keyId } = await createApiKey(owner.userId);
     const ids = [
       await capture(owner.slug, "Order #4001 confirmed", "x"),
       await capture(owner.slug, "Order #4002 confirmed", "y"),
@@ -309,7 +251,7 @@ describe("AI setup and repair", () => {
     answers = [{ proposal: field("Order #(\\d+)") }];
     expect(await decideApproval(approval.code, owner.userId, true)).toMatchObject({ done: true });
     expect(asked).toHaveLength(1);
-    const polled = await pollApproval(approval.id, { userId: owner.userId, keyId: key.id });
+    const polled = await pollApproval(approval.id, { userId: owner.userId, keyId });
     expect(polled?.approval.status).toBe("completed");
     expect((polled?.result as { fields: { values: string[] }[] }).fields[0].values).toEqual([
       "4001",
@@ -320,18 +262,7 @@ describe("AI setup and repair", () => {
 
   it("stops offering and refuses every ask while staff have AI assists off", async () => {
     const owner = await signedIn();
-    const raw = generateApiKey();
-    const { data: key, error } = await admin
-      .from("api_keys")
-      .insert({
-        user_id: owner.userId,
-        name: "agent",
-        key_hash: hashApiKey(raw),
-        key_prefix: raw.slice(0, 12),
-      })
-      .select("id")
-      .single();
-    if (error) throw error;
+    const { raw, id: keyId } = await createApiKey(owner.userId);
     const ids = [await capture(owner.slug, "Order #5001 confirmed", "x")];
     const ask = { kind: "field", name: "order", description: "the order number" };
     // Asked while on; the owner approves after the switch went off.
@@ -370,7 +301,7 @@ describe("AI setup and repair", () => {
     expect((await (await call("GET", owner.slug, owner.token)).json()).offered).toBe(true);
     answers = [{ proposal: field("Order #(\\d+)") }];
     expect(await decideApproval(approval.code, owner.userId, true)).toMatchObject({ done: true });
-    const polled = await pollApproval(approval.id, { userId: owner.userId, keyId: key.id });
+    const polled = await pollApproval(approval.id, { userId: owner.userId, keyId });
     expect(polled?.approval.status).toBe("completed");
   });
 
@@ -581,29 +512,22 @@ describe("AI setup and repair", () => {
     const big = (n: number) => `x${"\u{1F600}".repeat(n)}`;
     const ids: string[] = [];
     for (let i = 0; i < 5; i++) {
-      const { data, error } = await admin.rpc("capture_webhook", {
-        p_slug: owner.slug,
-        p_method: "EMAIL",
-        p_path: `${owner.slug}@mailhooks.cc`,
-        p_headers: Object.fromEntries(
-          // The index first: names cut to 100 characters stay distinct.
-          Array.from({ length: 60 }, (_, h) => [`x-${h}-${"h".repeat(250)}`, big(400)])
-        ),
-        p_body: "raw",
-        p_query_params: {},
-        p_content_type: "message/rfc822",
-        p_ip: "192.0.2.10",
-        p_received_at: new Date().toISOString(),
-        p_kind: "email",
-        p_email: {
+      const { request_id } = await captureMail(
+        owner.slug,
+        {
           subject: big(3000),
           text: big(60_000),
           html: `<p>${big(60_000)}</p>`,
           from: [{ name: big(2000), address: "orders@acme.example" }],
         },
-      });
-      if (error) throw error;
-      ids.push((data as { request_id: string }).request_id);
+        {
+          p_headers: Object.fromEntries(
+            // The index first: names cut to 100 characters stay distinct.
+            Array.from({ length: 60 }, (_, h) => [`x-${h}-${"h".repeat(250)}`, big(400)])
+          ),
+        }
+      );
+      ids.push(request_id);
     }
     answers = [{ proposal: field("(x)") }];
     const response = await call("POST", owner.slug, owner.token, {
@@ -774,17 +698,8 @@ describe("AI setup and repair", () => {
 });
 
 describe("the AI assists switch in /ops", () => {
-  function opsCall(method: "GET" | "POST", staff: string | null, body?: unknown) {
-    const request = new Request("http://localhost/api/ops/switches", {
-      method,
-      headers: {
-        "content-type": "application/json",
-        ...(staff ? { "x-test-staff": staff } : {}),
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-    return method === "GET" ? opsSwitchesGet(request) : opsSwitchesPost(request);
-  }
+  const opsCall = (method: "GET" | "POST", staff: string | null, body?: unknown) =>
+    callOps(method === "GET" ? opsSwitchesGet : opsSwitchesPost, method, { staff, body });
 
   it("answers 404 to anyone but staff", async () => {
     expect((await opsCall("GET", null)).status).toBe(404);
@@ -819,18 +734,18 @@ describe("the AI assists switch in /ops", () => {
         reason: "model misbehaving",
       });
       expect(off.status).toBe(200);
-      expect(await off.json()).toMatchObject({ changed: true });
+      expect(off.body).toMatchObject({ changed: true });
       // A second tab asking for the same state changes and audits nothing.
       const again = await opsCall("POST", staff.userId, {
         name: "ai_assists",
         off: true,
         reason: "from another tab",
       });
-      expect(await again.json()).toMatchObject({
+      expect(again.body).toMatchObject({
         changed: false,
         switch: { off: true, reason: "model misbehaving" },
       });
-      const listed = (await (await opsCall("GET", staff.userId)).json()) as {
+      const listed = (await opsCall("GET", staff.userId)).body as {
         switches: Record<string, unknown>[];
       };
       expect(listed.switches.find((entry) => entry.name === "ai_assists")).toEqual(

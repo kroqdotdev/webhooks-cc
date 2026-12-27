@@ -2,7 +2,6 @@ import { createHmac } from "node:crypto";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { createEndpointForUser, updateEndpointBySlugForUser } from "@/lib/supabase/endpoints";
 import {
   getDeliverySummary,
@@ -11,6 +10,10 @@ import {
   queueFailedRedeliveries,
 } from "@/lib/supabase/forwarding";
 import { runForwardingBatch } from "@/lib/forwarding/worker";
+import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
+import { captureWebhook } from "./helpers/capture";
+import { deleteForwardingEndpoints, deliveries } from "./helpers/forwarding";
 
 /**
  * Forwarding of HTTP requests (migration 00058) against the local database
@@ -19,28 +22,16 @@ import { runForwardingBatch } from "@/lib/forwarding/worker";
  * 127.0.0.1. Captures go through capture_webhook() as the receiver calls it.
  */
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
-
-const admin = createClient(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 let userId: string;
-const endpoints: { id: string; slug: string }[] = [];
+const endpointIds: string[] = [];
 let server: Server;
 let base: string;
 const received: { method: string; url: string; headers: IncomingHttpHeaders; body: Buffer }[] = [];
 
 beforeAll(async () => {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-http-forwarding-${Date.now()}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  userId = data.user!.id;
+  userId = await createTestAccount(`test-http-forwarding-${Date.now()}@webhooks-test.local`);
 
   server = createServer((req, res) => {
     const chunks: Buffer[] = [];
@@ -64,15 +55,7 @@ beforeAll(async () => {
 afterAll(async () => {
   server?.closeAllConnections();
   server?.close();
-  for (const endpoint of endpoints) {
-    await admin
-      .from("endpoint_destinations")
-      .update({ enabled: false })
-      .eq("endpoint_id", endpoint.id);
-    await admin.from("requests").delete().eq("endpoint_id", endpoint.id);
-    await admin.from("endpoints").update({ request_count: 0 }).eq("id", endpoint.id);
-    await admin.from("endpoints").delete().eq("id", endpoint.id);
-  }
+  await deleteForwardingEndpoints(endpointIds);
   if (userId) await admin.auth.admin.deleteUser(userId);
 });
 
@@ -83,7 +66,7 @@ async function forwardingEndpoint(
     : never = {}
 ) {
   const endpoint = await createEndpointForUser({ userId, name: "HTTP forwarding" });
-  endpoints.push({ id: endpoint.id, slug: endpoint.slug });
+  endpointIds.push(endpoint.id);
   await updateEndpointBySlugForUser({
     userId,
     slug: endpoint.slug,
@@ -103,31 +86,15 @@ async function capture(
   const body = options.body ?? Buffer.from('{"id":"evt_1"}');
   const utf8 = body.toString("utf8");
   const exact = Buffer.from(utf8, "utf8").equals(body) && !body.includes(0);
-  const { data, error } = await admin.rpc("capture_webhook", {
-    p_slug: slug,
+  const { request_id } = await captureWebhook(slug, {
     p_method: options.method ?? "POST",
     p_path: options.path ?? "/",
     p_headers: options.headers ?? { "content-type": "application/json" },
     p_body: exact ? utf8 : utf8.replaceAll("\u0000", "\ufffd"),
-    p_query_params: {},
-    p_content_type: "application/json",
-    p_ip: "192.0.2.10",
-    p_received_at: new Date().toISOString(),
     p_body_raw: exact ? null : `\\x${body.toString("hex")}`,
     p_query_raw: options.query ?? null,
   });
-  if (error) throw error;
-  return (data as { request_id: string }).request_id;
-}
-
-async function deliveries(endpointId: string) {
-  const { data, error } = await admin
-    .from("email_deliveries")
-    .select("id, request_id, kind, status, attempts, next_attempt_at, last_status, last_error")
-    .eq("endpoint_id", endpointId)
-    .order("created_at");
-  if (error) throw error;
-  return data;
+  return request_id;
 }
 
 /** Runs the worker until every delivery of the endpoint was tried at least once. */
@@ -135,9 +102,6 @@ async function drain(endpointId: string, rounds = 40) {
   for (let i = 0; i < rounds; i++) {
     await runForwardingBatch();
     const rows = await deliveries(endpointId);
-    if (rows.length > 0 && rows.every((row) => row.attempts > 0 && row.status !== "pending")) {
-      return rows;
-    }
     if (rows.length > 0 && rows.every((row) => row.attempts > 0)) return rows;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }

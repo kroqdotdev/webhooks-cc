@@ -59,7 +59,6 @@ function NewTeamDialog({
   setOpen: (open: boolean) => void;
 }) {
   const { session } = useAuth();
-  const router = useRouter();
   const searchParams = useSearchParams();
   const [name, setName] = useState("");
   const [creating, setCreating] = useState(false);
@@ -69,9 +68,11 @@ function NewTeamDialog({
   useEffect(() => {
     if (searchParams.get("new") === "1") {
       setOpen(true);
-      router.replace("/teams", { scroll: false });
+      // Not router.replace(): when its request fails, Next loads the page
+      // anew, with the dialog closed.
+      window.history.replaceState(null, "", "/teams");
     }
-  }, [searchParams, router, setOpen]);
+  }, [searchParams, setOpen]);
 
   // Enter submits the form while a create runs, even before `creating` renders.
   const running = useRef(false);

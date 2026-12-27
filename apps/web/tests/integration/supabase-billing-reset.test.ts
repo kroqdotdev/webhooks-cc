@@ -1,19 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/supabase/database";
+import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-const TEST_PASSWORD = "TestPassword123!";
-
-if (!SERVICE_ROLE_KEY) {
-  throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required for integration tests");
-}
-
-const admin = createClient<Database>(SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient<Database>();
 
 let canceledUserId = "";
 let activeUserId = "";
@@ -23,20 +13,10 @@ let activeUserExpiredAt = "";
 let freeUserExpiredAt = "";
 
 async function createTestUser(emailPrefix: string): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `${emailPrefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@webhooks-test.local`,
-    password: TEST_PASSWORD,
-    email_confirm: true,
-    user_metadata: {
-      full_name: emailPrefix,
-    },
-  });
-
-  if (error) {
-    throw error;
-  }
-
-  return data.user!.id;
+  return createTestAccount(
+    `${emailPrefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@webhooks-test.local`,
+    { name: emailPrefix }
+  );
 }
 
 describe("Supabase Billing Period Reset Integration", () => {

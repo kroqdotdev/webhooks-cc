@@ -421,14 +421,6 @@ pub fn over_allowance(report: &str) -> Response<Body> {
     response
 }
 
-pub fn unknown_host() -> Response<Body> {
-    Response::builder()
-        .status(StatusCode::MISDIRECTED_REQUEST)
-        .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
-        .body(full("Unknown host\n"))
-        .unwrap()
-}
-
 /// A refused tunnel connection, as JSON the CLI shows.
 pub fn refused(status: u16, error: &str) -> Response<Body> {
     let body = serde_json::to_string(&whk_tunnel::ErrorBody {

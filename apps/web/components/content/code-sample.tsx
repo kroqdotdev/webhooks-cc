@@ -19,7 +19,8 @@ export function CodeSample({
 }) {
   const html = language === "shell" ? escapeHtml(code) : highlightCode(code, language);
   return (
-    <figure>
+    // min-w-0: in a grid, long lines scroll inside the sample instead of widening the page.
+    <figure className="min-w-0">
       {label && (
         <figcaption className="text-xs font-bold text-muted-foreground mb-2">{label}</figcaption>
       )}

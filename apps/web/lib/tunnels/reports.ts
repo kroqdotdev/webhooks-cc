@@ -8,8 +8,7 @@ import { webhooksOrigin } from "@/lib/site";
 import type { Database } from "@/lib/supabase/database";
 import { addressHosts, reportedAddress, type ReportTarget } from "@/lib/abuse/targets";
 import { heldForChildAbuseAfter } from "@/lib/abuse/notices";
-import { previewUrl, tunnelConfig } from "./config";
-import { previewNameOf } from "./name-rules";
+import { previewUrl } from "./config";
 import { REPORT_KINDS, type ReportKind } from "./report-kinds";
 
 /*
@@ -38,13 +37,6 @@ const ABUSE_INBOX = "support@webhooks.cc";
 
 /** How long after a run ends a report still names its account. */
 const ATTRIBUTE_DAYS = 7;
-
-/** The preview name a reported address points at, or null when it is not a preview. */
-export function reportedNameOf(address: string): string | null {
-  const config = tunnelConfig();
-  if (!config) return null;
-  return previewNameOf(address, config.previewOrigin.host);
-}
 
 /**
  * The run live under a name now, else its latest run in the last week

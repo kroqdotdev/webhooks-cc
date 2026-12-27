@@ -673,8 +673,8 @@ export default async function Home() {
             <h2 className="text-3xl md:text-4xl font-bold mb-4">Straightforward pricing</h2>
             <p className="text-xl text-muted-foreground">
               Every plan has the full toolset. Pro raises the limits; Business adds attachment
-              parsing, more layouts, custom domains, file drops and longer retention. Add Teams when
-              you need to work together.
+              parsing, more layouts, custom email domains, file drops and longer retention. Add
+              Teams when you need to work together.
             </p>
           </div>
 

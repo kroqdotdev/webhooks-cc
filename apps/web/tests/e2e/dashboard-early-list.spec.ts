@@ -1,11 +1,12 @@
 import { test, expect, type Page, type Request } from "@playwright/test";
 import {
   createTestUser,
-  deleteTestUser,
+  deleteTestUsers,
   signInTestUser,
   admin,
   type TestUser,
 } from "./helpers/auth";
+import { captureRequest, createEndpoint } from "./helpers/seed";
 import { enrollAuthenticator } from "./helpers/staff-session";
 import { sessionCookieName } from "@/lib/supabase/session-cookie";
 
@@ -19,7 +20,7 @@ import { sessionCookieName } from "@/lib/supabase/session-cookie";
 const users: TestUser[] = [];
 
 test.afterAll(async () => {
-  for (const user of users) await deleteTestUser(user.id);
+  await deleteTestUsers(...users);
 });
 
 async function newUser(): Promise<TestUser> {
@@ -29,32 +30,7 @@ async function newUser(): Promise<TestUser> {
 }
 
 async function makeEndpoint(user: TestUser, name: string): Promise<string> {
-  const { data, error } = await admin
-    .from("endpoints")
-    .insert({
-      slug: `e2e-early-${name}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      name,
-      user_id: user.id,
-    })
-    .select("slug")
-    .single();
-  if (error) throw error;
-  return data.slug;
-}
-
-async function capture(slug: string, path: string): Promise<void> {
-  const { error } = await admin.rpc("capture_webhook", {
-    p_slug: slug,
-    p_method: "POST",
-    p_path: path,
-    p_headers: { "content-type": "application/json" },
-    p_body: "{}",
-    p_query_params: {},
-    p_content_type: "application/json",
-    p_ip: "192.0.2.10",
-    p_received_at: new Date().toISOString(),
-  });
-  if (error) throw error;
+  return (await createEndpoint(user.id, `e2e-early-${name}`, name)).slug;
 }
 
 const row = (page: Page, path: string) =>
@@ -108,7 +84,7 @@ async function visitOnce(page: Page, user: TestUser, path: string) {
 test("a first visit reads the list once, after the endpoints", async ({ page }) => {
   const user = await newUser();
   const slug = await makeEndpoint(user, "first");
-  await capture(slug, "/first");
+  await captureRequest(slug, "/first");
   const reads = watchReads(page);
   const lists = watchLists(page);
   await visitOnce(page, user, "/first");
@@ -123,7 +99,7 @@ test("a return visit reads the requests beside the endpoints, and misses nothing
 }) => {
   const user = await newUser();
   const slug = await makeEndpoint(user, "again");
-  await capture(slug, "/before");
+  await captureRequest(slug, "/before");
   await visitOnce(page, user, "/before");
 
   const release = await holdEndpoints(page);
@@ -135,7 +111,7 @@ test("a return visit reads the requests beside the endpoints, and misses nothing
   // Read already, though the page does not know its endpoints yet; and one
   // that arrives now is in neither that answer nor any live signal.
   await expect(row(page, "/before")).toHaveCount(0);
-  await capture(slug, "/between");
+  await captureRequest(slug, "/between");
   release();
   await expect(row(page, "/before")).toBeVisible({ timeout: 15000 });
   await expect(row(page, "/between")).toBeVisible({ timeout: 15000 });
@@ -151,7 +127,7 @@ test("the endpoint in the address is read early without having been here", async
   const user = await newUser();
   await makeEndpoint(user, "default");
   const linked = await makeEndpoint(user, "linked");
-  await capture(linked, "/linked");
+  await captureRequest(linked, "/linked");
   const release = await holdEndpoints(page);
   const answered = page.waitForResponse((response) =>
     response.url().includes(`/${linked}/requests`)
@@ -180,9 +156,9 @@ for (const [what, change] of [
     const user = await newUser();
     await newUser();
     const other = await makeEndpoint(user, "other");
-    await capture(other, "/other");
+    await captureRequest(other, "/other");
     const old = await makeEndpoint(user, "old");
-    await capture(old, "/old");
+    await captureRequest(old, "/old");
     await signInTestUser(page, user, "/dashboard");
     // The newest is listed first, and so opens by itself.
     await expect(row(page, "/old")).toBeVisible({ timeout: 15000 });
@@ -208,8 +184,8 @@ test("another account in the same browser never sees the first one's list", asyn
   const bob = await newUser();
   const hers = await makeEndpoint(ada, "ada");
   const his = await makeEndpoint(bob, "bob");
-  await capture(hers, "/ada-only");
-  await capture(his, "/bob-only");
+  await captureRequest(hers, "/ada-only");
+  await captureRequest(his, "/bob-only");
   await visitOnce(page, ada, "/ada-only");
 
   const reads = watchReads(page);
@@ -280,8 +256,8 @@ test("signing out and in as someone else between the early read and its use show
   const bob = await newUser();
   const hers = await makeEndpoint(ada, "ada");
   const his = await makeEndpoint(bob, "bob");
-  await capture(hers, "/ada-only");
-  await capture(his, "/bob-only");
+  await captureRequest(hers, "/ada-only");
+  await captureRequest(his, "/bob-only");
   await visitOnce(page, ada, "/ada-only");
   const tab = await otherTab(page);
 
@@ -359,7 +335,7 @@ test("an expired session is renewed once, and what is read early uses the new on
   page,
 }) => {
   const user = await newUser();
-  await capture(await makeEndpoint(user, "expired"), "/kept");
+  await captureRequest(await makeEndpoint(user, "expired"), "/kept");
   await visitOnce(page, user, "/kept");
   await expireSession(page, user);
   const refreshes = watchRefreshes(page);
@@ -380,7 +356,7 @@ test("an expired session is renewed once, and what is read early uses the new on
 
 test("two tabs that find the session expired together both stay signed in", async ({ page }) => {
   const user = await newUser();
-  await capture(await makeEndpoint(user, "tabs"), "/both");
+  await captureRequest(await makeEndpoint(user, "tabs"), "/both");
   await visitOnce(page, user, "/both");
   const second = await page.context().newPage();
   await expireSession(page, user);
@@ -401,7 +377,7 @@ test("a session ended elsewhere shows nothing and goes to sign in, with the way 
   page,
 }) => {
   const user = await newUser();
-  await capture(await makeEndpoint(user, "ended"), "/gone");
+  await captureRequest(await makeEndpoint(user, "ended"), "/gone");
   await visitOnce(page, user, "/gone");
   const { access_token } = await sessionOf(page);
   const { error } = await admin.auth.admin.signOut(access_token, "global");
@@ -416,7 +392,7 @@ test("a session that owes its second factor asks for the code before reading any
   page,
 }) => {
   const user = await newUser();
-  await capture(await makeEndpoint(user, "factor"), "/secret");
+  await captureRequest(await makeEndpoint(user, "factor"), "/secret");
   await visitOnce(page, user, "/secret");
   await enrollAuthenticator(user);
   await page.context().clearCookies();
@@ -434,7 +410,7 @@ test("a session that owes its second factor asks for the code before reading any
 
 test("a suspended account sees nothing of its captures", async ({ page }) => {
   const user = await newUser();
-  await capture(await makeEndpoint(user, "suspended"), "/hidden");
+  await captureRequest(await makeEndpoint(user, "suspended"), "/hidden");
   await visitOnce(page, user, "/hidden");
   const { error } = await admin
     .from("users")
@@ -458,7 +434,7 @@ test("early reads that fail on the way leave no trace: the page reads for itself
 }) => {
   const user = await newUser();
   const slug = await makeEndpoint(user, "failing");
-  await capture(slug, "/shown");
+  await captureRequest(slug, "/shown");
   await visitOnce(page, user, "/shown");
   for (const pattern of [/\/api\/endpoints$/, new RegExp(`/api/endpoints/${slug}/requests`)]) {
     let failed = false;
@@ -477,7 +453,7 @@ test("early reads that fail on the way leave no trace: the page reads for itself
 test("a server that answers nobody is not asked again until the person tries", async ({ page }) => {
   const user = await newUser();
   const slug = await makeEndpoint(user, "down");
-  await capture(slug, "/down");
+  await captureRequest(slug, "/down");
   await visitOnce(page, user, "/down");
   let down = true;
   await page.route(/\/api\/endpoints(\/[^/]+\/requests)?(\?|$)/, (route) =>
@@ -507,7 +483,7 @@ for (const [seconds, times] of [
     test.setTimeout(90_000);
     const user = await newUser();
     const slug = await makeEndpoint(user, "slow");
-    await capture(slug, "/slow");
+    await captureRequest(slug, "/slow");
     await visitOnce(page, user, "/slow");
     await page.route(new RegExp(`/api/endpoints/${slug}/requests\\?limit=\\d+$`), async (route) => {
       await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
@@ -525,7 +501,7 @@ for (const [seconds, times] of [
 test("early reads that never answer hold the page up for two seconds at most", async ({ page }) => {
   const user = await newUser();
   const slug = await makeEndpoint(user, "hung");
-  await capture(slug, "/late");
+  await captureRequest(slug, "/late");
   await visitOnce(page, user, "/late");
   const hung = new Set<string>();
   for (const pattern of [/\/api\/endpoints$/, new RegExp(`/api/endpoints/${slug}/requests`)]) {
@@ -544,7 +520,7 @@ test("early reads that never answer hold the page up for two seconds at most", a
 test("with site data blocked the page reads what it always did", async ({ page }) => {
   const user = await newUser();
   const slug = await makeEndpoint(user, "blocked");
-  await capture(slug, "/blocked");
+  await captureRequest(slug, "/blocked");
   await page.addInitScript(() => {
     Object.defineProperty(window, "localStorage", {
       get() {
@@ -562,7 +538,7 @@ test("with site data blocked the page reads what it always did", async ({ page }
 
 test("no other page asks for anything of the dashboard's", async ({ page }) => {
   const user = await newUser();
-  await capture(await makeEndpoint(user, "elsewhere"), "/elsewhere");
+  await captureRequest(await makeEndpoint(user, "elsewhere"), "/elsewhere");
   await visitOnce(page, user, "/elsewhere");
   const reads = watchReads(page);
   const lists = watchLists(page);
@@ -579,7 +555,7 @@ test("a capture during the early read shows where live signals are blocked too",
 }) => {
   const user = await newUser();
   const slug = await makeEndpoint(user, "unjoined");
-  await capture(slug, "/before");
+  await captureRequest(slug, "/before");
   await visitOnce(page, user, "/before");
   await page.routeWebSocket(/\/realtime\//, (socket) => void socket.close());
   const release = await holdEndpoints(page);
@@ -587,7 +563,7 @@ test("a capture during the early read shows where live signals are blocked too",
   const answered = page.waitForResponse((response) => response.url().includes(`/${slug}/requests`));
   await page.goto("/dashboard");
   await (await answered).finished();
-  await capture(slug, "/between");
+  await captureRequest(slug, "/between");
   release();
   await expect(row(page, "/between")).toBeVisible({ timeout: 15000 });
   await page.waitForTimeout(3500);
@@ -599,7 +575,7 @@ const remembered = (page: Page) => page.evaluate(() => localStorage.getItem("das
 test("signing out, here or in another tab, forgets the endpoint", async ({ page }) => {
   const user = await newUser();
   const slug = await makeEndpoint(user, "forgotten");
-  await capture(slug, "/remembered");
+  await captureRequest(slug, "/remembered");
   await visitOnce(page, user, "/remembered");
   expect(await remembered(page)).toBe(slug);
   const tab = await otherTab(page);
@@ -611,7 +587,7 @@ test("signing out, here or in another tab, forgets the endpoint", async ({ page 
 test("a session that ended while nobody looked is forgotten on the next page", async ({ page }) => {
   const user = await newUser();
   const slug = await makeEndpoint(user, "away");
-  await capture(slug, "/away");
+  await captureRequest(slug, "/away");
   await visitOnce(page, user, "/away");
   await page.context().clearCookies();
   await page.goto("/login");
@@ -621,7 +597,7 @@ test("a session that ended while nobody looked is forgotten on the next page", a
 test("an address that names no endpoint is never made into one of ours", async ({ page }) => {
   const user = await newUser();
   const slug = await makeEndpoint(user, "dots");
-  await capture(slug, "/dots");
+  await captureRequest(slug, "/dots");
   const asked: string[] = [];
   page.on("request", (request) => asked.push(new URL(request.url()).pathname));
   await signInTestUser(page, user, "/dashboard?endpoint=..");

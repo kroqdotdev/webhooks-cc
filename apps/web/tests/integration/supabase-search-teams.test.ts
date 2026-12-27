@@ -9,23 +9,15 @@
  * rows; rows on shared endpoints are bounded by the owner's cleanup instead.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
-import { countSearchRequestsForUser, searchRequestsForUser } from "@/lib/supabase/search";
+import { countRequests, searchRequests } from "./helpers/search";
+import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
+import { activateTeam, createTestTeam, shareEndpoint } from "./helpers/teams";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!SERVICE_ROLE_KEY) {
-  throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required for integration tests");
-}
-
-const admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 const ts = Date.now();
-const PASSWORD = "TestPassword123!";
 const OWNER_EMAIL = `test-search-team-owner-${ts}@webhooks-test.local`;
 const MEMBER_EMAIL = `test-search-team-member-${ts}@webhooks-test.local`;
 const OUTSIDER_EMAIL = `test-search-team-outsider-${ts}@webhooks-test.local`;
@@ -40,33 +32,7 @@ let sharedEndpointId: string;
 let privateSlug: string;
 
 async function createTestUser(email: string): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email,
-    password: PASSWORD,
-    email_confirm: true,
-    user_metadata: { full_name: email.split("@")[0] },
-  });
-  if (error) throw error;
-  return data.user!.id;
-}
-
-async function setTeamActive(active: boolean): Promise<void> {
-  const { error } = await admin
-    .from("teams")
-    .update(
-      active
-        ? {
-            subscription_status: "active",
-            seats: 2,
-            request_limit: 200_000,
-            requests_used: 0,
-            period_start: new Date().toISOString(),
-            period_end: new Date(Date.now() + 30 * 86_400_000).toISOString(),
-          }
-        : { subscription_status: null }
-    )
-    .eq("id", teamId);
-  if (error) throw error;
+  return createTestAccount(email, { name: email.split("@")[0] });
 }
 
 async function insertRequest(input: {
@@ -99,20 +65,8 @@ describe("Search across team-shared endpoints", () => {
     memberId = await createTestUser(MEMBER_EMAIL);
     outsiderId = await createTestUser(OUTSIDER_EMAIL);
 
-    const { data: team, error: teamError } = await admin
-      .from("teams")
-      .insert({ name: `Search Team ${ts}`, created_by: ownerId })
-      .select("id")
-      .single();
-    if (teamError) throw teamError;
-    teamId = team.id;
-
-    const { error: membersError } = await admin.from("team_members").insert([
-      { team_id: teamId, user_id: ownerId, role: "owner" },
-      { team_id: teamId, user_id: memberId, role: "member" },
-    ]);
-    if (membersError) throw membersError;
-    await setTeamActive(true);
+    teamId = await createTestTeam(ownerId, { members: [memberId] });
+    await activateTeam(teamId, 2);
 
     const shared = await createEndpointForUser({ userId: ownerId, name: "shared" });
     sharedSlug = shared.slug;
@@ -120,10 +74,7 @@ describe("Search across team-shared endpoints", () => {
     const priv = await createEndpointForUser({ userId: ownerId, name: "private" });
     privateSlug = priv.slug;
 
-    const { error: shareError } = await admin
-      .from("team_endpoints")
-      .insert({ team_id: teamId, endpoint_id: sharedEndpointId, shared_by: ownerId });
-    if (shareError) throw shareError;
+    await shareEndpoint(teamId, sharedEndpointId, ownerId);
 
     const now = Date.now();
     // Two team-billed rows on the shared endpoint, one of them older than the
@@ -186,27 +137,27 @@ describe("Search across team-shared endpoints", () => {
   });
 
   it("shows a member every row on the shared endpoint and nothing private", async () => {
-    const results = await searchRequestsForUser({ userId: memberId, plan: "free", q: MARKER });
+    const results = await searchRequests({ userId: memberId, plan: "free", q: MARKER });
     const paths = results.map((r) => r.path).sort();
 
     expect(paths).toEqual(["/shared/old", "/shared/owner-billed", "/shared/recent"]);
     expect(results.every((r) => r.slug === sharedSlug)).toBe(true);
 
-    const count = await countSearchRequestsForUser({ userId: memberId, plan: "free", q: MARKER });
+    const count = await countRequests({ userId: memberId, plan: "free", q: MARKER });
     expect(count).toBe(3);
   });
 
   it("honours the slug filter for a member", async () => {
-    const shared = await searchRequestsForUser({ userId: memberId, slug: sharedSlug, q: MARKER });
+    const shared = await searchRequests({ userId: memberId, slug: sharedSlug, q: MARKER });
     expect(shared).toHaveLength(3);
 
-    const priv = await searchRequestsForUser({ userId: memberId, slug: privateSlug, q: MARKER });
+    const priv = await searchRequests({ userId: memberId, slug: privateSlug, q: MARKER });
     expect(priv).toEqual([]);
-    expect(await countSearchRequestsForUser({ userId: memberId, slug: privateSlug })).toBe(0);
+    expect(await countRequests({ userId: memberId, slug: privateSlug })).toBe(0);
   });
 
   it("keeps the owner's own view unchanged, including the free retention carve-out", async () => {
-    const results = await searchRequestsForUser({ userId: ownerId, plan: "free", q: MARKER });
+    const results = await searchRequests({ userId: ownerId, plan: "free", q: MARKER });
     const paths = results.map((r) => r.path).sort();
 
     // Team-billed rows survive the 7-day window; the owner-billed rows are recent anyway.
@@ -216,12 +167,12 @@ describe("Search across team-shared endpoints", () => {
       "/shared/owner-billed",
       "/shared/recent",
     ]);
-    expect(await countSearchRequestsForUser({ userId: ownerId, plan: "free", q: MARKER })).toBe(4);
+    expect(await countRequests({ userId: ownerId, plan: "free", q: MARKER })).toBe(4);
   });
 
   it("applies the endpoint owner's retention to shared rows, not the searcher's plan", async () => {
     // A Pro member still does not see the free owner's expired owner-billed row.
-    const asPro = await searchRequestsForUser({ userId: memberId, plan: "pro", q: MARKER });
+    const asPro = await searchRequests({ userId: memberId, plan: "pro", q: MARKER });
     expect(asPro.map((r) => r.path)).not.toContain("/shared/owner-billed-expired");
     expect(asPro).toHaveLength(3);
 
@@ -244,8 +195,8 @@ describe("Search across team-shared endpoints", () => {
       path: "/shared/owner-billed-expired",
       receivedAt: Date.now() - 10 * 86_400_000,
     });
-    const results = await searchRequestsForUser({ userId: memberId, plan: "free", q: MARKER });
-    const count = await countSearchRequestsForUser({ userId: memberId, q: MARKER });
+    const results = await searchRequests({ userId: memberId, plan: "free", q: MARKER });
+    const count = await countRequests({ userId: memberId, q: MARKER });
     // Back to free without the 7-day grace a real downgrade keeps (00067).
     const { error: resetError } = await admin
       .from("users")
@@ -263,20 +214,20 @@ describe("Search across team-shared endpoints", () => {
   });
 
   it("shows a non-member nothing", async () => {
-    expect(await searchRequestsForUser({ userId: outsiderId, q: MARKER })).toEqual([]);
-    expect(await countSearchRequestsForUser({ userId: outsiderId, q: MARKER })).toBe(0);
+    expect(await searchRequests({ userId: outsiderId, q: MARKER })).toEqual([]);
+    expect(await countRequests({ userId: outsiderId, q: MARKER })).toBe(0);
   });
 
   it("hides shared rows from the member while the team is suspended", async () => {
-    await setTeamActive(false);
+    await admin.from("teams").update({ subscription_status: null }).eq("id", teamId);
     try {
-      expect(await searchRequestsForUser({ userId: memberId, q: MARKER })).toEqual([]);
-      expect(await countSearchRequestsForUser({ userId: memberId, q: MARKER })).toBe(0);
+      expect(await searchRequests({ userId: memberId, q: MARKER })).toEqual([]);
+      expect(await countRequests({ userId: memberId, q: MARKER })).toBe(0);
     } finally {
-      await setTeamActive(true);
+      await activateTeam(teamId, 2);
     }
 
-    expect(await countSearchRequestsForUser({ userId: memberId, q: MARKER })).toBe(3);
+    expect(await countRequests({ userId: memberId, q: MARKER })).toBe(3);
   });
 
   it("hides shared rows once the share is removed", async () => {
@@ -287,7 +238,7 @@ describe("Search across team-shared endpoints", () => {
       .eq("endpoint_id", sharedEndpointId);
     if (error) throw error;
 
-    expect(await countSearchRequestsForUser({ userId: memberId, q: MARKER })).toBe(0);
-    expect(await countSearchRequestsForUser({ userId: ownerId, q: MARKER })).toBe(4);
+    expect(await countRequests({ userId: memberId, q: MARKER })).toBe(0);
+    expect(await countRequests({ userId: ownerId, q: MARKER })).toBe(4);
   });
 });

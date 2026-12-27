@@ -2,7 +2,6 @@ import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { verifyStandardWebhookSignature } from "@webhooks-cc/sdk";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { createEndpointForUser, updateEndpointBySlugForUser } from "@/lib/supabase/endpoints";
 import {
   createDestination,
@@ -14,6 +13,10 @@ import {
 import { queueDestinationRedelivery } from "@/lib/supabase/forwarding";
 import { saveGoogleConnection } from "@/lib/supabase/google-connections";
 import { runForwardingBatch } from "@/lib/forwarding/worker";
+import { adminClient } from "./helpers/clients";
+import { createTestAccount, signIn } from "./helpers/accounts";
+import { captureWebhook } from "./helpers/capture";
+import { deleteForwardingEndpoints, deliveries } from "./helpers/forwarding";
 
 /**
  * Destinations (migration 00063) against the local database and a local
@@ -23,13 +26,7 @@ import { runForwardingBatch } from "@/lib/forwarding/worker";
  * worker; the assertions hold whichever process sends.
  */
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
-
-const admin = createClient(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 let userId: string;
 const endpointIds: string[] = [];
@@ -39,13 +36,7 @@ const failing = new Set<string>();
 const received: { url: string; headers: IncomingHttpHeaders; body: string }[] = [];
 
 beforeAll(async () => {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-destinations-${Date.now()}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  userId = data.user!.id;
+  userId = await createTestAccount(`test-destinations-${Date.now()}@webhooks-test.local`);
   server = createServer((req, res) => {
     let body = "";
     req.on("data", (chunk) => (body += chunk));
@@ -64,12 +55,7 @@ beforeAll(async () => {
 afterAll(async () => {
   server?.closeAllConnections();
   server?.close();
-  for (const id of endpointIds) {
-    await admin.from("endpoint_destinations").update({ enabled: false }).eq("endpoint_id", id);
-    await admin.from("requests").delete().eq("endpoint_id", id);
-    await admin.from("endpoints").update({ request_count: 0 }).eq("id", id);
-    await admin.from("endpoints").delete().eq("id", id);
-  }
+  await deleteForwardingEndpoints(endpointIds);
   if (userId) await admin.auth.admin.deleteUser(userId);
 });
 
@@ -80,32 +66,8 @@ async function endpoint() {
 }
 
 async function capture(slug: string, body: unknown) {
-  const { data, error } = await admin.rpc("capture_webhook", {
-    p_slug: slug,
-    p_method: "POST",
-    p_path: "/events",
-    p_headers: { "content-type": "application/json" },
-    p_body: JSON.stringify(body),
-    p_query_params: {},
-    p_content_type: "application/json",
-    p_ip: "192.0.2.10",
-    p_received_at: new Date().toISOString(),
-    p_body_raw: null,
-  });
-  if (error) throw error;
-  return (data as { request_id: string }).request_id;
-}
-
-async function deliveries(endpointId: string) {
-  const { data, error } = await admin
-    .from("email_deliveries")
-    .select(
-      "id, request_id, destination_id, status, attempts, last_error, next_attempt_at, bypass_filter"
-    )
-    .eq("endpoint_id", endpointId)
-    .order("created_at");
-  if (error) throw error;
-  return data;
+  return (await captureWebhook(slug, { p_path: "/events", p_body: JSON.stringify(body) }))
+    .request_id;
 }
 
 /** Runs the worker until no delivery of the endpoint is due and untried. */
@@ -425,17 +387,7 @@ describe("destinations through the API: formats and their configs", () => {
       );
     }
     const { data } = await admin.auth.admin.getUserById(userId);
-    const anon = createClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL ?? process.env.SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? process.env.SUPABASE_ANON_KEY!,
-      { auth: { autoRefreshToken: false, persistSession: false } }
-    );
-    const { data: session, error } = await anon.auth.signInWithPassword({
-      email: data.user!.email!,
-      password: "TestPassword123!",
-    });
-    if (error) throw error;
-    token = session.session!.access_token;
+    token = await signIn(data.user!.email!);
   });
 
   function call(method: "POST" | "PATCH", path: string, body: unknown) {
@@ -445,6 +397,19 @@ describe("destinations through the API: formats and their configs", () => {
       body: JSON.stringify(body),
     });
   }
+
+  const sheetsDestination = (endpointId: string, role?: "forward" | "notify") =>
+    createDestination(
+      endpointId,
+      {
+        url: `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
+        format: "sheets",
+        email: true,
+        http: false,
+        config: sheetsConfig,
+      },
+      role
+    );
 
   async function row(id: string) {
     const { data, error } = await admin
@@ -458,13 +423,7 @@ describe("destinations through the API: formats and their configs", () => {
 
   it("moves a Sheets destination to json only with a url, and clears its config", async () => {
     const e = await endpoint();
-    const sheets = await createDestination(e.id, {
-      url: `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
-      format: "sheets",
-      email: true,
-      http: false,
-      config: sheetsConfig,
-    });
+    const sheets = await sheetsDestination(e.id);
     const path = `/endpoints/${e.slug}/destinations/${sheets.id}`;
 
     const refused = await call("PATCH", path, { format: "json" });
@@ -577,13 +536,7 @@ describe("destinations through the API: formats and their configs", () => {
       .eq("id", userId);
     try {
       const e = await endpoint();
-      const sheets = await createDestination(e.id, {
-        url: `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
-        format: "sheets",
-        email: true,
-        http: false,
-        config: sheetsConfig,
-      });
+      const sheets = await sheetsDestination(e.id);
       const path = `/endpoints/${e.slug}/destinations/${sheets.id}`;
       const dropConfig = {
         protocol: "sftp",
@@ -622,17 +575,7 @@ describe("destinations through the API: formats and their configs", () => {
     const e = await endpoint();
     // An old forward row turned into a Sheets destination before roles were
     // given up on the change (written straight to the table).
-    const sheets = await createDestination(
-      e.id,
-      {
-        url: `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
-        format: "sheets",
-        email: true,
-        http: false,
-        config: sheetsConfig,
-      },
-      "forward"
-    );
+    const sheets = await sheetsDestination(e.id, "forward");
     const before = await updateEndpointBySlugForUser({ userId, slug: e.slug, name: "Legacy" });
     expect(before).toMatchObject({ forwardEnabled: false, forwardUrl: null });
 
@@ -663,6 +606,19 @@ describe("destinations through the API: formats and their configs", () => {
       format: "json",
       role: "forward",
     });
+    // Clearing it could mean either of two URLs: refused, and nothing changes.
+    const other = await createDestination(e.id, { url: `${base}/other` });
+    const clear = { forwardEnabled: false, forwardUrl: null };
+    const both = await listDestinations(e.id);
+    expect((await call("PATCH", `/endpoints/${e.slug}`, clear)).status).toBe(409);
+    expect(await listDestinations(e.id)).toEqual(both);
+    // With one it removes that one, and again changes nothing.
+    await deleteDestination(e.id, other.id);
+    for (let i = 0; i < 2; i++) {
+      const cleared = await call("PATCH", `/endpoints/${e.slug}`, clear);
+      expect(await cleared.json()).toMatchObject(clear);
+      expect((await listDestinations(e.id)).map((d) => d.id)).toEqual([sheets.id]);
+    }
   });
 
   it("moves the forward role off a destination that becomes a Sheets one, for good", async () => {
@@ -712,17 +668,7 @@ describe("destinations through the API: formats and their configs", () => {
 
   it("keeps notificationUrl off a Sheets destination", async () => {
     const e = await endpoint();
-    const sheets = await createDestination(
-      e.id,
-      {
-        url: `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
-        format: "sheets",
-        email: true,
-        http: false,
-        config: sheetsConfig,
-      },
-      "notify"
-    );
+    const sheets = await sheetsDestination(e.id, "notify");
     const before = await updateEndpointBySlugForUser({ userId, slug: e.slug, name: "Notify" });
     expect(before?.notificationUrl).toBeNull();
 

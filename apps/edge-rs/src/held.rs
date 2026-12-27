@@ -48,6 +48,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::io;
+use std::os::fd::{AsRawFd, BorrowedFd, RawFd};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -55,7 +56,7 @@ use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use futures::task::AtomicWaker;
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::io::{AsyncRead, AsyncWrite, Interest, ReadBuf};
 use tokio::time::{Instant, Sleep};
 
 /// Answers held up at once, by default: at about 0.65 MiB each, some
@@ -367,9 +368,37 @@ pub struct Conn {
     /// The account whose answer it is sending (main.rs, front_door): its
     /// place, if it falls behind, counts to that account.
     account: Mutex<Option<Account>>,
+    /// Its socket, for [`Conn::hung_up`].
+    fd: Option<RawFd>,
 }
 
 impl Conn {
+    pub fn of(stream: &tokio::net::TcpStream) -> Self {
+        Self {
+            fd: Some(stream.as_raw_fd()),
+            ..Self::default()
+        }
+    }
+
+    /// Resolves when the visitor hangs up, for a request on it that is not
+    /// read to its end: hyper reads no further than the start of a body
+    /// then, and only notices once it does. Not seen behind more of a body
+    /// than the kernel takes in, since the end comes after that. Called by
+    /// the request being served, whose connection stays open meanwhile.
+    pub async fn hung_up(&self) {
+        let watched = self.fd.and_then(|fd| {
+            // SAFETY: the socket is open, since it is being served.
+            let socket = unsafe { BorrowedFd::borrow_raw(fd) };
+            let own = socket.try_clone_to_owned().ok()?;
+            tokio::net::TcpStream::from_std(own.into()).ok()
+        });
+        match watched {
+            // Asks for the close alone: a body that arrived is no news.
+            Some(socket) => drop(socket.ready(Interest::PRIORITY).await),
+            None => std::future::pending().await,
+        }
+    }
+
     /// It serves a visitor's request, the edge's own page until the front
     /// door says whose (`serves`).
     pub fn serves_visitors(&self) {

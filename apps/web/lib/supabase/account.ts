@@ -3,7 +3,7 @@ import { recordRefund } from "@/lib/billing/refunds";
 import { livePlanSubscriptions } from "./billing";
 import { revokeAllAddons } from "./capacity-billing";
 import { closeRunsWithoutAccess } from "@/lib/tunnels/access";
-import { stopSharesUnderTeamNames } from "@/lib/tunnels/names";
+import { removeDomainsOf, stopSharesUnderTeamNames } from "@/lib/tunnels/names";
 import { revokePlanSubscription } from "./team-billing";
 
 /**
@@ -139,6 +139,8 @@ export async function deleteAccountForUser(userId: string): Promise<void> {
       });
     }
   }
+
+  await removeDomainsOf({ userId });
 
   // 3. Teams this account created go with it, and their preview names with
   // them: previews under those names stop first. (Names this account kept in

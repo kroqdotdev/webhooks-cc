@@ -6,6 +6,7 @@ import {
   admin,
   type TestUser,
 } from "./helpers/auth";
+import { captureRequest, createEndpoint } from "./helpers/seed";
 
 /**
  * While an endpoint's requests load, the dashboard shows a skeleton, never
@@ -19,25 +20,8 @@ let endpointSlug: string;
 
 test.beforeAll(async () => {
   testUser = await createTestUser();
-  const { data, error } = await admin
-    .from("endpoints")
-    .insert({ slug: `e2e-load-${Date.now()}`, name: "Loading E2E", user_id: testUser.id })
-    .select("slug")
-    .single();
-  if (error) throw error;
-  endpointSlug = data.slug;
-  const { error: captureError } = await admin.rpc("capture_webhook", {
-    p_slug: endpointSlug,
-    p_method: "POST",
-    p_path: "/orders",
-    p_headers: { "content-type": "application/json" },
-    p_body: '{"id":1}',
-    p_query_params: {},
-    p_content_type: "application/json",
-    p_ip: "192.0.2.10",
-    p_received_at: new Date().toISOString(),
-  });
-  if (captureError) throw captureError;
+  ({ slug: endpointSlug } = await createEndpoint(testUser.id, "e2e-load", "Loading E2E"));
+  await captureRequest(endpointSlug, "/orders");
 });
 
 test.afterAll(async () => {
@@ -74,6 +58,14 @@ test("coming back to the dashboard waits for the requests instead of showing the
   await expect(page.getByText("Waiting for the first request")).toBeHidden();
 });
 
+async function endpointCount(userId: string) {
+  const { count } = await admin
+    .from("endpoints")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", userId);
+  return count;
+}
+
 test("an endpoint list that cannot be read says so, and creates no endpoint", async ({ page }) => {
   // A new account without endpoints: an empty list would create its first one.
   const fresh = await createTestUser();
@@ -99,14 +91,7 @@ test("an endpoint list that cannot be read says so, and creates no endpoint", as
     });
     // Nothing to switch to: the header shows no switcher.
     await expect(page.getByRole("combobox", { name: "Endpoint" })).toHaveCount(0);
-    const count = async () =>
-      (
-        await admin
-          .from("endpoints")
-          .select("id", { count: "exact", head: true })
-          .eq("user_id", fresh.id)
-      ).count;
-    expect(await count()).toBe(0);
+    expect(await endpointCount(fresh.id)).toBe(0);
 
     // Trying again reads the (empty) list, and only then is the first endpoint made.
     refusing = false;
@@ -114,7 +99,7 @@ test("an endpoint list that cannot be read says so, and creates no endpoint", as
     await expect(page.getByRole("combobox", { name: "Endpoint" })).toBeVisible({
       timeout: 15000,
     });
-    await expect.poll(count, { timeout: 15000 }).toBe(1);
+    await expect.poll(() => endpointCount(fresh.id), { timeout: 15000 }).toBe(1);
   } finally {
     await deleteTestUser(fresh.id);
   }
@@ -145,21 +130,14 @@ test("a first endpoint made while the list cannot be read is not made twice", as
     await expect(
       page.getByText("Your first endpoint is ready, but the list could not be loaded.")
     ).toBeVisible({ timeout: 15000 });
-    const count = async () =>
-      (
-        await admin
-          .from("endpoints")
-          .select("id", { count: "exact", head: true })
-          .eq("user_id", fresh.id)
-      ).count;
-    expect(await count()).toBe(1);
+    expect(await endpointCount(fresh.id)).toBe(1);
 
     refusing = false;
     await page.getByRole("button", { name: "Try again" }).click();
     await expect(page.getByRole("combobox", { name: "Endpoint" })).toBeVisible({
       timeout: 15000,
     });
-    expect(await count()).toBe(1);
+    expect(await endpointCount(fresh.id)).toBe(1);
   } finally {
     await deleteTestUser(fresh.id);
   }
@@ -197,11 +175,7 @@ test("a first endpoint that could not be made is made when the person tries agai
     });
     // The refused attempt and the one the retry made: no third.
     expect(posts).toBe(2);
-    const { count } = await admin
-      .from("endpoints")
-      .select("id", { count: "exact", head: true })
-      .eq("user_id", fresh.id);
-    expect(count).toBe(1);
+    expect(await endpointCount(fresh.id)).toBe(1);
   } finally {
     await deleteTestUser(fresh.id);
   }

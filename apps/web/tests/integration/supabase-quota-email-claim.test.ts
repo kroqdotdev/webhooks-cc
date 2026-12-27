@@ -1,18 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
+import { adminClient, anonClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
+import { activateTeam, createTestTeam, shareEndpoint } from "./helpers/teams";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-
-if (!SERVICE_ROLE_KEY) {
-  throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required for integration tests");
-}
-
-const admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 const ts = Date.now();
 const DAY_MS = 24 * 60 * 60_000;
@@ -42,14 +34,9 @@ const PRO_PERIOD_START = ago(10 * DAY_MS);
 
 /** A user with one owned endpoint, then the given account state. */
 async function createAccount(label: string, state: Record<string, unknown>): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-quota-claim-${label}-${ts}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
+  const userId = await createTestAccount(`test-quota-claim-${label}-${ts}@webhooks-test.local`, {
+    track: createdUserIds,
   });
-  if (error) throw error;
-  const userId = data.user!.id;
-  createdUserIds.push(userId);
 
   const endpoint = await createEndpointForUser({ userId, name: "quota claim endpoint" });
   createdEndpointIds.push(endpoint.id);
@@ -83,36 +70,6 @@ function proCapped(extra: Record<string, unknown> = {}) {
     period_end: new Date(Date.now() + 20 * DAY_MS).toISOString(),
     ...extra,
   };
-}
-
-/** Shares the user's endpoint into a new subscribed team owned by them. */
-async function billToTeam(userId: string, label: string) {
-  const { data, error } = await admin.rpc("create_team_with_owner", {
-    p_user_id: userId,
-    p_name: `QuotaClaim ${label} ${ts}`,
-  });
-  if (error) throw error;
-  const teamId = (data as { id: string }).id;
-  createdTeamIds.push(teamId);
-
-  const { error: activateError } = await admin
-    .from("teams")
-    .update({
-      subscription_status: "active",
-      seats: 1,
-      request_limit: 100_000,
-      requests_used: 0,
-      period_start: new Date().toISOString(),
-      period_end: new Date(Date.now() + 30 * DAY_MS).toISOString(),
-      polar_subscription_id: `sub_quota_claim_${label}_${ts}`,
-    })
-    .eq("id", teamId);
-  if (activateError) throw activateError;
-
-  const { error: shareError } = await admin
-    .from("team_endpoints")
-    .insert({ team_id: teamId, endpoint_id: endpointOf.get(userId), shared_by: userId });
-  if (shareError) throw shareError;
 }
 
 async function claimAll(): Promise<Map<string, ClaimedUser>> {
@@ -219,7 +176,9 @@ describe("claim_quota_exhausted_users", () => {
       proCapped({ period_start: null, quota_email_sent_at: ago(3 * DAY_MS) })
     );
     ids.proTeamBilledOnly = await createAccount("pro-team-billed", proCapped());
-    await billToTeam(ids.proTeamBilledOnly, "team-billed");
+    const teamId = await createTestTeam(ids.proTeamBilledOnly, { track: createdTeamIds });
+    await activateTeam(teamId, 1);
+    await shareEndpoint(teamId, endpointOf.get(ids.proTeamBilledOnly)!, ids.proTeamBilledOnly);
     // Free, so the per-minute reset job (which renews Pro periods that have
     // ended) cannot reset it before the claim and make the check vacuous.
     ids.periodOver = await createAccount(
@@ -336,12 +295,8 @@ describe("claim_quota_exhausted_users", () => {
 });
 
 describe("claim_quota_exhausted_users access", () => {
-  const anonKey = process.env.SUPABASE_ANON_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-
-  it.skipIf(!anonKey)("is not callable by anon clients", async () => {
-    const anon = createClient(SUPABASE_URL, anonKey!, {
-      auth: { autoRefreshToken: false, persistSession: false },
-    });
+  it("is not callable by anon clients", async () => {
+    const anon = anonClient();
     const { error } = await anon.rpc("claim_quota_exhausted_users", { p_limit: 1 });
     expect(error).not.toBeNull();
   });

@@ -768,6 +768,9 @@ fn name_notes(name: &TunnelName) -> String {
     if name.password {
         notes.push("password".to_string());
     }
+    if let Some(domain) = &name.domain {
+        notes.push(sanitize_line(domain));
+    }
     if !name.mine
         && let Some(by) = &name.reserved_by
     {
@@ -871,6 +874,51 @@ pub async fn password(client: &ApiClient, name: &str, clear: bool, json: bool) -
             green("✓"),
             bold(&sanitize_line(name))
         );
+    }
+    Ok(())
+}
+
+/// `whk names domain <name> <domain>`, or `--clear` (`None`): one's own
+/// domain on every share under the name.
+pub async fn domain(
+    client: &ApiClient,
+    name: &str,
+    domain: Option<&str>,
+    json: bool,
+) -> Result<()> {
+    let Some(domain) = domain else {
+        client.clear_name_domain(name).await?;
+        if json {
+            crate::outln!("{}", serde_json::json!({ "name": name, "domain": null }));
+        } else {
+            crate::outln!(
+                "{} {} has no domain of its own now.",
+                green("✓"),
+                bold(&sanitize_line(name))
+            );
+        }
+        return Ok(());
+    };
+    let set = client.set_name_domain(name, domain).await?;
+    if json {
+        crate::outln!("{}", serde_json::to_string_pretty(&set)?);
+        return Ok(());
+    }
+    let at = bold(&sanitize_line(&set.domain));
+    match set.status.as_str() {
+        "active" => crate::outln!(
+            "{} Shares under {} show at https://{at}",
+            green("✓"),
+            bold(&sanitize_line(name))
+        ),
+        "dns" => {
+            crate::outln!("  Add this DNS record, then run the command again:");
+            crate::outln!("  {at}  CNAME  {}", bold(&sanitize_line(&set.cname)));
+            crate::outln!("  {}", dim("On Cloudflare, set it to DNS only."));
+        }
+        _ => crate::outln!(
+            "  The record for {at} is in place. Its certificate takes about a minute; run the command again."
+        ),
     }
     Ok(())
 }

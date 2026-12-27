@@ -1,0 +1,6 @@
+{
+  "title": "Large dev servers load through a share",
+  "items": [
+    "A dev server such as Vite that sends every source file as its own request now loads through whk share, even with 1,000 modules, and loads again when you reload it straight away"
+  ]
+}

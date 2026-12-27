@@ -64,17 +64,16 @@ fn main() {
 }
 
 async fn run() {
-    // Load config
-    let config = Config::from_env();
-
-    // Initialize tracing: stdout, a rotating log file, and PostHog when set
-    let log_level = if config.debug { "debug" } else { "info" };
+    // Initialize tracing first, so warnings about the config are logged:
+    // stdout, a rotating log file, and PostHog when set
+    let debug = std::env::var("RECEIVER_DEBUG").is_ok_and(|v| !v.is_empty());
+    let log_level = if debug { "debug" } else { "info" };
     let env_filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| format!("webhooks_receiver={log_level},tower_http={log_level}").into());
 
-    let log_dir = std::path::Path::new(&config.log_dir);
-    std::fs::create_dir_all(log_dir).expect("failed to create log directory");
-    let file_appender = tracing_appender::rolling::daily(log_dir, "receiver.log");
+    let log_dir = std::env::var("RECEIVER_LOG_DIR").unwrap_or_else(|_| "logs".into());
+    std::fs::create_dir_all(&log_dir).expect("failed to create log directory");
+    let file_appender = tracing_appender::rolling::daily(&log_dir, "receiver.log");
 
     use tracing_subscriber::layer::SubscriberExt;
     use tracing_subscriber::util::SubscriberInitExt;
@@ -91,9 +90,10 @@ async fn run() {
         .with(posthog::layer())
         .init();
 
+    let config = Config::from_env();
+
     metrics::spawn_reporter(std::time::Duration::from_secs(60));
 
-    // Connect to Postgres
     // acquire_timeout bounds how long a capture waits for a pooled connection
     // (sqlx default is 30s). A stalled DB then surfaces as PoolTimedOut, which
     // the webhook handler maps to 503 + Retry-After instead of a false 200.
@@ -115,7 +115,6 @@ async fn run() {
         "connected to Postgres"
     );
 
-    // Build app state
     let state = AppState {
         pool,
         config: config.clone(),
@@ -199,13 +198,11 @@ async fn run() {
         )
         .with_state(state);
 
-    // Start server
     let addr = ([0, 0, 0, 0], config.port).into();
     let listener = serve::listen(addr).expect("failed to bind address");
 
     tracing::info!(port = config.port, "webhook receiver starting");
 
-    // Serve with graceful shutdown
     serve::serve(listener, app, shutdown_signal()).await;
 
     if let Some(handle) = mail_server
@@ -220,16 +217,12 @@ async fn shutdown_signal() {
         signal::ctrl_c().await.expect("failed to listen for ctrl+c");
     };
 
-    #[cfg(unix)]
     let terminate = async {
         signal::unix::signal(signal::unix::SignalKind::terminate())
             .expect("failed to listen for SIGTERM")
             .recv()
             .await;
     };
-
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
 
     tokio::select! {
         _ = ctrl_c => {}

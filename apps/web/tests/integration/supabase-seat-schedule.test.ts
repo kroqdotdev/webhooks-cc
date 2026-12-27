@@ -1,6 +1,8 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { applyTeamPolarWebhookEvent } from "@/lib/supabase/team-billing";
+import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
+import { activateTeam, createTestTeam } from "./helpers/teams";
 
 // Subscription webhooks re-read the subscription from Polar to mirror its
 // pending seat change; this stands in for Polar's current state.
@@ -26,17 +28,7 @@ afterEach(() => {
   polarState.pendingSeats = null;
 });
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-
-if (!SERVICE_ROLE_KEY) {
-  throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required for integration tests");
-}
-
-const admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 const ts = Date.now();
 const createdUserIds: string[] = [];
@@ -44,14 +36,9 @@ let teamId: string;
 let ownerId: string;
 
 async function createTestUser(label: string): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-seat-schedule-${label}-${ts}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
+  return createTestAccount(`test-seat-schedule-${label}-${ts}@webhooks-test.local`, {
+    track: createdUserIds,
   });
-  if (error) throw error;
-  createdUserIds.push(data.user!.id);
-  return data.user!.id;
 }
 
 async function inviteAndAccept(label: string): Promise<string> {
@@ -99,25 +86,8 @@ async function team() {
 
 beforeAll(async () => {
   ownerId = await createTestUser("owner");
-  const { data, error } = await admin.rpc("create_team_with_owner", {
-    p_user_id: ownerId,
-    p_name: `Seat Schedule ${ts}`,
-  });
-  if (error) throw error;
-  teamId = (data as { id: string }).id;
-
-  const { error: activateError } = await admin
-    .from("teams")
-    .update({
-      subscription_status: "active",
-      seats: 4,
-      request_limit: 400_000,
-      period_start: new Date().toISOString(),
-      period_end: new Date(Date.now() + 30 * 86_400_000).toISOString(),
-      polar_subscription_id: `sub_seat_schedule_${ts}`,
-    })
-    .eq("id", teamId);
-  if (activateError) throw activateError;
+  teamId = await createTestTeam(ownerId);
+  await activateTeam(teamId, 4, { polar_subscription_id: `sub_seat_schedule_${ts}` });
 });
 
 afterAll(async () => {

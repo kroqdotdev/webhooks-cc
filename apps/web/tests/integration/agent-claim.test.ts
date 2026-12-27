@@ -11,10 +11,8 @@
  * wait between polls.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import * as jose from "jose";
 import {
-  adminClient,
   APP,
   bearer,
   cleanupRegistrations,
@@ -27,12 +25,14 @@ import {
   sandboxAgent,
   type AgentRoutes,
 } from "./agent-helpers";
+import { adminClient } from "./helpers/clients";
+import { createTestAccount, signIn } from "./helpers/accounts";
+import { captureWebhook } from "./helpers/capture";
 
 configureAgentEnv();
 
 const admin = adminClient();
 const RUN = Date.now();
-const PASSWORD = "TestPassword123!";
 const CLAIM_GRANT = "urn:workos:agent-auth:grant-type:claim";
 
 type Handler = (request: Request) => Promise<Response>;
@@ -53,21 +53,8 @@ let bob: Human;
 
 async function human(label: string): Promise<Human> {
   const email = `agent-claim-${label}-${RUN}@webhooks-test.local`;
-  const { data, error } = await admin.auth.admin.createUser({
-    email,
-    password: PASSWORD,
-    email_confirm: true,
-  });
-  if (error) throw error;
-  const anon = createClient(process.env.SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-  const { data: signIn, error: signInError } = await anon.auth.signInWithPassword({
-    email,
-    password: PASSWORD,
-  });
-  if (signInError) throw signInError;
-  const result = { id: data.user!.id, email, session: signIn.session!.access_token };
+  const userId = await createTestAccount(email);
+  const result = { id: userId, email, session: await signIn(email) };
   humans.push(result);
   return result;
 }
@@ -156,19 +143,7 @@ describe("agent claim ceremony", () => {
     const endpoint = await (
       await routes.sandboxCreate(bearer("POST", "/api/agent/sandbox/endpoints", agent.token, {}))
     ).json();
-    for (const path of ["/one", "/two"]) {
-      await admin.rpc("capture_webhook", {
-        p_slug: endpoint.slug,
-        p_method: "POST",
-        p_path: path,
-        p_headers: {},
-        p_body: "{}",
-        p_query_params: {},
-        p_content_type: "application/json",
-        p_ip: "203.0.113.4",
-        p_received_at: new Date().toISOString(),
-      });
-    }
+    for (const path of ["/one", "/two"]) await captureWebhook(endpoint.slug, { p_path: path });
     const claimToken = agent.claimToken;
 
     // 4a. The agent starts an attempt naming Alice.

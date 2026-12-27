@@ -1,7 +1,9 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { createClient } from "@supabase/supabase-js";
+import { adminClient } from "./helpers/clients";
+import { createApiKey, createTestAccount } from "./helpers/accounts";
+import { callOps, type OpsCall, type OpsHandler } from "./helpers/staff";
 
 /*
  * Reports of shared previews and what staff do about them: the public report
@@ -19,31 +21,17 @@ process.env.SHARE_PREVIEW_ORIGIN = "http://sharehooks.localhost:4000";
 delete process.env.TURNSTILE_SITE_KEY;
 delete process.env.TURNSTILE_SECRET_KEY;
 
-vi.mock("@/lib/staff", async (importOriginal) => {
-  const real = await importOriginal<typeof import("@/lib/staff")>();
-  return {
-    ...real,
-    authenticateStaffRequest: async (request: Request) => {
-      const id = request.headers.get("x-test-staff");
-      return id
-        ? { success: true, userId: id }
-        : { success: false, response: Response.json({ error: "Not found" }, { status: 404 }) };
-    },
-  };
-});
+vi.mock("@/lib/staff", async (importOriginal) =>
+  (await import("./helpers/staff")).admitTestStaff(importOriginal)
+);
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const admin = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
-type Handler = (r: Request, c: { params: Promise<Record<string, string>> }) => Promise<Response>;
-type Route = { POST?: Handler; GET?: Handler; DELETE?: Handler };
+type Route = { POST?: OpsHandler; GET?: OpsHandler; DELETE?: OpsHandler };
 
 let edgeCalls: { path: string; body: unknown }[] = [];
 let fakeEdge: Server;
 let routes: Record<string, Route>;
-let hashApiKey: (key: string) => string;
 let lastMessage: (email: string) => { subject: string; text: string } | null;
 
 const ts = Date.now();
@@ -54,28 +42,8 @@ let staffId: string;
 async function createUser(fields: Record<string, unknown> = {}) {
   counter += 1;
   const email = `test-tunnels-abuse-${counter}-${ts}@webhooks-test.local`;
-  const { data, error } = await admin.auth.admin.createUser({
-    email,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  const id = data.user!.id;
-  createdUserIds.push(id);
-  if (Object.keys(fields).length > 0) {
-    const { error: updateError } = await admin.from("users").update(fields).eq("id", id);
-    if (updateError) throw updateError;
-  }
-  const key = `whcc_abuse_${ts}_${counter}_${Math.random().toString(36).slice(2, 10)}`;
-  const { error: keyError } = await admin.from("api_keys").insert({
-    user_id: id,
-    key_hash: hashApiKey(key),
-    key_prefix: key.slice(0, 12),
-    name: "abuse test key",
-    expires_at: new Date(Date.now() + 3_600_000).toISOString(),
-  });
-  if (keyError) throw keyError;
-  return { id, key, email };
+  const id = await createTestAccount(email, { track: createdUserIds, fields });
+  return { id, key: (await createApiKey(id)).raw, email };
 }
 
 async function open(key: string, extra: Record<string, unknown> = {}) {
@@ -113,30 +81,8 @@ async function report(body: Record<string, unknown>, ip?: string) {
   return { status: res.status, body: (await res.json()) as Record<string, unknown> };
 }
 
-async function ops(
-  route: string,
-  method: "GET" | "POST" | "DELETE",
-  opts: {
-    body?: unknown;
-    params?: Record<string, string>;
-    url?: string;
-    staff?: string | null;
-  } = {}
-) {
-  const staff = opts.staff === undefined ? staffId : opts.staff;
-  const res = await routes[route][method]!(
-    new Request(opts.url ?? `http://localhost/api/ops/sharing`, {
-      method,
-      headers: {
-        "content-type": "application/json",
-        ...(staff ? { "x-test-staff": staff } : {}),
-      },
-      body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
-    }),
-    { params: Promise.resolve(opts.params ?? {}) }
-  );
-  return { status: res.status, body: (await res.json()) as Record<string, unknown> };
-}
+const ops = (route: string, method: "GET" | "POST" | "DELETE", opts: OpsCall = {}) =>
+  callOps(routes[route][method]!, method, { staff: staffId, ...opts });
 
 async function shareRow(id: string) {
   const { data, error } = await admin.from("tunnel_shares").select("*").eq("id", id).single();
@@ -184,7 +130,6 @@ beforeAll(async () => {
   await new Promise<void>((resolve) => fakeEdge.listen(0, "127.0.0.1", resolve));
   process.env.EDGE_URL = `http://127.0.0.1:${(fakeEdge.address() as AddressInfo).port}`;
 
-  ({ hashApiKey } = await import("@/lib/supabase/api-keys"));
   ({ getLastMessageForEmail: lastMessage } = await import("@/lib/email/dev-transport"));
   routes = {
     open: await import("@/app/api/edge/open/route"),
