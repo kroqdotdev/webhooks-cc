@@ -1,13 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ExternalLink, Plus, Trash2 } from "lucide-react";
+import { ExternalLink } from "lucide-react";
 import type { Condition } from "@webhooks-cc/sdk";
 import { useAuth } from "@/components/providers/supabase-auth-provider";
 import {
   createDestination,
   createGoogleSpreadsheet,
-  deleteDestination,
   fetchGoogleConnections,
   fetchSpreadsheetTabs,
   startDrivePick,
@@ -19,30 +18,23 @@ import {
 } from "@/lib/dashboard-api";
 import { ConditionList } from "./condition-list";
 import {
+  ColumnRows,
+  RemoveDestination,
+  defaultColumns,
+  useEnabled,
+  type Column,
+} from "./forwarding-parts";
+import {
   googleOutcomeMessage,
   googleReturnPath,
+  spreadsheetUrl,
   type GoogleOutcome,
 } from "@/lib/integrations/google-return";
 import { DRIVE_PICK_CHANNEL, pickNonce } from "@/lib/integrations/drive-pick";
 import { Field, Segmented, SwitchRow } from "./settings-primitives";
-import { useReportDirty } from "./dirty-sections";
+import { useReportDirty, useSingleSave } from "./dirty-sections";
 import { Button } from "@/components/ui/button";
 import { FieldControl } from "@/components/ui/field";
-
-type Column = { header: string; value: string };
-
-function defaultColumns(emailFieldNames: string[]): Column[] {
-  return [
-    { header: "Received", value: "{{ receivedAt }}" },
-    { header: "From", value: "{{ from.address }}" },
-    { header: "Subject", value: "{{ subject }}" },
-    ...emailFieldNames.map((name) => ({ header: name, value: `{{ fields.${name} }}` })),
-  ];
-}
-
-function spreadsheetUrl(id: string): string {
-  return `https://docs.google.com/spreadsheets/d/${id}/edit`;
-}
 
 /**
  * A Google Sheets destination: which account, which spreadsheet and tab,
@@ -55,6 +47,7 @@ export function SheetsDestinationEditor({
   emailFieldNames = [],
   signingConfigured,
   onSaved,
+  onSaveFailed,
   onDeleted,
   onCancel,
   googleOutcome = null,
@@ -66,6 +59,7 @@ export function SheetsDestinationEditor({
   /** How connecting a Google account just went, back from Google. */
   googleOutcome?: GoogleOutcome | null;
   onSaved: (saved: DashboardDestination) => void;
+  onSaveFailed?: () => void;
   onDeleted?: () => void;
   onCancel?: () => void;
 }) {
@@ -74,7 +68,8 @@ export function SheetsDestinationEditor({
   const stored = (destination?.config ?? null) as SheetsDestinationConfig | null;
   const [google, setGoogle] = useState<GoogleConnectionsInfo | null>(null);
   const [name, setName] = useState(destination?.name ?? "");
-  const [enabled, setEnabled] = useState(destination?.enabled ?? true);
+  const savedEnabled = destination?.enabled ?? true;
+  const [enabled, setEnabled] = useEnabled(savedEnabled);
   const [email, setEmail] = useState(destination?.email ?? true);
   const [http, setHttp] = useState(destination?.http ?? false);
   const [conditions, setConditions] = useState<Condition[]>(destination?.filter?.conditions ?? []);
@@ -250,7 +245,6 @@ export function SheetsDestinationEditor({
   const formState = () =>
     JSON.stringify({
       name,
-      enabled,
       email,
       http,
       conditions,
@@ -262,7 +256,7 @@ export function SheetsDestinationEditor({
       columns,
     });
   const [savedState, setSavedState] = useState(formState);
-  const dirty = formState() !== savedState;
+  const dirty = formState() !== savedState || enabled !== savedEnabled;
 
   // Resolves true once it saved, for a save started from outside the editor.
   const runSave = async (): Promise<boolean> => {
@@ -322,28 +316,10 @@ export function SheetsDestinationEditor({
     }
   };
 
-  // A save asked for while one runs (Save and leave right after Save) is the
-  // same save, not a second request that would add the destination twice.
-  const savingRef = useRef<Promise<boolean> | null>(null);
-  const save = (): Promise<boolean> => {
-    savingRef.current ??= runSave().finally(() => {
-      savingRef.current = null;
-    });
-    return savingRef.current;
-  };
+  const save = useSingleSave(runSave, onSaveFailed);
 
   // An edited destination counts as unsaved settings, like a section's own form.
   useReportDirty(dirty, save);
-
-  const remove = async () => {
-    if (!accessToken || !destination) return;
-    try {
-      await deleteDestination(accessToken, slug, destination.id);
-      onDeleted?.();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "The destination could not be removed.");
-    }
-  };
 
   if (google && !google.available) {
     // The picker no longer offers Sheets then; this is for a destination made before.
@@ -367,7 +343,7 @@ export function SheetsDestinationEditor({
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5" data-unsaved={dirty || undefined}>
       <Field id={`${idPrefix}-name`} label="Name">
         <FieldControl
           className="w-full text-sm py-2!"
@@ -527,72 +503,21 @@ export function SheetsDestinationEditor({
             ? "Each captured request adds a row."
             : "Each line item a layout found adds a row, with {{ item.<field> }} for its values; an email without line items adds one row."}
         </p>
-        <div className="space-y-2">
-          {columns.map((column, index) => (
-            <div key={index} className="flex items-center gap-2">
-              <FieldControl
-                className="w-40 text-sm py-1.5!"
-                aria-label={`Column ${index + 1} header`}
-                value={column.header}
-                onChange={(e) =>
-                  setColumns(
-                    columns.map((c, i) => (i === index ? { ...c, header: e.target.value } : c))
-                  )
-                }
-                placeholder="Header"
-              />
-              <FieldControl
-                className="flex-1 text-sm font-mono py-1.5!"
-                aria-label={`Column ${index + 1} value`}
-                value={column.value}
-                onChange={(e) =>
-                  setColumns(
-                    columns.map((c, i) => (i === index ? { ...c, value: e.target.value } : c))
-                  )
-                }
-                placeholder="{{ subject }}"
-              />
-              <button
-                type="button"
-                aria-label={`Remove column ${index + 1}`}
-                onClick={() => setColumns(columns.filter((_, i) => i !== index))}
-                className="text-muted-foreground hover:text-destructive-ink"
-              >
-                <Trash2 className="h-4 w-4" />
-              </button>
-            </div>
-          ))}
-          <div className="flex flex-wrap gap-2">
-            <Button
-              variant="surface"
-              className="py-1! px-2! text-xs inline-flex items-center gap-1"
-              type="button"
-              onClick={() => setColumns([...columns, { header: "", value: "" }])}
-            >
-              <Plus className="h-3 w-3" /> Column
-            </Button>
+        <ColumnRows columns={columns} onChange={setColumns} emailFieldNames={emailFieldNames}>
+          {spreadsheetId && connectionId ? (
             <button
               type="button"
-              onClick={() => setColumns(defaultColumns(emailFieldNames))}
-              className="text-xs text-muted-foreground underline"
+              onClick={writeHeaders}
+              disabled={busy !== null || headers.some((header) => !header.trim())}
+              className="text-xs text-muted-foreground underline disabled:opacity-50"
             >
-              Reset to the standard columns
+              Write these headers to row 1 of {sheet || "Sheet1"}
             </button>
-            {spreadsheetId && connectionId ? (
-              <button
-                type="button"
-                onClick={writeHeaders}
-                disabled={busy !== null || headers.some((header) => !header.trim())}
-                className="text-xs text-muted-foreground underline disabled:opacity-50"
-              >
-                Write these headers to row 1 of {sheet || "Sheet1"}
-              </button>
-            ) : null}
-            {headerWritten ? (
-              <span className="text-xs text-muted-foreground">Headers written.</span>
-            ) : null}
-          </div>
-        </div>
+          ) : null}
+          {headerWritten ? (
+            <span className="text-xs text-muted-foreground">Headers written.</span>
+          ) : null}
+        </ColumnRows>
       </div>
 
       <div className="pt-4 border-t border-border/20 space-y-3">
@@ -611,7 +536,6 @@ export function SheetsDestinationEditor({
           conditions={conditions}
           logic={logic}
           use="filter"
-          idPrefix={idPrefix}
           showRequired={false}
           emptyLabel="Everything it takes adds rows. Add a condition to add only some."
           emailFieldNames={emailFieldNames}
@@ -650,15 +574,14 @@ export function SheetsDestinationEditor({
           </button>
         )}
         {destination && (
-          <button
-            type="button"
-            onClick={() => void remove()}
-            className="text-sm text-destructive-ink ml-auto"
-          >
-            Remove
-          </button>
+          <RemoveDestination
+            slug={slug}
+            id={destination.id}
+            onDeleted={onDeleted}
+            onError={setError}
+          />
         )}
-        {saved && <span className="text-xs text-muted-foreground">Saved.</span>}
+        {saved && !dirty && <span className="text-xs text-muted-foreground">Saved.</span>}
         {error && <p className="w-full text-sm text-destructive-ink">{error}</p>}
       </div>
     </div>

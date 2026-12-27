@@ -79,6 +79,15 @@
       "body": "{\"id\":12345678901234567890,\"pow\":1152921504606846976,\"neg\":-9007199254740993}",
       "contentType": null,
       "size": 77
+    },
+    "javascript": {
+      "method": "POST",
+      "path": "/js",
+      "headers": {},
+      "query": {},
+      "body": "{\"type\":\"note\",\"cut\":\"hi \\ud83d\",\"whole\":\"\\ud83d\\ude00\",\"slash\":\"\\\\ud83d\",\"m\":{\"b\":1,\"10\":2,\"02\":3,\"2\":4}}",
+      "contentType": null,
+      "size": 106
     }
   },
   "vectors": [

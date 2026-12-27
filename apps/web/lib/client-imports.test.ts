@@ -26,11 +26,9 @@ const TEST_FILE = /\.test\.tsx?$/;
 
 function sourceFiles(dir: string): string[] {
   if (!existsSync(dir)) return [];
-  return readdirSync(dir).flatMap((entry) => {
-    const full = path.join(dir, entry);
-    if (statSync(full).isDirectory()) return sourceFiles(full);
-    return /\.tsx?$/.test(entry) && !TEST_FILE.test(entry) ? [full] : [];
-  });
+  return readdirSync(dir, { recursive: true, encoding: "utf8" })
+    .filter((file) => /\.tsx?$/.test(file) && !TEST_FILE.test(file))
+    .map((file) => path.join(dir, file));
 }
 
 function parse(file: string, text = readFileSync(file, "utf8")): ts.SourceFile {

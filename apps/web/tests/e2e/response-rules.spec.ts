@@ -1,66 +1,24 @@
-import { test, expect, type Locator } from "@playwright/test";
-import {
-  createTestUser,
-  deleteTestUser,
-  signInTestUser,
-  admin,
-  type TestUser,
-} from "./helpers/auth";
+import { test, expect, type Locator, type Page } from "@playwright/test";
+import { createTestUser, deleteTestUser, type TestUser } from "./helpers/auth";
+import { createEndpoint, makePro } from "./helpers/seed";
+import { openEndpoint, openSettings } from "./helpers/dashboard";
 
 // Tests must run serially: they share an endpoint with rules
 test.describe.configure({ mode: "serial" });
 
 let testUser: TestUser;
 let endpointSlug: string;
-let endpointId: string;
 const WEBHOOK_URL = process.env.WHK_WEBHOOK_URL ?? "http://localhost:3001";
 
 test.beforeAll(async () => {
   testUser = await createTestUser();
-
-  // Make pro so we have generous quota
-  await admin
-    .from("users")
-    .update({
-      plan: "pro",
-      request_limit: 10000,
-      requests_used: 0,
-      period_end: new Date(Date.now() + 86400000).toISOString(),
-    })
-    .eq("id", testUser.id);
-
-  // Create an endpoint to work with
-  const { data, error } = await admin
-    .from("endpoints")
-    .insert({
-      slug: `e2e-rules-${Date.now()}`,
-      name: "Rules E2E Test",
-      user_id: testUser.id,
-    })
-    .select("id, slug")
-    .single();
-  if (error) throw error;
-  endpointSlug = data.slug;
-  endpointId = data.id;
+  await makePro(testUser.id);
+  ({ slug: endpointSlug } = await createEndpoint(testUser.id, "e2e-rules", "Rules E2E Test"));
 });
 
 test.afterAll(async () => {
-  // Clean up endpoint + requests
-  if (endpointId) {
-    await admin.from("requests").delete().eq("endpoint_id", endpointId);
-    await admin.from("endpoints").delete().eq("id", endpointId);
-  }
-  if (testUser) {
-    await deleteTestUser(testUser.id);
-  }
+  if (testUser) await deleteTestUser(testUser.id);
 });
-
-type Page = import("@playwright/test").Page;
-
-/** The "Responses" card on the endpoint's Settings tab. */
-function responsesSection(page: Page) {
-  return page.getByRole("region", { name: "Responses" });
-}
 
 /** Picks an option in one of the condition rows' pickers (a listbox, not a native select). */
 async function pick(page: Page, picker: Locator, option: string) {
@@ -68,27 +26,13 @@ async function pick(page: Page, picker: Locator, option: string) {
   await page.getByRole("option", { name: option, exact: true }).click();
 }
 
-async function openSettingsTab(page: Page) {
-  // Wait for the endpoint bar to show the endpoint name
-  await expect(page.getByRole("heading", { level: 1, name: "Rules E2E Test" })).toBeVisible({
-    timeout: 15000,
-  });
-  await page
-    .getByRole("navigation", { name: "Endpoint" })
-    .getByRole("button", { name: "Settings" })
-    .click();
-  await expect(responsesSection(page)).toBeVisible({ timeout: 10000 });
-}
-
-async function openSettings(page: Page) {
-  await signInTestUser(page, testUser, `/dashboard?endpoint=${endpointSlug}`);
-  await openSettingsTab(page);
+async function openResponses(page: Page) {
+  await openEndpoint(page, testUser, endpointSlug, "Rules E2E Test");
+  return openSettings(page, "Responses");
 }
 
 test("settings tab shows the responses in the order they are checked", async ({ page }) => {
-  await openSettings(page);
-
-  const section = responsesSection(page);
+  const section = await openResponses(page);
   const list = section.getByRole("list", { name: "Responses in the order they are checked" });
   await expect(list).toBeVisible();
   // Without rules, the default answers every request.
@@ -97,8 +41,7 @@ test("settings tab shows the responses in the order they are checked", async ({ 
 });
 
 test("can add a rule with a condition", async ({ page }) => {
-  await openSettings(page);
-  const section = responsesSection(page);
+  const section = await openResponses(page);
   await section.getByRole("button", { name: "Add rule" }).click();
 
   await expect(section.getByRole("button", { name: /^Rule 1 When method is POST/ })).toBeVisible();
@@ -107,8 +50,7 @@ test("can add a rule with a condition", async ({ page }) => {
 });
 
 test("can change condition field and operator", async ({ page }) => {
-  await openSettings(page);
-  const section = responsesSection(page);
+  const section = await openResponses(page);
   await section.getByRole("button", { name: "Add rule" }).click();
 
   await pick(page, section.getByLabel("Condition 1: what to check"), "Header");
@@ -122,8 +64,7 @@ test("can change condition field and operator", async ({ page }) => {
 });
 
 test("can add, combine and remove conditions", async ({ page }) => {
-  await openSettings(page);
-  const section = responsesSection(page);
+  const section = await openResponses(page);
   await section.getByRole("button", { name: "Add rule" }).click();
   await section.getByRole("button", { name: "Add condition" }).click();
 
@@ -138,8 +79,7 @@ test("can add, combine and remove conditions", async ({ page }) => {
 });
 
 test("can switch off, reorder and delete rules", async ({ page }) => {
-  await openSettings(page);
-  const section = responsesSection(page);
+  const section = await openResponses(page);
 
   await section.getByRole("button", { name: "Add rule" }).click();
   await section.getByPlaceholder("Optional, for example Payment failed").first().fill("First");
@@ -159,9 +99,7 @@ test("can switch off, reorder and delete rules", async ({ page }) => {
 });
 
 test("save shows only once the responses change", async ({ page }) => {
-  await openSettings(page);
-
-  const section = responsesSection(page);
+  const section = await openResponses(page);
   const save = section.getByRole("button", { name: "Save changes" });
   await expect(save).toHaveCount(0);
 
@@ -175,8 +113,7 @@ test("save shows only once the responses change", async ({ page }) => {
 });
 
 test("can save a rule with placeholders, and the preview shows it answering", async ({ page }) => {
-  await openSettings(page);
-  const section = responsesSection(page);
+  const section = await openResponses(page);
 
   await section.getByRole("button", { name: "Add rule" }).click();
   await section.getByPlaceholder("Optional, for example Payment failed").fill("Persist Test");
@@ -192,10 +129,8 @@ test("can save a rule with placeholders, and the preview shows it answering", as
   await expect(section.getByText("Saved.", { exact: true })).toBeVisible({ timeout: 10000 });
 
   await page.reload();
-  await openSettingsTab(page);
-  await expect(
-    responsesSection(page).getByRole("button", { name: /^Rule 1 Persist Test/ })
-  ).toBeVisible({
+  const saved = await openSettings(page, "Responses");
+  await expect(saved.getByRole("button", { name: /^Rule 1 Persist Test/ })).toBeVisible({
     timeout: 10000,
   });
 });
@@ -220,8 +155,7 @@ test("saved rules and placeholders work in the receiver", async ({ request }) =>
 
 // Depends on the saved "Persist Test" rule and the captured requests above.
 test("the preview marks the rule that answers a captured request", async ({ page }) => {
-  await openSettings(page);
-  const section = responsesSection(page);
+  const section = await openResponses(page);
   const preview = section.getByLabel("Preview with");
   await expect(preview).toBeVisible();
 

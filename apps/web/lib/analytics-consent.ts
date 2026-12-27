@@ -3,14 +3,6 @@ import { forgetIdentifiedUser, identifyPendingUser } from "./analytics";
 import { CONSENT_CARRY_COOKIE } from "./analytics-consent-early";
 import { cookieValue } from "./cookies";
 
-/**
- * The visitor's analytics choice from the cookie banner is kept by posthog-js
- * in localStorage under this key (a record of the choice, which needs no
- * consent itself). Each site keeps its own, since localStorage is per origin; a
- * switch between the sites carries it over (applyCarriedConsent).
- */
-export { ANALYTICS_CONSENT_KEY } from "./analytics-consent-early";
-
 /** Fired to open the banner again from a "Cookie settings" link. */
 export const OPEN_COOKIE_SETTINGS_EVENT = "whk:cookie-settings";
 

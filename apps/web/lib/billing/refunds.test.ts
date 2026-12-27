@@ -142,6 +142,22 @@ function row(overrides: Record<string, unknown> = {}) {
   };
 }
 
+/** Polar making a refund, which its list then shows. */
+const refundMade =
+  (id?: string, status = "succeeded") =>
+  async (body: Record<string, unknown>) => {
+    const refund = {
+      id: id ?? `ref_${mocks.refunds.length + 1}`,
+      status,
+      amount: body.amount,
+      tax_amount: 725,
+      order_id: body.order_id,
+      metadata: body.metadata,
+    };
+    mocks.refunds.push(refund);
+    return refund;
+  };
+
 const lastUpdate = () => mocks.updates[mocks.updates.length - 1]?.patch;
 
 beforeEach(() => {
@@ -168,18 +184,7 @@ beforeEach(() => {
   mocks.refundsList.mockImplementation(async ({ order_id }: { order_id: string }) => ({
     items: mocks.refunds.filter((refund) => refund.order_id === order_id),
   }));
-  mocks.refundsCreate.mockImplementation(async (body: Record<string, unknown>) => {
-    const refund = {
-      id: `ref_${mocks.refunds.length + 1}`,
-      status: "succeeded",
-      amount: body.amount,
-      tax_amount: 725,
-      order_id: body.order_id,
-      metadata: body.metadata,
-    };
-    mocks.refunds.push(refund);
-    return refund;
-  });
+  mocks.refundsCreate.mockImplementation(refundMade());
 });
 
 describe("recordRefund", () => {
@@ -412,18 +417,7 @@ describe("processRefund", () => {
   });
 
   it("checks a refund Polar still has pending again later, then closes the row", async () => {
-    mocks.refundsCreate.mockImplementationOnce(async (body: Record<string, unknown>) => {
-      const refund = {
-        id: "ref_slow",
-        status: "pending",
-        amount: body.amount,
-        tax_amount: 725,
-        order_id: body.order_id,
-        metadata: body.metadata,
-      };
-      mocks.refunds.push(refund);
-      return refund;
-    });
+    mocks.refundsCreate.mockImplementationOnce(refundMade("ref_slow", "pending"));
 
     await expect(processRefund(row())).resolves.toBe("waiting");
     expect(lastUpdate()).toMatchObject({ last_error: "refund_pending" });
@@ -538,18 +532,7 @@ describe("processRefund", () => {
 
   it("keeps what a pass refunded when a later order fails", async () => {
     mocks.orders = { a: order("a"), b: order("b", { refundable_amount: 400 }) };
-    mocks.refundsCreate.mockImplementationOnce(async (body: Record<string, unknown>) => {
-      const refund = {
-        id: "ref_a",
-        status: "succeeded",
-        amount: body.amount,
-        tax_amount: 725,
-        order_id: body.order_id,
-        metadata: body.metadata,
-      };
-      mocks.refunds.push(refund);
-      return refund;
-    });
+    mocks.refundsCreate.mockImplementationOnce(refundMade("ref_a"));
     mocks.refundsCreate.mockRejectedValueOnce({ statusCode: 400, code: "RefundDisputedPayment" });
 
     await expect(processRefund(row({ target: "subscription:sub_2" }))).resolves.toBe("failed");

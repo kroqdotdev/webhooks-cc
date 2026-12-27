@@ -14,22 +14,16 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { BookOpen, X, ChevronDown, Search } from "lucide-react";
-import { NAV_SECTIONS, type NavSection } from "@/lib/docs-nav";
+import { NAV_SECTIONS, type NavItem, type NavSection } from "@/lib/docs-nav";
 import { SITE_HEADER_HEIGHT, siteHeaderTop } from "@/lib/announcements";
 
-function sectionHasPage(section: NavSection, pathname: string): boolean {
-  return section.items.some(
-    (item) =>
-      pathname === item.href ||
-      (!item.depth && item.href !== "/docs" && pathname.startsWith(`${item.href}/`))
+function isCurrentPage(item: NavItem, pathname: string): boolean {
+  return (
+    pathname === item.href ||
+    (!item.depth && item.href !== "/docs" && pathname.startsWith(`${item.href}/`))
   );
 }
 
-/**
- * Only the section holding the current page starts open, so the list stays
- * short enough to scan. A section the reader opens or closes by hand keeps
- * that state until they navigate; the next page starts tidy again.
- */
 const noSubscribe = () => () => {};
 /** Whether the search shortcut is Cmd (Apple devices) or Ctrl; the server renders Cmd. */
 function useIsApple(): boolean {
@@ -40,6 +34,11 @@ function useIsApple(): boolean {
   );
 }
 
+/**
+ * Only the section holding the current page starts open, so the list stays
+ * short enough to scan. A section the reader opens or closes by hand keeps
+ * that state until they navigate; the next page starts tidy again.
+ */
 function SidebarContent({
   onNavigate,
   onSearchClick,
@@ -55,7 +54,8 @@ function SidebarContent({
   });
   const open = toggled.path === pathname ? toggled.open : {};
 
-  const isOpen = (section: NavSection) => open[section.id] ?? sectionHasPage(section, pathname);
+  const isOpen = (section: NavSection) =>
+    open[section.id] ?? section.items.some((item) => isCurrentPage(item, pathname));
 
   const setSectionOpen = (section: NavSection, next: boolean) => {
     setToggled((prev) => ({
@@ -95,9 +95,7 @@ function SidebarContent({
             </CollapsibleTrigger>
             <CollapsiblePanel render={<ul className="space-y-0.5 mt-0.5" />}>
               {section.items.map((item) => {
-                const isActive =
-                  pathname === item.href ||
-                  (!item.depth && item.href !== "/docs" && pathname.startsWith(`${item.href}/`));
+                const isActive = isCurrentPage(item, pathname);
 
                 return (
                   <li key={item.href}>
@@ -131,20 +129,11 @@ function SidebarContent({
   );
 }
 
-// Everything sticky or fixed here hangs off the header, which itself sits below
-// the fixed banners (see siteHeaderTop).
-function useSidebarStyles() {
-  const headerBottom = `calc(${siteHeaderTop()} + ${SITE_HEADER_HEIGHT})`;
-  const toggle = `calc(${headerBottom} + 1rem)`;
-  const panel = headerBottom;
-  const desktop = headerBottom;
-  const maxH = `calc(100vh - ${headerBottom})`;
-  return { toggle, panel, desktop, maxH };
-}
-
 export function DocsSidebar() {
   const [mobileOpen, setMobileOpen] = useState(false);
-  const s = useSidebarStyles();
+  // Everything sticky or fixed here hangs off the header, which itself sits below
+  // the fixed banners (see siteHeaderTop).
+  const headerBottom = `calc(${siteHeaderTop()} + ${SITE_HEADER_HEIGHT})`;
 
   // The contents are a phone's: once the page is wide enough for the sidebar
   // (a rotated tablet, a widened window), close them so the dialog lets go.
@@ -170,7 +159,7 @@ export function DocsSidebar() {
       <Dialog open={mobileOpen} onOpenChange={setMobileOpen}>
         <DialogTrigger
           className="md:hidden fixed left-4 z-40 flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold rounded-md border bg-background shadow-surface cursor-pointer"
-          style={{ top: s.toggle }}
+          style={{ top: `calc(${headerBottom} + 1rem)` }}
           aria-label={mobileOpen ? "Close docs contents" : "Open docs contents"}
         >
           {/* A word, not a second hamburger under the site menu's. */}
@@ -180,12 +169,12 @@ export function DocsSidebar() {
         <DialogPortal>
           <DialogBackdrop
             className="md:hidden fixed left-0 right-0 bottom-0 z-30 bg-background/80"
-            style={{ top: s.panel }}
+            style={{ top: headerBottom }}
           />
           <DialogPopup
             aria-label="Documentation navigation"
             className="md:hidden fixed left-0 bottom-0 z-[35] w-72 border-r shadow-float overflow-y-auto pt-16 pb-6 px-2 transition-transform bg-card outline-none data-starting-style:-translate-x-full data-ending-style:-translate-x-full"
-            style={{ top: s.panel }}
+            style={{ top: headerBottom }}
           >
             <SidebarContent
               onNavigate={() => setMobileOpen(false)}
@@ -203,7 +192,7 @@ export function DocsSidebar() {
       {/* Desktop sidebar */}
       <aside
         className="hidden md:block w-64 shrink-0 sticky self-start border-r overflow-y-auto py-8 pr-4"
-        style={{ top: s.desktop, maxHeight: s.maxH }}
+        style={{ top: headerBottom, maxHeight: `calc(100vh - ${headerBottom})` }}
       >
         <SidebarContent onSearchClick={handleSearchClick} />
       </aside>

@@ -15,7 +15,6 @@ import { checkAccountRateLimit } from "@/lib/rate-limit-overrides";
 import { getRequestByIdForUser, withEmailExtracts } from "@/lib/supabase/requests";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { reportError } from "@/lib/observability";
-import { isUuid } from "@/lib/uuid";
 
 /**
  * A captured email in the shape an inbound mail provider posts it
@@ -70,7 +69,6 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     return reply({ error: 'bodyEncoding must be "base64" when given.' }, 400);
   }
   const base64 = bodyEncoding === "base64";
-  if (!isUuid(id)) return reply({ error: "not_found", message: "Request not found" }, 404);
 
   try {
     const captured = await getRequestByIdForUser(auth.userId, id);

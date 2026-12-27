@@ -1,17 +1,19 @@
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { createEndpointForUser, updateEndpointBySlugForUser } from "@/lib/supabase/endpoints";
 import { createDestination } from "@/lib/supabase/destinations";
-import { runForwardingBatch } from "@/lib/forwarding/worker";
 import { isObjectStorageConfigured, putObject } from "@/lib/storage/object-store";
 import { saveAlertSettings, DEFAULT_ALERT_SETTINGS } from "@/lib/supabase/alerts";
 import { runAlertChecks } from "@/lib/alerts/checker";
-import { replayRequests, requestIdsInRange, requestsInRange } from "@/lib/replay";
+import { replayRequests, requestsInRange } from "@/lib/replay";
 import { notifyAlerts } from "@/lib/alerts/notify";
 import { getLastMessageForEmail } from "@/lib/email/dev-transport";
 import { GET as attachmentLinkRoute } from "@/app/api/attachments/[id]/[index]/route";
+import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
+import { captureMail } from "./helpers/capture";
+import { drainForwarding as drain } from "./helpers/forwarding";
 
 /**
  * Attachment contents in deliveries, replay and alerts (migration 00068),
@@ -20,13 +22,7 @@ import { GET as attachmentLinkRoute } from "@/app/api/attachments/[id]/[index]/r
  * forwarding worker in this process.
  */
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
-
-const admin = createClient(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 let userId: string;
 let ownerEmail: string;
@@ -37,14 +33,7 @@ const received: { path: string; headers: IncomingHttpHeaders; body: string; byte
 
 beforeAll(async () => {
   ownerEmail = `test-attachments-alerts-${Date.now()}@webhooks-test.local`;
-  const { data, error } = await admin.auth.admin.createUser({
-    email: ownerEmail,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  userId = data.user!.id;
-  await admin.from("users").update({ plan: "pro", request_limit: 100_000 }).eq("id", userId);
+  userId = await createTestAccount(ownerEmail, { fields: { plan: "pro", request_limit: 100_000 } });
 
   server = createServer((req, res) => {
     const chunks: Buffer[] = [];
@@ -80,41 +69,13 @@ async function captureEmail(
   subject: string,
   options: { requestId?: string; attachments?: unknown[]; stored?: boolean } = {}
 ): Promise<string> {
-  const { data, error } = await admin.rpc("capture_webhook", {
-    p_slug: slug,
-    p_method: "EMAIL",
-    p_path: `${slug}@mailhooks.cc`,
-    p_headers: { subject },
-    p_body: `Subject: ${subject}\r\n\r\nbody\r\n`,
-    p_query_params: {},
-    p_content_type: "message/rfc822",
-    p_ip: "192.0.2.10",
-    p_received_at: new Date().toISOString(),
-    p_kind: "email",
-    p_email: {
-      subject,
-      text: "body",
-      attachments: options.attachments ?? [],
-      ...(options.stored ? { raw_stored: true } : {}),
-    },
-    ...(options.requestId
-      ? { p_request_id: options.requestId, p_object_prefix: `m/${options.requestId}/` }
-      : {}),
-  });
-  if (error) throw error;
-  return (data as { request_id: string }).request_id;
-}
-
-async function drain(endpointId: string) {
-  for (let i = 0; i < 20; i++) {
-    await runForwardingBatch(16);
-    const { data } = await admin
-      .from("email_deliveries")
-      .select("id")
-      .eq("endpoint_id", endpointId)
-      .eq("status", "pending");
-    if (!data || data.length === 0) return;
-  }
+  const { requestId, attachments = [], stored } = options;
+  const { request_id } = await captureMail(
+    slug,
+    { subject, text: "body", attachments, ...(stored ? { raw_stored: true } : {}) },
+    requestId ? { p_request_id: requestId, p_object_prefix: `m/${requestId}/` } : {}
+  );
+  return request_id;
 }
 
 describe.skipIf(!isObjectStorageConfigured())("attachments in deliveries", () => {
@@ -184,7 +145,8 @@ describe.skipIf(!isObjectStorageConfigured())("attachments in deliveries", () =>
 
     // A changed signature or a later index is refused.
     const forged = new URL(link);
-    forged.searchParams.set("s", "x" + forged.searchParams.get("s")!.slice(1));
+    const signature = forged.searchParams.get("s")!;
+    forged.searchParams.set("s", (signature[0] === "x" ? "y" : "x") + signature.slice(1));
     const refused = await attachmentLinkRoute(new Request(forged), {
       params: Promise.resolve({ id: requestId, index: "0" }),
     });
@@ -292,8 +254,8 @@ describe("replay", () => {
   it("treats a bound of 0 as a bound", async () => {
     const target = await endpoint("replay range");
     await captureEmail(target.slug, "In range");
-    expect(await requestIdsInRange(target.id, { until: 0 })).toEqual([]);
-    expect(await requestIdsInRange(target.id, { since: 0 })).toHaveLength(1);
+    expect((await requestsInRange(target.id, { until: 0 })).ids).toEqual([]);
+    expect((await requestsInRange(target.id, { since: 0 })).ids).toHaveLength(1);
   });
 
   it("ends a range without until at the server's now, and says so", async () => {
@@ -554,6 +516,36 @@ describe("alerts", () => {
     await dueNow(target.id);
     await runAlertChecks();
     expect((await openAlerts(target.id))[0].resolved_at).not.toBeNull();
+  });
+
+  it("ends a rule's alert without a notice when the rule is turned off, and leaves the others", async () => {
+    const target = await endpoint("alerts rule off");
+    const notify = await createDestination(target.id, {
+      url: `${base}/alerts-rule-off`,
+      format: "json",
+      email: false,
+      http: false,
+    });
+    const settings = {
+      ...DEFAULT_ALERT_SETTINGS,
+      enabled: true,
+      silenceHours: 6,
+      notifyEmail: false,
+      notifyDestinationIds: [notify.id],
+    };
+    await saveAlertSettings(target.id, settings);
+    const told = { endpoint_id: target.id, notified_open_at: new Date().toISOString() };
+    const { error } = await admin.from("alert_events").insert([
+      { ...told, kind: "silence", details: { hours: 6 } },
+      { ...told, kind: "destination", subject: notify.id, details: { failed: 1 } },
+    ]);
+    if (error) throw error;
+
+    await saveAlertSettings(target.id, { ...settings, silenceHours: null });
+    const open = (await openAlerts(target.id)).filter((event) => event.resolved_at === null);
+    expect(open.map((event) => event.kind)).toEqual(["destination"]);
+    await notifyAlerts();
+    expect(received.filter((r) => r.path === "/alerts-rule-off")).toHaveLength(0);
   });
 
   it("opens per destination when a delivery fails for good", async () => {

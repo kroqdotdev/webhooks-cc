@@ -70,7 +70,7 @@ function timeOf(iso: string): string {
   return new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 }
 
-async function errorText(res: Response, fallback: string): Promise<string> {
+export async function errorText(res: Response, fallback: string): Promise<string> {
   const data = (await res.json().catch(() => ({}))) as { error?: string };
   return res.status < 500 && data.error ? data.error : fallback;
 }
@@ -107,17 +107,18 @@ export function TeamIdJagIssuersPanel({
   const load = useCallback(async () => {
     if (!accessToken) return;
     const res = await fetch(base, { headers: { Authorization: `Bearer ${accessToken}` } });
-    // 404: the feature is off (or no longer a member); show nothing.
-    if (!res.ok) {
-      setState(null);
-      return;
-    }
+    // 404: the feature is off (or no longer a member); show nothing. Any
+    // other failure keeps what is shown.
+    if (res.status === 404) setState(null);
+    if (!res.ok) return;
     setState((await res.json()) as IssuersState);
+    // `now` stands still while no window is open; a new countdown starts here.
+    setNow(Date.now());
   }, [accessToken, base]);
 
   useEffect(() => {
-    // A failed read leaves the panel hidden, as when the feature is off.
-    load().catch(() => setState(null));
+    // A failed first read leaves the panel hidden, as when the feature is off.
+    load().catch(() => {});
   }, [load]);
 
   const windowOpen = (state?.issuers ?? []).some(
@@ -125,9 +126,13 @@ export function TeamIdJagIssuersPanel({
   );
 
   // While a window is open: tick the countdown and read the list again, so
-  // the row turns to Connected when the agent signs in.
+  // the row turns to Connected when the agent signs in. A window that ran
+  // out is read once more, for what connected since the last poll.
   useEffect(() => {
-    if (!windowOpen) return;
+    if (!windowOpen) {
+      if (waitingRef.current.size > 0) load().catch(() => {});
+      return;
+    }
     const tick = setInterval(() => setNow(Date.now()), 1000);
     const poll = setInterval(() => {
       load().catch(() => {});
@@ -185,7 +190,6 @@ export function TeamIdJagIssuersPanel({
         });
         return;
       }
-      // `now` is older than the new window's end, so the countdown starts.
       await load();
     } catch {
       setRowMessage({ id: row.id, tone: "error", text: "Could not open the connection window." });
@@ -365,10 +369,7 @@ export function TeamIdJagIssuersPanel({
                     </AlertDialogHeader>
                     <AlertDialogFooter>
                       <AlertDialogCancel>Keep issuer</AlertDialogCancel>
-                      <AlertDialogAction
-                        onClick={() => void remove(row)}
-                        className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                      >
+                      <AlertDialogAction onClick={() => void remove(row)} variant="destructive">
                         Remove issuer
                       </AlertDialogAction>
                     </AlertDialogFooter>
@@ -546,10 +547,7 @@ function MemberConnect({
               </AlertDialogHeader>
               <AlertDialogFooter>
                 <AlertDialogCancel>Keep</AlertDialogCancel>
-                <AlertDialogAction
-                  onClick={onDisconnect}
-                  className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                >
+                <AlertDialogAction onClick={onDisconnect} variant="destructive">
                   {connect.connections.length > 0 ? "Disconnect" : "Close window"}
                 </AlertDialogAction>
               </AlertDialogFooter>

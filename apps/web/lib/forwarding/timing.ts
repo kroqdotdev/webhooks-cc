@@ -1,3 +1,5 @@
+import { walkPath } from "@webhooks-cc/sdk";
+
 /**
  * When the sender says it sent a request, and how durations read in the
  * dashboard and in chat messages. Pure functions, used by the worker (the
@@ -5,7 +7,7 @@
  * so both read the same time from the same request.
  *
  * The sender's time comes from, in order: the JSON field the owner named
- * (`endpoints.forward_sent_field`, for a timestamp in the body such as
+ * (a destination's `sentField`, for a timestamp in the body such as
  * `publishedAt`), a timestamp header a known scheme sends (Standard
  * Webhooks, Svix, Stripe, Slack), or an email's Date header. Header times
  * have whole seconds only.
@@ -20,7 +22,7 @@ export interface SenderTime {
   wholeSeconds: boolean;
 }
 
-export const MAX_SENT_FIELD_CHARS = 128;
+const MAX_SENT_FIELD_CHARS = 128;
 
 /** Why a field path cannot be used, or null. Dots separate nested keys. */
 export function checkSentField(field: string): string | null {
@@ -82,22 +84,6 @@ export function parseTimestamp(value: unknown): { at: number; wholeSeconds: bool
   return { at, wholeSeconds: !fraction };
 }
 
-/** The value at a dotted path in parsed JSON; numeric parts index arrays. */
-export function valueAtPath(json: unknown, path: string): unknown {
-  let current: unknown = json;
-  for (const part of path.split(".")) {
-    if (current === null || typeof current !== "object") return undefined;
-    if (Array.isArray(current)) {
-      if (!/^\d+$/.test(part)) return undefined;
-      current = current[Number(part)];
-    } else {
-      if (!Object.prototype.hasOwnProperty.call(current, part)) return undefined;
-      current = (current as Record<string, unknown>)[part];
-    }
-  }
-  return current;
-}
-
 /** Headers that carry the sender's time in a known scheme, in seconds since the epoch. */
 const EPOCH_HEADERS: [header: string, source: string][] = [
   ["webhook-timestamp", "webhook-timestamp"],
@@ -132,7 +118,7 @@ export function senderTimestamp(
 ): SenderTime | null {
   if (field && request.kind !== "email" && request.body) {
     try {
-      const parsed = parseTimestamp(valueAtPath(JSON.parse(request.body), field));
+      const parsed = parseTimestamp(walkPath(JSON.parse(request.body), field.split(".")));
       if (parsed) return { ...parsed, source: field };
     } catch {
       // Not JSON: fall through to the headers.
@@ -159,7 +145,7 @@ export function senderTimestamp(
 }
 
 /**
- * A duration as the dashboard writes it: "143 ms", "0.64 s", "15.0 s",
+ * A duration as the dashboard writes it: "143 ms", "1.64 s", "15.0 s",
  * "2 min 30 s", "23 h 4 min", "1 d 2 h".
  */
 export function formatDuration(ms: number): string {

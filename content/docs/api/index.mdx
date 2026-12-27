@@ -81,6 +81,7 @@ Every route an API key can call. Timestamps are Unix milliseconds unless a field
 | `GET` `POST /api/tunnel-names`                                                                          | [List](#list-reserved-names) or [reserve](#reserve-a-name) preview names                       |
 | `DELETE /api/tunnel-names/:name`                                                                        | [Release a name](#release-a-name)                                                              |
 | `PUT` `DELETE /api/tunnel-names/:name/password`                                                         | [Set or remove a name's password](#name-passwords)                                             |
+| `PUT` `DELETE /api/tunnel-names/:name/domain`                                                           | [Set or remove a name's own domain](#name-domains)                                             |
 | `GET` `POST` `DELETE /api/api-keys`                                                                     | [API keys](#api-keys): list, ask for one (an approval), revoke                                 |
 | `GET /api/approvals/:id`                                                                                | [Poll an approval](#approvals)                                                                 |
 | `GET /api/billing`                                                                                      | What the account pays for, read only                                                           |
@@ -385,7 +386,8 @@ curl https://webhooks.cc/api/requests/REQUEST_ID \
   "path": "/",
   "headers": { "content-type": "application/json", "...": "..." },
   "body": "{\"event\": \"test\"}",
-  "queryParams": {},
+  "queryParams": { "source": "test" },
+  "queryRaw": "source=test",
   "contentType": "application/json",
   "ip": "203.0.113.1",
   "size": 18,
@@ -402,6 +404,8 @@ curl https://webhooks.cc/api/requests/REQUEST_ID \
   "liveResponse": null
 }
 ```
+
+`queryRaw` is there when the request had a query: the query string exactly as sent, up to its first 8,192 characters, with the repeated parameters and the encoding that `queryParams` does not keep. Search results leave it out.
 
 `responseStatus` is the HTTP status the endpoint answered the sender with, and `responseRule` the [response rule](/docs/mock-responses) that chose it: its name, or `Rule 2` for an unnamed one by its place in the list. `responseRule` is `null` when no rule matched and the endpoint's own response or the plain 200 answered. Both are recorded when the request arrives, so later edits to the rules do not change them, and both are `null` for emails and for requests captured before answers were recorded, in November 2026.
 
@@ -541,7 +545,7 @@ curl -X PATCH https://webhooks.cc/api/endpoints/abc123 \
   -d '{"forwardUrl": "https://example.com/hooks", "forwardHttp": true, "forwardEmail": true, "forwardEnabled": true}'
 ```
 
-`"forwardEnabled": true` needs a `forwardUrl`, sent in the same request or saved before. The URL must be `https` on a public host name (no IP addresses or `localhost`), max 2048 characters. Saving the first URL creates the endpoint's signing secret, so you can set up your handler and send a test delivery before turning forwarding on. Send `"forwardEnabled": false` to stop; deliveries still waiting are marked failed, and so are those of a kind you switch off. Send `"forwardUrl": null` to remove the URL once forwarding is off.
+`"forwardEnabled": true` needs a `forwardUrl`, sent in the same request or saved before. The URL must be `https` on a public host name (no IP addresses or `localhost`), max 2048 characters. Saving the first URL creates the endpoint's signing secret, so you can set up your handler and send a test delivery before turning forwarding on. Send `"forwardEnabled": false` to stop; deliveries still waiting are marked failed, and so are those of a kind you switch off. Send `"forwardUrl": null` once forwarding is off, or with `"forwardEnabled": false` in the same request, to remove the URL. This deletes the endpoint's one destination that sends to a URL, with its settings and its signing secret (a URL saved later gets a new one); the delivery log stays. Notifications, Google Sheets destinations and file drops do not count. With several such destinations the request answers `409` and changes nothing; remove one with `DELETE /api/endpoints/{slug}/destinations/{id}`.
 
 The other settings, all optional:
 
@@ -759,7 +763,7 @@ curl -X POST https://webhooks.cc/api/endpoints/abc123/destinations \
 | `prefix`                                      | Put before each file's name, at most 60 characters                                                                  |
 | `batch`                                       | `true` for one file per batch; the destination's `delaySeconds` is the batch window                                 |
 | `tlsFingerprint`                              | FTPS and S3: a self-signed certificate's SHA-256 fingerprint, then the only one accepted                            |
-| `hostKey`                                     | SFTP: the server's host key fingerprint, pinned on the first connection; `null`, sent with `dropSecret`, forgets it |
+| `hostKey`                                     | SFTP: the server's host key fingerprint as `ssh-keygen -l` prints it (`SHA256:...`), pinned on the first connection when left out; `null`, sent with `dropSecret`, forgets it |
 
 `dropSecret` is `{ "password" }` (FTP, FTPS, SFTP), `{ "privateKey" }` (SFTP: an OpenSSH key, or an RSA or EC key in PEM or PKCS#8 form, without a passphrase; PKCS#8 is stored converted to PEM, and an Ed25519 key in PKCS#8 form is refused) or `{ "secretAccessKey" }` (S3). It is stored encrypted and never returned (the destination says `hasDropSecret`), and a change to the server, login, bucket, host key or certificate fingerprint needs it sent again. The destination's test (`POST .../destinations/:id/test`) logs in and writes `webhooks-cc-test.txt`, answering `{ "ok", "file", "hostKey", "delivered", "error", ... }`. Files arrive from `mx.mailhooks.cc`.
 
@@ -1317,6 +1321,7 @@ curl https://webhooks.cc/api/tunnel-names \
       "reservedBy": { "id": "...", "email": "you@example.com" },
       "mine": true,
       "password": true,
+      "domain": null,
       "live": true,
       "usable": true,
       "createdAt": "2026-11-10T08:55:00.000Z"
@@ -1340,7 +1345,7 @@ curl -X POST https://webhooks.cc/api/tunnel-names \
   -d '{"name": "acme-demo"}'
 ```
 
-Returns `201` with `{ "name": { ... } }` in the shape above (`200` when you already held it). Add `"team": "TEAM_ID"` to keep the name inside one of your teams, so every member may share under it. Names are 3 to 40 characters of lowercase letters, digits and single hyphens; they may not end in `-free`, look like a random preview name, or be on the blocklist. Free plans get `403` (reserved names come with Pro and Business), a full plan or team `403` with how to release one, and a name someone else holds `409`.
+Returns `201` with `{ "name": { ... } }` in the shape above (`200` when you already held it). Add `"team": "TEAM_ID"` to keep the name inside one of your teams, so every member may share under it. Names are 3 to 40 characters of lowercase letters, digits and single hyphens; they may not end in `-free`, look like a random preview name, or be on the blocklist. Free plans get `403` (reserved names come with Pro and Business), a full plan or team `403` with how to release one, and a name someone else holds `409`, as does moving your own name into a team while it has a domain (take the domain off first with `DELETE /api/tunnel-names/:name/domain`).
 
 ### Release a name
 
@@ -1364,6 +1369,21 @@ curl -X DELETE https://webhooks.cc/api/tunnel-names/acme-demo/password \
 ```
 
 Returns `{ "ok": true, "password": true }` (or `false` after `DELETE`). Every preview under the name asks visitors for it, a running one included. Passwords are 8 to 200 characters and come with Pro and Business; only a hash is kept, and the API never returns it.
+
+### Name domains
+
+```bash
+curl -X PUT https://webhooks.cc/api/tunnel-names/acme-demo/domain \
+  -H "Authorization: Bearer whcc_..." \
+  -H "Content-Type: application/json" \
+  -d '{"domain": "preview.example.com"}'
+```
+
+```json
+{ "domain": "preview.example.com", "cname": "<32 hex characters>.sharehooks.cc", "status": "dns" }
+```
+
+Shows every preview under the name at your own subdomain as well. `status` is `dns` until the domain has a CNAME record (DNS only) pointing at `cname`, `pending` while its certificate is made (about a minute), then `active`; send the same `PUT` again to follow it. Nothing is kept until the record is there. A name has one domain; `DELETE` on the same path takes it off and returns `{ "ok": true }`. `domain` in the list above is the name's domain, or `null`. See [Your own domain](/docs/share#your-own-domain).
 
 ## Account
 

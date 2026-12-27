@@ -1,4 +1,5 @@
 import type { User } from "@supabase/supabase-js";
+import { accountActive } from "@/lib/account-status";
 import { createClient } from "@/lib/supabase/server";
 import {
   authLookupFailed,
@@ -13,7 +14,8 @@ import { owesSecondFactor } from "@/lib/mfa-session";
  * session (never an API key) that has passed the account's two-factor sign-in
  * when it has one. Approving mints a key that reads everything, and the page
  * shows where a login came from, so an aal1 session of an account with an
- * authenticator gets neither. A session that could not be checked gets a 503.
+ * authenticator gets neither. Nor does a suspended account, whose session can
+ * outlive the suspension. A session that could not be checked gets a 503.
  */
 export async function deviceApprover(): Promise<
   { userId: string; email: string | null } | { error: Response }
@@ -34,12 +36,16 @@ export async function deviceApprover(): Promise<
   return { userId: found.user.id, email: found.user.email ?? null };
 }
 
-/** Null for a browser that is not signed in; throws when that could not be checked. */
+/**
+ * Null for a browser that is not signed in or whose account is suspended;
+ * throws when that could not be checked.
+ */
 async function lookUpApprover(): Promise<{ user: User; owes: boolean } | null> {
   const supabase = await createClient();
   const { data, error } = await supabase.auth.getUser();
   if (sessionLookupFailed(error)) throw error;
   if (error || !data.user) return null;
+  if (!(await accountActive(data.user.id))) return null;
   const {
     data: { session },
   } = await supabase.auth.getSession();

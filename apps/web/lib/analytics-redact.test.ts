@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { redactAnalyticsEvent, redactUrls, REDACTED_SHARE_PATH } from "./analytics-redact";
+import { redactAnalyticsEvent, redactUrls } from "./analytics-redact";
+import { REDACTED_SHARE_PATH } from "./observability-redact";
 
 describe("redactAnalyticsEvent", () => {
   it("removes share tokens from URLs, referrers and autocaptured links", () => {

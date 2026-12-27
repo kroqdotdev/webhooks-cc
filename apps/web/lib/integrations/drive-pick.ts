@@ -3,7 +3,8 @@
  * pickerUrl): Google's picker opens in a pop-up as a page of its own, and the
  * pick comes back from the picked page (app/api/integrations/google/picked)
  * on a BroadcastChannel with the nonce this pick made. Used by the Sheets
- * editor and the approval page. Client-only.
+ * editor and the approval page. For the browser; the picked page's route takes
+ * only the channel's name.
  */
 
 /** Where the picked page posts the pick. */
@@ -17,8 +18,6 @@ export function pickNonce(): string {
     .replace(/=+$/, "");
 }
 
-export class DrivePickError extends Error {}
-
 /**
  * Opens the picker and resolves with the chosen file's id, or null when the
  * person closed it without choosing. Call it from the click itself, so pop-up
@@ -30,17 +29,13 @@ export function pickFromDrive(
 ): Promise<string | null> {
   if (typeof BroadcastChannel !== "function") {
     return Promise.reject(
-      new DrivePickError(
-        "This browser cannot take the pick back from Google. Use a current browser."
-      )
+      new Error("This browser cannot take the pick back from Google. Use a current browser.")
     );
   }
   const popup = window.open("", "whcc-drive-pick", "popup,width=960,height=720");
   if (!popup) {
     return Promise.reject(
-      new DrivePickError(
-        "Your browser blocked Google's window. Allow pop-ups for this site and try again."
-      )
+      new Error("Your browser blocked Google's window. Allow pop-ups for this site and try again.")
     );
   }
   const nonce = pickNonce();
@@ -61,9 +56,9 @@ export function pickFromDrive(
       else if (data.error === "cancelled") finish(() => resolve(null));
       else if (data.error === "expired") {
         finish(() =>
-          reject(new DrivePickError("Google's window was open too long. Choose from Drive again."))
+          reject(new Error("Google's window was open too long. Choose from Drive again."))
         );
-      } else finish(() => reject(new DrivePickError("Google did not say which spreadsheet.")));
+      } else finish(() => reject(new Error("Google did not say which spreadsheet.")));
     };
     // Closed without a pick: give up after a moment (the message may still
     // be on its way when the window closes itself).
@@ -77,7 +72,7 @@ export function pickFromDrive(
       .catch((error: unknown) => {
         popup.close();
         finish(() =>
-          reject(error instanceof Error ? error : new DrivePickError("The picker could not open."))
+          reject(error instanceof Error ? error : new Error("The picker could not open."))
         );
       });
   });

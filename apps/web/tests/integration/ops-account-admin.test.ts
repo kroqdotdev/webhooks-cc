@@ -8,23 +8,11 @@
  * everything after that is real. Nothing here may reach Polar.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { createClient } from "@supabase/supabase-js";
-import { randomBytes } from "node:crypto";
-import { spawn } from "node:child_process";
 import type { Database } from "@/lib/supabase/database";
 
-vi.mock("@/lib/staff", async (importOriginal) => {
-  const real = await importOriginal<typeof import("@/lib/staff")>();
-  return {
-    ...real,
-    authenticateStaffRequest: async (request: Request) => {
-      const id = request.headers.get("x-test-staff");
-      return id
-        ? { success: true, userId: id }
-        : { success: false, response: Response.json({ error: "Not found" }, { status: 404 }) };
-    },
-  };
-});
+vi.mock("@/lib/staff", async (importOriginal) =>
+  (await import("./helpers/staff")).admitTestStaff(importOriginal)
+);
 
 const polarCalled = vi.hoisted(() => ({ count: 0 }));
 vi.mock("@/lib/polar", async (importOriginal) => {
@@ -38,19 +26,16 @@ vi.mock("@/lib/polar", async (importOriginal) => {
   };
 });
 
-import { hashApiKey } from "@/lib/supabase/api-keys";
-import { createTeam } from "@/lib/supabase/teams-crud";
-import { listTeamsForUser } from "@/lib/supabase/teams-crud";
+import { createTeam, listTeamsForUser } from "@/lib/supabase/teams-crud";
+import { waitForMail } from "./helpers/mail";
+import { psqlSession } from "./helpers/psql";
+import { adminClient } from "./helpers/clients";
+import { createApiKey, createTestAccount, signedInClient } from "./helpers/accounts";
+import { callOps, type OpsCall, type OpsHandler } from "./helpers/staff";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
-const admin = createClient<Database>(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient<Database>();
 
-type Handler = (r: Request, c: { params: Promise<Record<string, string>> }) => Promise<Response>;
-type Route = { POST?: Handler; GET?: Handler; DELETE?: Handler };
+type Route = { POST?: OpsHandler; GET?: OpsHandler; DELETE?: OpsHandler };
 
 let routes: Record<string, Route>;
 let lastMessage: (
@@ -62,48 +47,16 @@ let counter = 0;
 const userIds: string[] = [];
 const teamIds: string[] = [];
 let staffId: string;
-const PASSWORD = "TestPassword123!";
 
 async function createUser(confirmed = true) {
   counter += 1;
   const email = `test-ops-admin-${counter}-${ts}@webhooks-test.local`;
-  const { data, error } = await admin.auth.admin.createUser({
-    email,
-    password: PASSWORD,
-    email_confirm: confirmed,
-  });
-  if (error) throw error;
-  userIds.push(data.user!.id);
-  return { id: data.user!.id, email };
+  const userId = await createTestAccount(email, { confirmed, track: userIds });
+  return { id: userId, email };
 }
 
-async function call(
-  route: string,
-  method: "GET" | "POST" | "DELETE",
-  opts: {
-    body?: unknown;
-    params?: Record<string, string>;
-    query?: string;
-    staff?: string | null;
-  } = {}
-) {
-  const staff = opts.staff === undefined ? staffId : opts.staff;
-  const res = await routes[route][method]!(
-    new Request(`http://localhost/api/ops/x${opts.query ?? ""}`, {
-      method,
-      headers: {
-        "content-type": "application/json",
-        "cf-connecting-ip": "198.51.100.41",
-        ...(staff ? { "x-test-staff": staff } : {}),
-      },
-      body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
-    }),
-    { params: Promise.resolve(opts.params ?? {}) }
-  );
-  // The routes' answers are read field by field below.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return { status: res.status, body: (await res.json()) as Record<string, any> };
-}
+const call = (route: string, method: "GET" | "POST" | "DELETE", opts: OpsCall = {}) =>
+  callOps(routes[route][method]!, method, { staff: staffId, ip: "198.51.100.41", ...opts });
 
 async function userRow(id: string) {
   const { data, error } = await admin.from("users").select("*").eq("id", id).single();
@@ -149,59 +102,6 @@ async function teamViews(teamId: string) {
   return data ?? [];
 }
 
-/** Polls the dev Inbucket (mailbox = the address's local part) for a matching message. */
-async function waitForMail(mailbox: string, subject: RegExp) {
-  const base = process.env.INBUCKET_URL ?? "http://localhost:9000";
-  for (let attempt = 0; attempt < 20; attempt++) {
-    const res = await fetch(`${base}/api/v1/mailbox/${encodeURIComponent(mailbox)}`);
-    const messages = res.ok ? ((await res.json()) as { subject: string }[]) : [];
-    const match = messages.find((message) => subject.test(message.subject));
-    if (match) return match;
-    await new Promise((resolve) => setTimeout(resolve, 500));
-  }
-  throw new Error(`No message matching ${subject} in Inbucket mailbox ${mailbox}`);
-}
-
-/**
- * Runs SQL in its own psql session (one transaction when the SQL says so),
- * resolving `marked` once the output shows `marker`. Needs SUPABASE_DB_URL
- * and psql on PATH, as the other held-transaction tests do.
- */
-function psqlSession(sql: string, marker = "started") {
-  const psql = spawn("psql", [process.env.SUPABASE_DB_URL!, "-At", "-v", "ON_ERROR_STOP=1"], {
-    stdio: ["pipe", "pipe", "pipe"],
-  });
-  let output = "";
-  let errors = "";
-  psql.stderr.on("data", (chunk: Buffer) => (errors += chunk.toString()));
-  const done = new Promise<{ code: number | null; output: string; errors: string }>((resolve) =>
-    psql.on("close", (code) => resolve({ code, output, errors }))
-  );
-  // Fails, rather than hangs, when psql ends without printing the marker.
-  const marked = new Promise<void>((resolve, reject) => {
-    psql.stdout.on("data", (chunk: Buffer) => {
-      output += chunk.toString();
-      if (output.includes(marker)) resolve();
-    });
-    void done.then(({ code }) => {
-      if (!output.includes(marker)) reject(new Error(`psql ended (${code}): ${errors}`));
-    });
-  });
-  psql.stdin.end(sql);
-  return { marked, done };
-}
-
-async function apiKey(userId: string, name: string) {
-  const key = `whcc_${randomBytes(24).toString("hex")}`;
-  const { data, error } = await admin
-    .from("api_keys")
-    .insert({ user_id: userId, name, key_hash: hashApiKey(key), key_prefix: key.slice(0, 12) })
-    .select("id")
-    .single();
-  if (error) throw error;
-  return data.id;
-}
-
 async function connection(userId: string, kind: "service_auth" | "oauth", name: string) {
   const { data, error } = await admin
     .from("agent_registrations")
@@ -212,17 +112,17 @@ async function connection(userId: string, kind: "service_auth" | "oauth", name: 
       expires_at: new Date(Date.now() + 86_400_000).toISOString(),
       claimed_at: new Date().toISOString(),
       ...(kind === "oauth" ? { oauth_client_id: "https://client.example/metadata.json" } : {}),
-    } as never)
+    })
     .select("id")
     .single();
   if (error) throw error;
-  return (data as { id: string }).id;
+  return data.id;
 }
 
 const until = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
 
 beforeAll(async () => {
-  ({ getLastMessageForEmail: lastMessage } = (await import("@/lib/email/dev-transport")) as never);
+  ({ getLastMessageForEmail: lastMessage } = await import("@/lib/email/dev-transport"));
   routes = {
     admin: await import("@/app/api/ops/accounts/[id]/admin/route"),
     access: await import("@/app/api/ops/accounts/[id]/access/route"),
@@ -272,7 +172,7 @@ describe("routes are for staff only", () => {
 describe("access", () => {
   it("lists keys, agents and OAuth apps without secrets", async () => {
     const owner = await createUser();
-    await apiKey(owner.id, "CI key");
+    await createApiKey(owner.id, "CI key");
     await connection(owner.id, "service_auth", "Build agent");
     await connection(owner.id, "oauth", "Assistant");
     const res = await call("admin", "GET", { params: { id: owner.id } });
@@ -292,9 +192,9 @@ describe("access", () => {
 
   it("revokes one key, then all, and emails the owner when asked", async () => {
     const owner = await createUser();
-    const first = await apiKey(owner.id, "one");
-    const two = await apiKey(owner.id, "two");
-    const three = await apiKey(owner.id, "three");
+    const first = (await createApiKey(owner.id, "one")).id;
+    const two = (await createApiKey(owner.id, "two")).id;
+    const three = (await createApiKey(owner.id, "three")).id;
 
     const one = await call("access", "POST", {
       params: { id: owner.id },
@@ -327,7 +227,7 @@ describe("access", () => {
   it("refuses a key of another account and a missing confirmation", async () => {
     const owner = await createUser();
     const other = await createUser();
-    const foreign = await apiKey(other.id, "theirs");
+    const foreign = (await createApiKey(other.id, "theirs")).id;
     const res = await call("access", "POST", {
       params: { id: owner.id },
       body: { action: "revoke_keys", ids: [foreign], confirm: true },
@@ -365,18 +265,8 @@ describe("access", () => {
 
   it("signs the account out everywhere, so an old token stops working", async () => {
     const owner = await createUser();
-    const client = createClient(
-      process.env.SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-      {
-        auth: { autoRefreshToken: false, persistSession: false },
-      }
-    );
-    const { data: signedIn, error } = await client.auth.signInWithPassword({
-      email: owner.email,
-      password: PASSWORD,
-    });
-    if (error) throw error;
+    const client = await signedInClient(owner.email);
+    const { session } = (await client.auth.getSession()).data;
     const before = await call("admin", "GET", { params: { id: owner.id } });
     expect(before.body.sessions.count).toBeGreaterThanOrEqual(1);
 
@@ -389,10 +279,10 @@ describe("access", () => {
     const after = await call("admin", "GET", { params: { id: owner.id } });
     expect(after.body.sessions.count).toBe(0);
 
-    const { error: userError } = await admin.auth.getUser(signedIn.session!.access_token);
+    const { error: userError } = await admin.auth.getUser(session!.access_token);
     expect(userError).not.toBeNull();
     const { error: refreshError } = await client.auth.refreshSession({
-      refresh_token: signedIn.session!.refresh_token,
+      refresh_token: session!.refresh_token,
     });
     expect(refreshError).not.toBeNull();
     expect((await lastAudit("ops.signed_out_everywhere", owner.id))?.outcome).toBe("ok");
@@ -922,9 +812,10 @@ describe("teams", () => {
     );
     const byId = await call("teams", "GET", { query: `?q=${teamId}` });
     expect((byId.body as unknown as { id: string }[])[0].id).toBe(teamId);
-    const wild = await call("teams", "GET", { query: `?q=${encodeURIComponent("%")}` });
+    const wild = await call("teams", "GET", { query: `?q=${encodeURIComponent(`ops%${ts}`)}` });
     expect(wild.status).toBe(200);
-    expect((wild.body as unknown as unknown[]).length).toBeLessThanOrEqual(30);
+    // Unescaped, "%" would stand for the space in this team's name.
+    expect((wild.body as unknown as { id: string }[]).map((team) => team.id)).not.toContain(teamId);
 
     const viewedBefore = await teamViews(teamId);
     const page = await call("team", "GET", { params: { id: teamId } });

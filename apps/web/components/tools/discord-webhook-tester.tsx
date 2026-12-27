@@ -30,12 +30,14 @@ import {
 } from "@/lib/tools/discord";
 import { useOwnDocument } from "@/lib/tools/own-document";
 import {
+  Checkbox,
   CodeSample,
   Count,
   Field,
   ModeTabs,
   NO_MEMORY,
   PRIVATE_INPUT,
+  Problems,
   ResultArea,
   Verdict,
   fieldNote,
@@ -403,34 +405,18 @@ export function DiscordWebhookTester() {
                 {...NO_MEMORY}
               />
             </Field>
-            <label className="flex items-start gap-2.5 text-sm">
-              <input
-                type="checkbox"
-                checked={tts}
-                onChange={(event) => setTts(event.target.checked)}
-                className="mt-0.5 size-4 shrink-0 accent-primary"
-              />
-              <span>
-                Text-to-speech
-                <span className="block text-muted-foreground">
-                  Sends the message as a TTS message.
-                </span>
-              </span>
-            </label>
-            <label className="flex items-start gap-2.5 text-sm">
-              <input
-                type="checkbox"
-                checked={allowMentions}
-                onChange={(event) => setAllowMentions(event.target.checked)}
-                className="mt-0.5 size-4 shrink-0 accent-primary"
-              />
-              <span>
-                Let mentions notify people
-                <span className="block text-muted-foreground">
-                  Off, an @everyone, role or user mention in the message is shown but pings no one.
-                </span>
-              </span>
-            </label>
+            <Checkbox
+              checked={tts}
+              onChange={setTts}
+              label="Text-to-speech"
+              note="Sends the message as a TTS message."
+            />
+            <Checkbox
+              checked={allowMentions}
+              onChange={setAllowMentions}
+              label="Let mentions notify people"
+              note="Off, an @everyone, role or user mention in the message is shown but pings no one."
+            />
           </div>
         </TabsPanel>
         <TabsPanel value="json">
@@ -455,13 +441,7 @@ export function DiscordWebhookTester() {
         </TabsPanel>
       </Tabs>
 
-      {problems.length > 0 && (
-        <ul role="alert" className={`${PRIVATE_INPUT} space-y-1 text-sm text-destructive-ink`}>
-          {problems.map((problem) => (
-            <li key={problem}>{problem}</li>
-          ))}
-        </ul>
-      )}
+      <Problems problems={problems} />
 
       <div className="flex flex-wrap items-center gap-3">
         <Button

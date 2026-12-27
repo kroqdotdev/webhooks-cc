@@ -4,6 +4,7 @@
 
 const baseUrl = (process.env.SEO_BASE_URL || "http://localhost:3000").replace(/\/$/, "");
 const siteUrl = "https://webhooks.cc";
+const ROBOTS_META = /<meta[^>]+name=["']robots["'][^>]+content=["']([^"']*)["']/i;
 
 function normalizePath(url) {
   const parsed = new URL(url, siteUrl);
@@ -70,7 +71,7 @@ async function main() {
       html,
       /<meta[^>]+name=["']description["'][^>]+content=["']([^"']*)["']/i
     );
-    const robots = readFirst(html, /<meta[^>]+name=["']robots["'][^>]+content=["']([^"']*)["']/i);
+    const robots = readFirst(html, ROBOTS_META);
     const canonical = readFirst(html, /<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']*)["']/i);
     const h1Count = count(html, /<h1\b/gi);
     const mainOrArticleCount = count(html, /<(main|article)\b/gi);
@@ -91,7 +92,6 @@ async function main() {
       warnings.push(`${path}: description length ${description.length} (target 120-170)`);
     }
 
-    // Check for duplicate branding in title
     const brandMatches = (title.match(/webhooks\.cc/gi) || []).length;
     if (brandMatches > 1) {
       warnings.push(`${path}: title contains "webhooks.cc" ${brandMatches} times`);
@@ -120,28 +120,16 @@ async function main() {
   }
 
   // Check noindex on private routes
-  const login = await fetchText(`${baseUrl}/login`);
-  const loginRobots = readFirst(
-    login.text,
-    /<meta[^>]+name=["']robots["'][^>]+content=["']([^"']*)["']/i
-  );
-  if (!/noindex/i.test(loginRobots)) {
-    errors.push("/login: missing noindex robots meta");
+  for (const path of ["/login", "/teams"]) {
+    const page = await fetchText(`${baseUrl}${path}`);
+    if (!/noindex/i.test(readFirst(page.text, ROBOTS_META))) {
+      errors.push(`${path}: missing noindex robots meta`);
+    }
   }
 
   const apiHealth = await fetchText(`${baseUrl}/api/health`);
   if (!/noindex/i.test(apiHealth.response.headers.get("x-robots-tag") || "")) {
     errors.push("/api/health: missing X-Robots-Tag noindex header");
-  }
-
-  // Check that /teams is noindexed
-  const teams = await fetchText(`${baseUrl}/teams`);
-  const teamsRobots = readFirst(
-    teams.text,
-    /<meta[^>]+name=["']robots["'][^>]+content=["']([^"']*)["']/i
-  );
-  if (!/noindex/i.test(teamsRobots)) {
-    errors.push("/teams: missing noindex robots meta");
   }
 
   // The retired sitemap index and child sitemaps should redirect to /sitemap.xml

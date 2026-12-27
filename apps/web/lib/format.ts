@@ -166,16 +166,8 @@ export function formatXml(xml: string): string {
 
 /** Format URL-encoded form data as key: value lines. */
 export function formatFormData(body: string): string {
-  try {
-    const params = new URLSearchParams(body);
-    const lines: string[] = [];
-    for (const [key, value] of params.entries()) {
-      lines.push(`${key}: ${value}`);
-    }
-    return lines.length > 0 ? lines.join("\n") : body;
-  } catch {
-    return body;
-  }
+  const lines = Array.from(new URLSearchParams(body), ([key, value]) => `${key}: ${value}`);
+  return lines.length > 0 ? lines.join("\n") : body;
 }
 
 const FORMAT_LABELS: Record<BodyFormat, string> = {
@@ -189,4 +181,9 @@ const FORMAT_LABELS: Record<BodyFormat, string> = {
 /** Get a display label for a body format. */
 export function getFormatLabel(format: BodyFormat): string {
   return FORMAT_LABELS[format];
+}
+
+/** "1,284": a count with thousands separators, the same in every browser. */
+export function formatCount(n: number): string {
+  return n.toLocaleString("en-US");
 }

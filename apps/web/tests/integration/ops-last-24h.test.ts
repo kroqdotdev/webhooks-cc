@@ -1,7 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { randomUUID } from "node:crypto";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
+import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
+import { captureWebhook } from "./helpers/capture";
 
 /**
  * Migration 00111: the hourly snapshots behind the ops overview's "Last 24h"
@@ -10,13 +12,7 @@ import { createEndpointForUser } from "@/lib/supabase/endpoints";
  * the live counters read just before and just after the call.
  */
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
-
-const admin = createClient(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 const ts = Date.now();
 const DAY = 86_400_000;
@@ -25,14 +21,7 @@ const endpointIds: string[] = [];
 const snapshots: string[] = [];
 
 async function createUser(label: string): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-ops24-${label}-${ts}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  userIds.push(data.user!.id);
-  return data.user!.id;
+  return createTestAccount(`test-ops24-${label}-${ts}@webhooks-test.local`, { track: userIds });
 }
 
 async function endpointFor(userId: string) {
@@ -41,23 +30,9 @@ async function endpointFor(userId: string) {
   return endpoint;
 }
 
-// All 10 parameters are named: the dev database still carries a legacy
-// 9-argument overload (see supabase-team-quota.test.ts).
 async function capture(slug: string, receivedAt = new Date()) {
-  const { data, error } = await admin.rpc("capture_webhook", {
-    p_slug: slug,
-    p_method: "POST",
-    p_path: "/",
-    p_headers: { "content-type": "application/json" },
-    p_body: "{}",
-    p_query_params: {},
-    p_content_type: "application/json",
-    p_ip: "127.0.0.1",
-    p_received_at: receivedAt.toISOString(),
-    p_body_raw: null,
-  });
-  if (error) throw error;
-  expect((data as { status: string }).status).toBe("ok");
+  const { status } = await captureWebhook(slug, { p_received_at: receivedAt.toISOString() });
+  expect(status).toBe("ok");
 }
 
 const utcDay = (date: Date) => date.toISOString().slice(0, 10);

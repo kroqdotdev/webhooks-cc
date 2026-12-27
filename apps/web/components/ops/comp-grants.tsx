@@ -10,6 +10,7 @@ import { Radio, RadioGroup } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
 import { BLOCK_PAGES, BLOCK_REQUESTS } from "@/lib/capacity";
 import type { CompGrant } from "@/lib/ops/comp-grants";
+import { shortDateUtc } from "@/lib/dates";
 import { apiFetch, shortDateTime } from "@/lib/support/client";
 import { cn } from "@/lib/utils";
 import {
@@ -27,16 +28,6 @@ import { useOps } from "./ops-shell";
  * give one-time request blocks, parsed-page credits or a complimentary plan
  * without Polar, and every grant with who gave it, why and how it ended.
  */
-
-/** Grants end at the end of a UTC day, so their dates read in UTC everywhere. */
-export function longDay(iso: string): string {
-  return new Date(iso).toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    timeZone: "UTC",
-  });
-}
 
 function inDays(days: number, from: number): string {
   return new Date(from + days * 86_400_000).toISOString().slice(0, 10);
@@ -67,7 +58,7 @@ export interface GrantOwner {
 function grantSummary(grant: CompGrant): string {
   if (grant.kind === "plan") {
     const seats = grant.seats ? ` with ${grant.seats} seats` : "";
-    return `${planLabel(grant.plan ?? "")}${seats} until ${grant.endsAt ? longDay(grant.endsAt) : "?"}`;
+    return `${planLabel(grant.plan ?? "")}${seats} until ${grant.endsAt ? shortDateUtc(grant.endsAt) : "?"}`;
   }
   const noun = grant.kind === "pages" ? "parsed pages" : "requests";
   return `${count.format(grant.amount ?? 0)} ${noun} (${grant.units} ${grant.units === 1 ? "block" : "blocks"})`;
@@ -173,7 +164,7 @@ export function CompGrantsPanel({
             </h2>
             <p className="text-muted-foreground">
               {current
-                ? `Complimentary ${planLabel(current.plan)}${current.seats ? ` with ${current.seats} seats` : ""} until ${longDay(current.until)}.`
+                ? `Complimentary ${planLabel(current.plan)}${current.seats ? ` with ${current.seats} seats` : ""} until ${shortDateUtc(current.until)}.`
                 : "No complimentary plan."}{" "}
               One-time balance: {count.format(credits.requests)} requests,{" "}
               {count.format(credits.pages)} parsed pages.
@@ -292,7 +283,7 @@ function GrantForm({
   const ask = () => {
     const what =
       kind === "plan"
-        ? `${planLabel(plan)}${owner.kind === "team" ? ` with ${seatCount} seats` : ""} until ${longDay(endOfDay(until))}`
+        ? `${planLabel(plan)}${owner.kind === "team" ? ` with ${seatCount} seats` : ""} until ${shortDateUtc(endOfDay(until))}`
         : `${count.format(amount)} ${kind === "pages" ? "parsed pages" : "requests"}`;
     onAsk({
       title: `Give ${owner.label} ${what}?`,
@@ -307,7 +298,7 @@ function GrantForm({
               cannot be bought on it.
             </p>
             <p>
-              It ends by itself at the end of {longDay(endOfDay(until))} (UTC), and{" "}
+              It ends by itself at the end of {shortDateUtc(endOfDay(until))} (UTC), and{" "}
               {owner.kind === "account"
                 ? "the account goes back to Free"
                 : "the team becomes inactive until its owner subscribes"}

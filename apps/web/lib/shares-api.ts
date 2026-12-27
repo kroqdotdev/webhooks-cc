@@ -7,7 +7,7 @@ import type { ApiName } from "@/lib/tunnels/name-api";
  * CLI does with its key.
  */
 
-export type { ApiName, ApiShare, ApiTunnelLimits, ApiTunnelUsage };
+export type { ApiName, ApiShare, ApiTunnelUsage };
 
 export interface SharesListing {
   shares: ApiShare[];

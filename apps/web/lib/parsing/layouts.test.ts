@@ -1,14 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { Layout } from "@webhooks-cc/sdk/email";
+import { toEmailCapture } from "@/lib/email-capture";
 import type { RequestRecord } from "@/lib/supabase/requests";
 import { forAccount, SHORT_MS } from "@/lib/thread";
-import {
-  attachmentMatcher,
-  chooseLayout,
-  layoutsProblems,
-  lineItemsFromSheets,
-  lineItemsFromText,
-} from "./layouts";
+import { chooseLayout, layoutsProblems, lineItemsFromText } from "./layouts";
+import { attachmentMatcher, lineItemsFromSheets } from "./sheet-items";
 
 function email(subject: string, text: string): RequestRecord {
   return {
@@ -23,24 +19,10 @@ function email(subject: string, text: string): RequestRecord {
     receivedAt: 0,
     kind: "email",
     email: {
+      ...toEmailCapture({})!,
       subject,
       text,
-      html: null,
       from: [{ name: null, address: "orders@acme.example" }],
-      to: [],
-      cc: [],
-      replyTo: [],
-      sender: [],
-      date: null,
-      messageId: null,
-      inReplyTo: [],
-      tag: null,
-      textFromHtml: false,
-      attachments: [],
-      auth: null,
-      smtp: null,
-      parseError: false,
-      truncated: {},
     },
   } as unknown as RequestRecord;
 }
@@ -109,14 +91,17 @@ describe("lineItemsFromText", () => {
   });
 
   it("counts its markers' searches in what it takes", async () => {
+    // The first job of each scan: a slow machine follows it with a longer one.
     const heard: number[] = [];
     const request = email("Order", "x".repeat(40_000));
     const marker = "[a-z]{30}[0-9]";
     for (const markers of [{}, { start: marker }, { start: marker, end: marker }]) {
       const spec = { from: "text" as const, pattern: "[a-z]{50}[A-Z]", ...markers };
+      const jobs: number[] = [];
       await forAccount("acme", () => lineItemsFromText(request, spec), {
-        onJob: (ms) => heard.push(Math.round(ms)),
+        onJob: (ms) => jobs.push(Math.round(ms)),
       });
+      heard.push(jobs[0]!);
     }
     const [plain, one, both] = heard as [number, number, number];
     expect(one - plain).toBeGreaterThanOrEqual(30);

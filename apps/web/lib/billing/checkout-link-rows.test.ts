@@ -1,59 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-
-interface Query {
-  table: string;
-  op: string | null;
-  patch?: Record<string, unknown>;
-  filters: Array<[string, string, unknown]>;
-}
+import { recordQuery, type RecordedQuery } from "@/tests/fakes/recorded-queries";
 
 const mocks = vi.hoisted(() => ({
-  queries: [] as Query[],
+  queries: [] as RecordedQuery[],
   results: [] as Array<{ data: unknown; error: unknown }>,
   reportError: vi.fn(),
 }));
 
-function builder(table: string) {
-  const query: Query = { table, op: null, filters: [] };
-  mocks.queries.push(query);
-  const chain: Record<string, unknown> = {};
-  const filter = (kind: string) => (column: string, value: unknown) => {
-    query.filters.push([kind, column, value]);
-    return chain;
-  };
-  const settle = () => Promise.resolve(mocks.results.shift() ?? { data: null, error: null });
-  Object.assign(chain, {
-    select: () => {
-      query.op ??= "select";
-      return chain;
-    },
-    update: (patch: Record<string, unknown>) => {
-      query.op = "update";
-      query.patch = patch;
-      return chain;
-    },
-    eq: filter("eq"),
-    neq: filter("neq"),
-    in: filter("in"),
-    is: filter("is"),
-    contains: filter("contains"),
-    filter: (column: string, operator: string, value: unknown) => {
-      query.filters.push(["filter", column, `${operator}.${String(value)}`]);
-      return chain;
-    },
-    or: (expression: string) => {
-      query.filters.push(["or", expression, null]);
-      return chain;
-    },
-    maybeSingle: settle,
-    then: (resolve: (value: unknown) => unknown, reject: (error: unknown) => unknown) =>
-      settle().then(resolve, reject),
-  });
-  return chain;
-}
-
 vi.mock("@/lib/supabase/admin", () => ({
-  createAdminClient: () => ({ from: (table: string) => builder(table) }),
+  createAdminClient: () => ({
+    from: (table: string) => recordQuery(mocks.queries, () => mocks.results.shift(), table),
+  }),
 }));
 vi.mock("@/lib/observability", () => ({ reportError: mocks.reportError }));
 
@@ -70,10 +27,10 @@ beforeEach(() => {
 describe("supersedeCheckoutLinks", () => {
   it("records the session that superseded each link", async () => {
     await supersedeCheckoutLinks("polar_checkout_1", null, null);
-    const updates = mocks.queries.filter((q) => q.patch?.status === "superseded");
+    const updates = mocks.queries.filter((q) => q.payload?.status === "superseded");
     expect(updates).toHaveLength(2);
     for (const update of updates) {
-      expect(update.patch).toMatchObject({ paid_checkout_id: "polar_checkout_1" });
+      expect(update.payload).toMatchObject({ paid_checkout_id: "polar_checkout_1" });
     }
   });
 
@@ -84,7 +41,7 @@ describe("supersedeCheckoutLinks", () => {
     expect(mocks.queries).toContainEqual(
       expect.objectContaining({
         op: "update",
-        patch: { paid_checkout_id: "polar_checkout_2" },
+        payload: { paid_checkout_id: "polar_checkout_2" },
         filters: [
           ["eq", "polar_checkout_id", "polar_checkout_2"],
           ["eq", "status", "superseded"],
@@ -152,7 +109,7 @@ describe("an undone session", () => {
     });
     expect(mocks.queries[5]).toMatchObject({
       op: "update",
-      patch: { previous_checkout_ids: ["polar_checkout_0"] },
+      payload: { previous_checkout_ids: ["polar_checkout_0"] },
       // Only while the row still holds the list it was read with.
       filters: [
         ["eq", "id", LINK],

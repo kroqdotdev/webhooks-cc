@@ -17,13 +17,13 @@ import { Button } from "@/components/ui/button";
  * (a mock response reads the HTTP request; a forwarded email its JSON).
  */
 
-export interface PlaceholderChoice {
+interface PlaceholderChoice {
   label: string;
   /** What is inserted, braces included. */
   text: string;
 }
 
-export interface PlaceholderGroup {
+interface PlaceholderGroup {
   label: string;
   choices: PlaceholderChoice[];
 }
@@ -53,7 +53,7 @@ export const REQUEST_PLACEHOLDERS: PlaceholderGroup[] = [
 ];
 
 /** What a forwarded email can read: the fields of its email.received JSON. */
-export const EMAIL_PLACEHOLDERS: PlaceholderGroup[] = [
+const EMAIL_PLACEHOLDERS: PlaceholderGroup[] = [
   {
     label: "From the email",
     choices: [
@@ -75,7 +75,7 @@ export const EMAIL_PLACEHOLDERS: PlaceholderGroup[] = [
 ];
 
 /** The signature check, for forwarded requests. */
-export const SIGNATURE_PLACEHOLDER: PlaceholderGroup = {
+const SIGNATURE_PLACEHOLDER: PlaceholderGroup = {
   label: "From webhooks.cc",
   choices: [
     { label: "Signature check", text: "{{ signature }}" },
@@ -126,11 +126,9 @@ export function insertAtCursor(
 export function PlaceholderMenu({
   groups,
   onInsert,
-  label = "Insert field",
 }: {
   groups: PlaceholderGroup[];
   onInsert: (text: string) => void;
-  label?: string;
 }) {
   return (
     <DropdownMenu>
@@ -144,7 +142,7 @@ export function PlaceholderMenu({
         }
       >
         <Braces className="h-3 w-3" />
-        {label}
+        Insert field
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-64 border shadow-float">
         {groups.map((group, index) => (

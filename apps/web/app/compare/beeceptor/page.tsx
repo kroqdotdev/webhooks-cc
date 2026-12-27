@@ -1,9 +1,10 @@
-import Link from "next/link";
 import { createPageMetadata } from "@/lib/seo";
-import { JsonLd, breadcrumbSchema, faqSchema } from "@/lib/schemas";
 import { ComparisonTable } from "@/components/compare/comparison-table";
 import { ComparisonCTA } from "@/components/compare/comparison-cta";
-import { CompareUpdated } from "@/components/compare/compare-updated";
+import { CompareFaq } from "@/components/compare/compare-faq";
+import { CompareFrame } from "@/components/compare/compare-frame";
+import { SeeAlso } from "@/components/compare/see-also";
+import { WhenToChoose } from "@/components/compare/when-to-choose";
 import { Card } from "@/components/ui/card";
 
 const FAQ_ITEMS = [
@@ -84,146 +85,97 @@ export const metadata = createPageMetadata({
 
 export default function CompareBeeceptorPage() {
   return (
-    <main className="min-h-screen pt-12 pb-20 px-4">
-      <JsonLd
-        data={breadcrumbSchema([
-          { name: "Home", path: "/" },
-          { name: "Compare", path: "/compare" },
-          { name: "webhooks.cc vs Beeceptor", path: "/compare/beeceptor" },
-        ])}
+    <CompareFrame
+      path="/compare/beeceptor"
+      breadcrumb="webhooks.cc vs Beeceptor"
+      heading="Beeceptor alternative: webhooks.cc vs Beeceptor"
+      faq={FAQ_ITEMS}
+    >
+      <p className="text-lg text-muted-foreground mb-10">
+        If you&apos;re looking for a Beeceptor alternative focused on webhook testing, webhooks.cc
+        captures real payloads, replays them, and lets you assert on them in automated tests.
+        Beeceptor excels at API mocking: define rules, return canned responses, proxy requests. Both
+        inspect HTTP requests, but they solve different problems.
+      </p>
+
+      {/* Feature table */}
+      <h2 className="text-2xl font-bold mb-4">Feature comparison</h2>
+      <ComparisonTable
+        tools={[{ name: "webhooks.cc", ours: true }, { name: "Beeceptor" }]}
+        rows={ROWS}
+        className="mb-10"
       />
-      <JsonLd data={faqSchema(FAQ_ITEMS)} />
 
-      <article className="max-w-4xl mx-auto">
-        <CompareUpdated
-          path="/compare/beeceptor"
-          name="Beeceptor alternative: webhooks.cc vs Beeceptor"
-        />
-        <h1 className="text-4xl md:text-5xl font-bold mb-4">
-          Beeceptor alternative: webhooks.cc vs Beeceptor
-        </h1>
-        <p className="text-lg text-muted-foreground mb-10">
-          If you&apos;re looking for a Beeceptor alternative focused on webhook testing, webhooks.cc
-          captures real payloads, replays them, and lets you assert on them in automated tests.
-          Beeceptor excels at API mocking: define rules, return canned responses, proxy requests.
-          Both inspect HTTP requests, but they solve different problems.
-        </p>
+      <ComparisonCTA compact />
 
-        {/* Feature table */}
-        <h2 className="text-2xl font-bold mb-4">Feature comparison</h2>
-        <ComparisonTable
-          tools={[{ name: "webhooks.cc", ours: true }, { name: "Beeceptor" }]}
-          rows={ROWS}
-          className="mb-10"
-        />
+      {/* Key differences */}
+      <h2 className="text-2xl font-bold mb-4">Key differences</h2>
+      <div className="space-y-6 mb-10">
+        <Card>
+          <h3 className="text-lg font-bold mb-2">API mocking vs webhook inspection</h3>
+          <p className="text-muted-foreground">
+            Beeceptor&apos;s strength is simulating APIs you depend on: define URL patterns, set
+            response rules, proxy traffic to real backends. webhooks.cc does the opposite: it
+            receives real webhooks from services you integrate with (Stripe, GitHub, Twilio), and
+            email at its own addresses, and gives you tools to inspect, search, replay, forward, and
+            assert on those payloads. Its response rules answer the sender, but it does not proxy
+            traffic to a backend.
+          </p>
+        </Card>
 
-        <ComparisonCTA compact />
+        <Card>
+          <h3 className="text-lg font-bold mb-2">Developer tooling depth</h3>
+          <p className="text-muted-foreground">
+            webhooks.cc provides three integration layers beyond the dashboard: a CLI for tunneling
+            webhooks to localhost, SDKs for TypeScript, Python and Go for programmatic access and CI
+            assertions, and an MCP server for AI coding agents. Beeceptor has a CLI tunnel and a
+            remote MCP server too, built around its mock rules, and offers its management API for CI
+            on the Team plan and up. Team collaboration on webhooks.cc costs $12/seat/month, with
+            each seat adding 100,000 pooled requests, while Beeceptor&apos;s Team plan costs
+            $25/month.
+          </p>
+        </Card>
 
-        {/* Key differences */}
-        <h2 className="text-2xl font-bold mb-4">Key differences</h2>
-        <div className="space-y-6 mb-10">
-          <Card>
-            <h3 className="text-lg font-bold mb-2">API mocking vs webhook inspection</h3>
-            <p className="text-muted-foreground">
-              Beeceptor&apos;s strength is simulating APIs you depend on: define URL patterns, set
-              response rules, proxy traffic to real backends. webhooks.cc does the opposite: it
-              receives real webhooks from services you integrate with (Stripe, GitHub, Twilio), and
-              email at its own addresses, and gives you tools to inspect, search, replay, forward,
-              and assert on those payloads. Its response rules answer the sender, but it does not
-              proxy traffic to a backend.
-            </p>
-          </Card>
+        <Card>
+          <h3 className="text-lg font-bold mb-2">Request replay</h3>
+          <p className="text-muted-foreground">
+            webhooks.cc lets you replay any captured request to a target URL, useful for
+            re-triggering webhook handlers during debugging without asking the sender to resend.
+            Beeceptor focuses on request logging (exported as HAR) rather than replay workflows.
+          </p>
+        </Card>
+      </div>
 
-          <Card>
-            <h3 className="text-lg font-bold mb-2">Developer tooling depth</h3>
-            <p className="text-muted-foreground">
-              webhooks.cc provides three integration layers beyond the dashboard: a CLI for
-              tunneling webhooks to localhost, SDKs for TypeScript, Python and Go for programmatic
-              access and CI assertions, and an MCP server for AI coding agents. Beeceptor has a CLI
-              tunnel and a remote MCP server too, built around its mock rules, and offers its
-              management API for CI on the Team plan and up. Team collaboration on webhooks.cc costs
-              $12/seat/month, with each seat adding 100,000 pooled requests, while Beeceptor&apos;s
-              Team plan costs $25/month.
-            </p>
-          </Card>
+      <WhenToChoose
+        webhooksCc={[
+          "Capture and inspect real webhook payloads from live services",
+          "Replay requests to re-trigger webhook handlers",
+          "SDK assertions for webhook payloads in CI",
+          "MCP integration for AI coding agent workflows",
+          "CLI tunnel that captures + forwards in one step",
+          "Email capture alongside webhooks, parsed and forwarded as JSON",
+        ]}
+        other="Beeceptor"
+        otherNeeds={[
+          "Full API mocking with routing rules and conditions",
+          "Proxy interception between your app and external APIs",
+          "CORS proxy for frontend development",
+          "Simulating APIs that don't exist yet",
+        ]}
+      />
 
-          <Card>
-            <h3 className="text-lg font-bold mb-2">Request replay</h3>
-            <p className="text-muted-foreground">
-              webhooks.cc lets you replay any captured request to a target URL, useful for
-              re-triggering webhook handlers during debugging without asking the sender to resend.
-              Beeceptor focuses on request logging (exported as HAR) rather than replay workflows.
-            </p>
-          </Card>
-        </div>
+      <CompareFaq items={FAQ_ITEMS} />
 
-        {/* When to choose */}
-        <div className="grid md:grid-cols-2 gap-4 mb-10">
-          <Card>
-            <h2 className="text-xl font-bold mb-3">Choose webhooks.cc when you need</h2>
-            <ul className="list-disc list-inside text-muted-foreground space-y-1.5">
-              <li>Capture and inspect real webhook payloads from live services</li>
-              <li>Replay requests to re-trigger webhook handlers</li>
-              <li>SDK assertions for webhook payloads in CI</li>
-              <li>MCP integration for AI coding agent workflows</li>
-              <li>CLI tunnel that captures + forwards in one step</li>
-              <li>Email capture alongside webhooks, parsed and forwarded as JSON</li>
-            </ul>
-          </Card>
-          <Card>
-            <h2 className="text-xl font-bold mb-3">Choose Beeceptor when you need</h2>
-            <ul className="list-disc list-inside text-muted-foreground space-y-1.5">
-              <li>Full API mocking with routing rules and conditions</li>
-              <li>Proxy interception between your app and external APIs</li>
-              <li>CORS proxy for frontend development</li>
-              <li>Simulating APIs that don&apos;t exist yet</li>
-            </ul>
-          </Card>
-        </div>
+      <SeeAlso
+        links={[
+          ["/compare/webhook-site", "Webhook.site alternative"],
+          ["/compare/requestbin", "RequestBin alternative"],
+          ["/compare/ngrok", "ngrok alternative"],
+        ]}
+      />
 
-        {/* FAQ */}
-        <h2 className="text-2xl font-bold mb-4">Frequently asked questions</h2>
-        <div className="space-y-4 mb-4">
-          {FAQ_ITEMS.map((item) => (
-            <Card key={item.question}>
-              <h3 className="font-bold mb-2">{item.question}</h3>
-              <p className="text-muted-foreground text-sm">{item.answer}</p>
-            </Card>
-          ))}
-        </div>
-
-        {/* More comparisons */}
-        <p className="text-sm text-muted-foreground mb-0">
-          See also:{" "}
-          <Link
-            href="/compare/webhook-site"
-            className="font-semibold hover:text-primary transition-colors"
-          >
-            Webhook.site alternative
-          </Link>
-          {" · "}
-          <Link
-            href="/compare/requestbin"
-            className="font-semibold hover:text-primary transition-colors"
-          >
-            RequestBin alternative
-          </Link>
-          {" · "}
-          <Link
-            href="/compare/ngrok"
-            className="font-semibold hover:text-primary transition-colors"
-          >
-            ngrok alternative
-          </Link>
-          {" · "}
-          <Link href="/compare" className="font-semibold hover:text-primary transition-colors">
-            All comparisons
-          </Link>
-        </p>
-
-        {/* CTA */}
-        <ComparisonCTA />
-      </article>
-    </main>
+      {/* CTA */}
+      <ComparisonCTA />
+    </CompareFrame>
   );
 }

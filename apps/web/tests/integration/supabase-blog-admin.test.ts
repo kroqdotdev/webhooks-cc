@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/supabase/database";
 import { GET as listBlogPosts, POST as createBlogPostRoute } from "@/app/api/blog/route";
 import {
@@ -7,6 +6,7 @@ import {
   GET as getBlogPostRoute,
   PATCH as updateBlogPostRoute,
 } from "@/app/api/blog/[slug]/route";
+import { adminClient } from "./helpers/clients";
 
 vi.mock("next/cache", () => ({
   revalidatePath: vi.fn(),
@@ -18,18 +18,40 @@ vi.mock("next/server", () => ({
   }),
 }));
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
 const BLOG_API_SECRET = `blog-secret-${Date.now()}`;
 
-if (!SERVICE_ROLE_KEY) {
-  throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required for integration tests");
-}
+const admin = adminClient<Database>();
 
-const admin = createClient<Database>(SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+/** Asks the route for a valid draft, with the fields given here instead. */
+function createPost(overrides: Record<string, unknown>) {
+  return createBlogPostRoute(
+    new Request("https://webhooks.cc/api/blog", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${BLOG_API_SECRET}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        title: "API Blog Post",
+        description: "API Blog Post Description",
+        content: "# API Blog Post",
+        category: "Guides",
+        readMinutes: 5,
+        tags: ["api"],
+        status: "draft",
+        authorName: "webhooks.cc",
+        seoTitle: "API Blog Post",
+        seoDescription: "SEO description",
+        featured: false,
+        keywords: ["api"],
+        schemaType: "tech-article",
+        changeFrequency: "monthly",
+        priority: 0.5,
+        ...overrides,
+      }),
+    })
+  );
+}
 
 describe("Supabase Blog Admin API Integration", () => {
   beforeAll(() => {
@@ -43,33 +65,7 @@ describe("Supabase Blog Admin API Integration", () => {
   it("creates, lists, fetches, updates, and deletes blog posts via the new web API routes", async () => {
     const slug = `api-blog-${Date.now()}`;
 
-    const createResponse = await createBlogPostRoute(
-      new Request("https://webhooks.cc/api/blog", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${BLOG_API_SECRET}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          slug,
-          title: "API Blog Post",
-          description: "API Blog Post Description",
-          content: "# API Blog Post",
-          category: "Guides",
-          readMinutes: 5,
-          tags: ["api"],
-          status: "draft",
-          authorName: "webhooks.cc",
-          seoTitle: "API Blog Post",
-          seoDescription: "SEO description",
-          featured: false,
-          keywords: ["api"],
-          schemaType: "tech-article",
-          changeFrequency: "monthly",
-          priority: 0.5,
-        }),
-      })
-    );
+    const createResponse = await createPost({ slug });
 
     expect(createResponse.status).toBe(201);
     const created = (await createResponse.json()) as { id: string; slug: string };
@@ -159,66 +155,14 @@ describe("Supabase Blog Admin API Integration", () => {
   it("returns 400s for invalid create and update payloads instead of bubbling database errors", async () => {
     const slug = `api-blog-invalid-${Date.now()}`;
 
-    const invalidCreateResponse = await createBlogPostRoute(
-      new Request("https://webhooks.cc/api/blog", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${BLOG_API_SECRET}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          slug,
-          title: "Invalid Blog Post",
-          description: "Missing required fields and wrong types",
-          content: "# Invalid",
-          category: "Guides",
-          readMinutes: "5",
-          tags: ["api"],
-          status: "draft",
-          authorName: "webhooks.cc",
-          seoTitle: "Invalid",
-          seoDescription: "Invalid",
-          featured: false,
-          keywords: ["api"],
-          schemaType: "tech-article",
-          changeFrequency: "monthly",
-          priority: 0.5,
-        }),
-      })
-    );
+    const invalidCreateResponse = await createPost({ slug, readMinutes: "5" });
 
     expect(invalidCreateResponse.status).toBe(400);
     await expect(invalidCreateResponse.json()).resolves.toEqual({
       error: "invalid_body",
     });
 
-    const createResponse = await createBlogPostRoute(
-      new Request("https://webhooks.cc/api/blog", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${BLOG_API_SECRET}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          slug,
-          title: "Valid Blog Post",
-          description: "Valid Blog Post Description",
-          content: "# Valid Blog Post",
-          category: "Guides",
-          readMinutes: 5,
-          tags: ["api"],
-          status: "draft",
-          authorName: "webhooks.cc",
-          seoTitle: "Valid Blog Post",
-          seoDescription: "SEO description",
-          featured: false,
-          keywords: ["api"],
-          schemaType: "tech-article",
-          changeFrequency: "monthly",
-          priority: 0.5,
-        }),
-      })
-    );
+    const createResponse = await createPost({ slug });
 
     expect(createResponse.status).toBe(201);
 

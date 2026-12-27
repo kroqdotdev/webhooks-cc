@@ -49,12 +49,6 @@ export function overageCents(requests: number): number {
   return Math.round((Math.max(0, requests) * OVERAGE_BLOCK_CENTS) / BLOCK_REQUESTS);
 }
 
-/** Whole blocks in a request count, or null when it is not a positive multiple of a block. */
-export function blocksFromRequests(requests: number): number | null {
-  if (!Number.isInteger(requests) || requests <= 0 || requests % BLOCK_REQUESTS !== 0) return null;
-  return requests / BLOCK_REQUESTS;
-}
-
 /** A block count from user input, or null when it is outside 1..MAX_BLOCKS. */
 export function parseBlockCount(
   value: unknown,

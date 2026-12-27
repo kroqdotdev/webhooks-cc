@@ -1,8 +1,8 @@
+import { TextLink } from "@/components/ui/text-link";
 import { WebhookSender } from "@/components/tools/webhook-sender";
 import {
   NextStep,
   ReferenceTable,
-  TextLink,
   ToolLink,
   ToolPageFrame,
   ToolSection,

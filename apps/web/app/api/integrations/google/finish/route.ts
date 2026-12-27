@@ -1,3 +1,4 @@
+import { accountActive } from "@/lib/account-status";
 import { auditUserAction } from "@/lib/audit";
 import {
   clearHandoffCookie,
@@ -45,6 +46,8 @@ export async function GET(request: Request) {
   const config = googleConfig();
   if (!config) return back(ticket.state.returnTo, "failed");
   try {
+    // The flow outlives the session check it started with.
+    if (!(await accountActive(ticket.state.userId))) return back(ticket.state.returnTo, "failed");
     const account = await exchangeCode(config, ticket.code, ticket.state.verifier);
     const connection = await saveGoogleConnection(ticket.state.userId, account);
     await auditUserAction(request, ticket.state.userId, {

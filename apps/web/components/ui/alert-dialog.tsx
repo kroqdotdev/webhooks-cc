@@ -65,11 +65,12 @@ function AlertDialogDescription({
 function AlertDialogAction({
   className,
   onClick,
+  variant,
   ...props
-}: Styled<AlertDialogPrimitive.Close.Props>) {
+}: Styled<AlertDialogPrimitive.Close.Props> & { variant?: "default" | "destructive" }) {
   return (
     <AlertDialogPrimitive.Close
-      className={cn(buttonVariants(), className)}
+      className={cn(buttonVariants({ variant }), className)}
       onClick={(event) => {
         onClick?.(event);
         if (event.defaultPrevented) event.preventBaseUIHandler();

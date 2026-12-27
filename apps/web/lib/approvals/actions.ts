@@ -1,4 +1,5 @@
 import { createAdminClient } from "@/lib/supabase/admin";
+import { longDateUtc } from "@/lib/dates";
 import { recordBillingAttention } from "@/lib/billing/attention";
 import type { Json } from "@/lib/supabase/database";
 import {
@@ -20,7 +21,8 @@ import { createRequestShare } from "@/lib/supabase/request-shares";
 import { TURNED_OFF_ERROR } from "@/lib/supabase/teams-endpoints";
 import { SHARE_EXPIRY_DAYS, type ShareExpiryDays } from "@/lib/request-share";
 import { TeamBillingError } from "@/lib/supabase/team-billing";
-import { createInvite, deleteTeam, listTeamsForUser } from "@/lib/supabase/teams";
+import { createInvite } from "@/lib/supabase/teams-invites";
+import { deleteTeam, listTeamsForUser } from "@/lib/supabase/teams-crud";
 import { webhooksOrigin } from "@/lib/site";
 import { isUuid } from "@/lib/uuid";
 import { cleanUntrustedName } from "@/lib/untrusted-name";
@@ -36,13 +38,9 @@ import {
   runEndpointAssist,
   type AssistInput,
 } from "@/lib/ai/endpoint-assist";
-import {
-  accessToken,
-  googleConfig,
-  GoogleError,
-  sheetTitles,
-  spreadsheetUrl,
-} from "@/lib/integrations/google";
+import { accessToken, googleConfig, GoogleError, sheetTitles } from "@/lib/integrations/google";
+import { spreadsheetUrl } from "@/lib/integrations/google-return";
+import { SPREADSHEET_ID } from "@/lib/integrations/sheets";
 import { googleRefreshToken, listGoogleConnections } from "@/lib/supabase/google-connections";
 import {
   BILLING_OUTCOME_UNKNOWN,
@@ -61,14 +59,14 @@ import {
 } from "@/lib/billing/change";
 import { formatCents } from "@/lib/team-pricing";
 import {
-  AGENT_BUDGET_RENEWAL_NOTE,
-  getAgentBudget,
+  getAgentBudgetState,
   keyLabel,
   MAX_AGENT_BUDGET_CENTS,
   parseBudgetCents,
   emailBudgetSet,
   setAgentBudget,
 } from "@/lib/billing/agent-budget";
+import { AGENT_BUDGET_RENEWAL_NOTE } from "@/lib/billing/agent-budget-words";
 
 /**
  * What an approval can ask for. Each action checks its parameters when the
@@ -633,8 +631,6 @@ const connectGoogle: ActionSpec<Record<string, never>> = {
 // Choosing an existing spreadsheet from Drive
 // ---------------------------------------------------------------------------
 
-const SPREADSHEET_ID = /^[A-Za-z0-9_-]{20,100}$/;
-
 interface PickParams {
   connectionId: string;
   email: string | null;
@@ -799,13 +795,7 @@ interface BillingParams extends BillingChangeRequest {
 }
 
 function longDay(isoTime: string | null | undefined): string {
-  if (!isoTime) return "the end of the period";
-  return new Date(isoTime).toLocaleDateString("en-US", {
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-    timeZone: "UTC",
-  });
+  return isoTime ? longDateUtc(isoTime) : "the end of the period";
 }
 
 function chargeWords(quote: BillingQuote): string {
@@ -1004,7 +994,7 @@ const agentBudget: ActionSpec<AgentBudgetParams> = {
       if (!team) return { ok: false, error: "Team not found or not owner", status: 404 };
       teamName = cleanTeamName(team.name);
     }
-    const current = await getAgentBudget({ userId, teamId: teamId as string | null });
+    const current = await getAgentBudgetState({ userId, teamId: teamId as string | null });
     if (!current) return { ok: false, error: "Not found", status: 404 };
     if (budgetCents <= current.budgetCents) {
       return { ok: false, error: "That does not raise the budget; lower it without an approval" };
@@ -1032,7 +1022,7 @@ const agentBudget: ActionSpec<AgentBudgetParams> = {
   summary: ({ teamId, budgetCents }) =>
     `Set the agent budget of ${teamId ? "a team you own" : "your account"} to ${formatCents(budgetCents)} per 30 days.`,
   details: async ({ teamId, teamName, budgetCents }, userId) => {
-    const current = await getAgentBudget({ userId, teamId });
+    const current = await getAgentBudgetState({ userId, teamId });
     const now = current ? current.budgetCents : null;
     return [
       {

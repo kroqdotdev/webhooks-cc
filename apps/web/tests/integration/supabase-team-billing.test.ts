@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import type { Database, Json } from "@/lib/supabase/database";
 
 // Subscription webhooks re-read the subscription from Polar to mirror its
@@ -13,27 +12,19 @@ vi.mock("@/lib/polar", async (importOriginal) => {
     }),
   };
 });
+import { teamRequestLimit } from "@/lib/entitlements";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import {
-  TEAM_SEAT_REQUEST_LIMIT,
   applyTeamPolarWebhookEvent,
   claimPendingCheckoutSlot,
   releasePendingCheckoutLease,
 } from "@/lib/supabase/team-billing";
+import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
+import { createTestTeam, shareEndpoint } from "./helpers/teams";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
+const admin = adminClient<Database>();
 
-if (!SERVICE_ROLE_KEY) {
-  throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required for integration tests");
-}
-
-const admin = createClient<Database>(SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
-
-const TEST_PASSWORD = "TestPassword123!";
 const ts = Date.now();
 
 // Team billing is plan-independent — no user below is upgraded to Pro.
@@ -56,28 +47,7 @@ const createdTeamIds: string[] = [];
 const createdEndpointIds: string[] = [];
 
 async function createTestUser(email: string, name: string): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email,
-    password: TEST_PASSWORD,
-    email_confirm: true,
-    user_metadata: { full_name: name },
-  });
-  if (error) throw error;
-  const userId = data.user!.id;
-  createdUserIds.push(userId);
-  return userId;
-}
-
-async function createTestTeam(userId: string, name: string): Promise<string> {
-  const { data, error } = await admin.rpc("create_team_with_owner", {
-    p_user_id: userId,
-    p_name: name,
-  });
-  if (error) throw error;
-  const team = data as { id?: string; error?: string };
-  if (!team.id) throw new Error(`create_team_with_owner failed: ${team.error}`);
-  createdTeamIds.push(team.id);
-  return team.id;
+  return createTestAccount(email, { name, track: createdUserIds });
 }
 
 /** team_members is deny-all under RLS; the service-role client bypasses it. */
@@ -120,8 +90,8 @@ async function setRequestsUsed(teamId: string, used: number) {
 }
 
 /** A team with an owner membership plus one member membership. */
-async function createSeatTeam(name: string, polarSeatId: string | null = null) {
-  const teamId = await createTestTeam(ownerId, name);
+async function createSeatTeam(polarSeatId: string | null = null) {
+  const teamId = await createTestTeam(ownerId, { track: createdTeamIds });
   await addMember(teamId, memberId, polarSeatId);
   return teamId;
 }
@@ -150,7 +120,7 @@ describe("applyTeamPolarWebhookEvent — subscription lifecycle", () => {
   const periodEnd = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
 
   beforeAll(async () => {
-    teamId = await createTestTeam(ownerId, `TB Lifecycle ${ts}`);
+    teamId = await createTestTeam(ownerId, { track: createdTeamIds });
   });
 
   it("activates the team on subscription.created", async () => {
@@ -169,7 +139,7 @@ describe("applyTeamPolarWebhookEvent — subscription lifecycle", () => {
     expect(team.polar_customer_id).toBe(LIFECYCLE_CUSTOMER_ID);
     expect(team.subscription_status).toBe("active");
     expect(team.seats).toBe(5);
-    expect(team.request_limit).toBe(5 * TEAM_SEAT_REQUEST_LIMIT);
+    expect(team.request_limit).toBe(teamRequestLimit(5, false));
     expect(team.cancel_at_period_end).toBe(false);
     expect(new Date(team.period_start!).toISOString()).toBe(periodStart.toISOString());
     expect(new Date(team.period_end!).toISOString()).toBe(periodEnd.toISOString());
@@ -253,7 +223,7 @@ describe("applyTeamPolarWebhookEvent — subscription lifecycle", () => {
     expect(team.polar_subscription_id).toBe("sub_2");
     expect(team.subscription_status).toBe("active");
     expect(team.seats).toBe(3);
-    expect(team.request_limit).toBe(3 * TEAM_SEAT_REQUEST_LIMIT);
+    expect(team.request_limit).toBe(teamRequestLimit(3, false));
     expect(team.requests_used).toBe(0);
     expect(new Date(team.period_end!).toISOString()).toBe(newEnd.toISOString());
   });
@@ -263,13 +233,8 @@ describe("applyTeamPolarWebhookEvent — stale subscription events", () => {
   const periodStart = new Date(Date.now() - 60_000);
   const periodEnd = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
 
-  async function activatedTeam(
-    name: string,
-    subscriptionId: string,
-    customerId: string,
-    owner = ownerId
-  ) {
-    const teamId = await createTestTeam(owner, name);
+  async function activatedTeam(subscriptionId: string, customerId: string, owner = ownerId) {
+    const teamId = await createTestTeam(owner, { track: createdTeamIds });
     await applyTeamPolarWebhookEvent("subscription.created", teamId, {
       id: subscriptionId,
       customer_id: customerId,
@@ -284,7 +249,7 @@ describe("applyTeamPolarWebhookEvent — stale subscription events", () => {
 
   it("keeps a revoked team deactivated when a late cancel event arrives", async () => {
     const customerId = `cus_stale_revoked_${ts}`;
-    const teamId = await activatedTeam(`TB Stale Revoked ${ts}`, "sub_stale_1", customerId);
+    const teamId = await activatedTeam("sub_stale_1", customerId);
 
     await applyTeamPolarWebhookEvent("subscription.revoked", teamId, {
       id: "sub_stale_1",
@@ -315,7 +280,7 @@ describe("applyTeamPolarWebhookEvent — stale subscription events", () => {
 
   it("ignores cancel events belonging to a different subscription", async () => {
     const customerId = `cus_stale_mismatch_${ts}`;
-    const teamId = await activatedTeam(`TB Stale Mismatch ${ts}`, "sub_stale_2", customerId);
+    const teamId = await activatedTeam("sub_stale_2", customerId);
 
     await applyTeamPolarWebhookEvent("subscription.canceled", teamId, {
       id: "sub_previous",
@@ -329,7 +294,7 @@ describe("applyTeamPolarWebhookEvent — stale subscription events", () => {
 
   it("resets pooled usage when a renewal advances the period on the same subscription", async () => {
     const customerId = `cus_renewal_${ts}`;
-    const teamId = await activatedTeam(`TB Renewal ${ts}`, "sub_renewal", customerId, altOwnerId);
+    const teamId = await activatedTeam("sub_renewal", customerId, altOwnerId);
     await setRequestsUsed(teamId, 4321);
 
     // Polar renewals keep the subscription id and only advance the period
@@ -356,12 +321,7 @@ describe("applyTeamPolarWebhookEvent — stale subscription events", () => {
 
   it("keeps stored period bounds and usage when a stale update arrives out of order", async () => {
     const customerId = `cus_stale_period_${ts}`;
-    const teamId = await activatedTeam(
-      `TB Stale Period ${ts}`,
-      "sub_stale_period",
-      customerId,
-      altOwnerId
-    );
+    const teamId = await activatedTeam("sub_stale_period", customerId, altOwnerId);
     await setRequestsUsed(teamId, 777);
 
     const staleStart = new Date(periodStart.getTime() - 30 * 24 * 60 * 60 * 1000);
@@ -383,12 +343,7 @@ describe("applyTeamPolarWebhookEvent — stale subscription events", () => {
 
   it("ignores a revoked event belonging to a replaced subscription", async () => {
     const customerId = `cus_revoked_mismatch_${ts}`;
-    const teamId = await activatedTeam(
-      `TB Revoked Mismatch ${ts}`,
-      "sub_current",
-      customerId,
-      altOwnerId
-    );
+    const teamId = await activatedTeam("sub_current", customerId, altOwnerId);
 
     // A delayed revoke for the subscription this team already replaced must
     // not deactivate the current, paying one.
@@ -405,12 +360,7 @@ describe("applyTeamPolarWebhookEvent — stale subscription events", () => {
 
   it("keeps the team active when a live event carries an unrecognized status", async () => {
     const customerId = `cus_unknown_status_${ts}`;
-    const teamId = await activatedTeam(
-      `TB Unknown Status ${ts}`,
-      "sub_unknown",
-      customerId,
-      altOwnerId
-    );
+    const teamId = await activatedTeam("sub_unknown", customerId, altOwnerId);
 
     // subscription_status null is the deactivation gate, so an unknown status
     // value on a live-subscription event must never null it.
@@ -430,7 +380,7 @@ describe("applyTeamPolarWebhookEvent — stale subscription events", () => {
 
   it("ignores subscription events for a foreign subscription while another is live", async () => {
     const customerId = `cus_foreign_${ts}`;
-    const teamId = await activatedTeam(`TB Foreign Sub ${ts}`, "sub_live", customerId, altOwnerId);
+    const teamId = await activatedTeam("sub_live", customerId, altOwnerId);
 
     // A double-checkout's second subscription (or a stale cross-subscription
     // event) must never overwrite the subscription the team actually tracks.
@@ -451,7 +401,7 @@ describe("applyTeamPolarWebhookEvent — stale subscription events", () => {
 
   it("keeps a revoked team deactivated on stale updated/active, reactivates on created", async () => {
     const customerId = `cus_postrevoke_${ts}`;
-    const teamId = await activatedTeam(`TB Post Revoke ${ts}`, "sub_gone", customerId, altOwnerId);
+    const teamId = await activatedTeam("sub_gone", customerId, altOwnerId);
 
     await applyTeamPolarWebhookEvent("subscription.revoked", teamId, {
       id: "sub_gone",
@@ -497,7 +447,7 @@ describe("applyTeamPolarWebhookEvent — stale subscription events", () => {
   });
 
   it("activates with a one-seat pool when the payload carries no seat count", async () => {
-    const teamId = await createTestTeam(ownerId, `TB Seatless ${ts}`);
+    const teamId = await createTestTeam(ownerId, { track: createdTeamIds });
 
     await applyTeamPolarWebhookEvent("subscription.created", teamId, {
       id: "sub_seatless",
@@ -512,7 +462,7 @@ describe("applyTeamPolarWebhookEvent — stale subscription events", () => {
     const team = await getTeam(teamId);
     expect(team.subscription_status).toBe("active");
     expect(team.seats).toBeGreaterThanOrEqual(1);
-    expect(team.request_limit).toBeGreaterThanOrEqual(TEAM_SEAT_REQUEST_LIMIT);
+    expect(team.request_limit).toBeGreaterThanOrEqual(teamRequestLimit(1, false));
   });
 });
 
@@ -522,7 +472,7 @@ describe("pending-checkout claim", () => {
   let teamId: string;
 
   beforeAll(async () => {
-    teamId = await createTestTeam(altOwnerId, `TB Claim ${ts}`);
+    teamId = await createTestTeam(altOwnerId, { track: createdTeamIds });
   });
 
   async function setPending(value: Json | null) {
@@ -625,7 +575,7 @@ describe("pending-checkout claim", () => {
 describe("update_team_seats RPC", () => {
   it("updates seats and pool limit atomically, and refuses to undercut membership", async () => {
     // Two memberships: the alt owner plus one invitee.
-    const teamId = await createTestTeam(altOwnerId, `TB Seat RPC ${ts}`);
+    const teamId = await createTestTeam(altOwnerId, { track: createdTeamIds });
     await addMember(teamId, memberId);
 
     const { data: ok, error } = await admin.rpc("update_team_seats", {
@@ -637,7 +587,7 @@ describe("update_team_seats RPC", () => {
 
     let team = await getTeam(teamId);
     expect(team.seats).toBe(4);
-    expect(team.request_limit).toBe(4 * TEAM_SEAT_REQUEST_LIMIT);
+    expect(team.request_limit).toBe(teamRequestLimit(4, false));
 
     const { data: refused } = await admin.rpc("update_team_seats", {
       p_team_id: teamId,
@@ -647,7 +597,7 @@ describe("update_team_seats RPC", () => {
 
     team = await getTeam(teamId);
     expect(team.seats).toBe(4);
-    expect(team.request_limit).toBe(4 * TEAM_SEAT_REQUEST_LIMIT);
+    expect(team.request_limit).toBe(teamRequestLimit(4, false));
   });
 
   it("reports a missing team and an out-of-range seat count without writing", async () => {
@@ -657,7 +607,7 @@ describe("update_team_seats RPC", () => {
     });
     expect(notFound).toMatchObject({ status: "not_found" });
 
-    const teamId = await createTestTeam(altOwnerId, `TB Seat RPC Bounds ${ts}`);
+    const teamId = await createTestTeam(altOwnerId, { track: createdTeamIds });
     const { data: invalid } = await admin.rpc("update_team_seats", {
       p_team_id: teamId,
       p_seats: 0,
@@ -671,7 +621,7 @@ describe("update_team_seats RPC", () => {
 
 describe("applyTeamPolarWebhookEvent — seat events", () => {
   it("removes the seated member on customer_seat.revoked but never the owner", async () => {
-    const teamId = await createSeatTeam(`TB Seat Revoke ${ts}`, "seat_member");
+    const teamId = await createSeatTeam("seat_member");
 
     await applyTeamPolarWebhookEvent("customer_seat.revoked", teamId, {
       id: "seat_member",
@@ -691,19 +641,14 @@ describe("applyTeamPolarWebhookEvent — seat events", () => {
   });
 
   it("removes the revoked member's endpoint shares along with the membership", async () => {
-    const teamId = await createSeatTeam(`TB Seat Share Cleanup ${ts}`, "seat_shared");
+    const teamId = await createSeatTeam("seat_shared");
 
     const endpoint = await createEndpointForUser({
       userId: memberId,
       name: "TB Seat Share EP",
     });
     createdEndpointIds.push(endpoint.id);
-    const { error: shareError } = await admin.from("team_endpoints").insert({
-      team_id: teamId,
-      endpoint_id: endpoint.id,
-      shared_by: memberId,
-    });
-    if (shareError) throw shareError;
+    await shareEndpoint(teamId, endpoint.id, memberId);
 
     await applyTeamPolarWebhookEvent("customer_seat.revoked", teamId, {
       id: "seat_shared",
@@ -727,7 +672,7 @@ describe("applyTeamPolarWebhookEvent — seat events", () => {
     "hands the revoked member's team names to the owner and ends their runs under them",
     { retry: 2 },
     async () => {
-      const teamId = await createSeatTeam(`TB Seat Names ${ts}`, "seat_names");
+      const teamId = await createSeatTeam("seat_names");
       // Paid for, so the run is within its access until the seat is lost.
       const { error: teamError } = await admin
         .from("teams")
@@ -801,7 +746,7 @@ describe("applyTeamPolarWebhookEvent — seat events", () => {
   );
 
   it("ignores a revoked event for a seat the member no longer holds", async () => {
-    const teamId = await createSeatTeam(`TB Seat Stale Revoke ${ts}`, "seat_replacement");
+    const teamId = await createSeatTeam("seat_replacement");
 
     // A delayed revoke for the member's old seat must not remove a member who
     // has since been re-seated under a new seat id.
@@ -816,7 +761,7 @@ describe("applyTeamPolarWebhookEvent — seat events", () => {
   });
 
   it("falls back to the seat email when the seat carries no user metadata", async () => {
-    const teamId = await createSeatTeam(`TB Seat Email ${ts}`);
+    const teamId = await createSeatTeam();
 
     await applyTeamPolarWebhookEvent("customer_seat.revoked", teamId, {
       id: "seat_email",
@@ -827,7 +772,7 @@ describe("applyTeamPolarWebhookEvent — seat events", () => {
   });
 
   it("stores the seat id on customer_seat.claimed without overwriting an existing one", async () => {
-    const teamId = await createSeatTeam(`TB Seat Claim ${ts}`);
+    const teamId = await createSeatTeam();
 
     await applyTeamPolarWebhookEvent("customer_seat.claimed", teamId, {
       id: "seat_1",

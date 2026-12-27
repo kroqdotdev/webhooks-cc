@@ -1,6 +1,7 @@
 import { AGENT_BUDGET_RENEWAL_NOTE } from "@/lib/billing/agent-budget-words";
 import type { EmailMessage } from "./mailer";
 import { formatCents } from "@/lib/team-pricing";
+import { escapeHtml } from "@/lib/escape-html";
 
 /**
  * The owner's notices about an agent spend budget (lib/billing/agent-budget.ts):
@@ -15,15 +16,6 @@ import { formatCents } from "@/lib/team-pricing";
  */
 
 const RENEWAL_NOTE = AGENT_BUDGET_RENEWAL_NOTE;
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-}
 
 function accountWords(teamName: string | null): string {
   return teamName ? `the team "${teamName}"` : "your account";

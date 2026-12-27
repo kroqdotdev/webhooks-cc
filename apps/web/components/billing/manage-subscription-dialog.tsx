@@ -2,11 +2,10 @@
 
 import { useState } from "react";
 import type { AccountProfile } from "@/lib/account-profile";
-import {
-  cancelBillingSubscription,
-  planName,
-  resubscribeBillingSubscription,
-} from "@/lib/billing-api";
+import { cancelBillingSubscription, resubscribeBillingSubscription } from "@/lib/billing-api";
+import { longDate } from "@/lib/dates";
+import { planName } from "@/lib/entitlements";
+import { PLAN_PRICES } from "@/lib/plan-prices";
 import {
   Dialog,
   DialogContent,
@@ -45,16 +44,8 @@ export function ManageSubscriptionDialog({
 
   if (!profile || (profile.plan !== "pro" && profile.plan !== "business")) return null;
   const name = planName(profile.plan);
-  const amount =
-    profile.plan === "business"
-      ? profile.billing_interval === "year"
-        ? "$290.00/year"
-        : "$29.00/month"
-      : "$8.00/month";
-
-  const handleCancelClick = () => {
-    setConfirmCancelOpen(true);
-  };
+  const prices = PLAN_PRICES[profile.plan];
+  const amount = (profile.billing_interval === "year" && prices.year) || prices.month;
 
   const handleConfirmCancel = async () => {
     if (!accessToken) {
@@ -102,13 +93,7 @@ export function ManageSubscriptionDialog({
 
   // An annual plan's quota renews monthly; its payment comes with the year.
   const billingEnd = profile.billing_period_end ?? profile.period_end;
-  const nextPaymentDate = billingEnd
-    ? new Date(billingEnd).toLocaleDateString("en-US", {
-        month: "long",
-        day: "numeric",
-        year: "numeric",
-      })
-    : "Unknown";
+  const nextPaymentDate = billingEnd ? longDate(billingEnd) : "Unknown";
 
   return (
     <Dialog
@@ -156,7 +141,7 @@ export function ManageSubscriptionDialog({
         ) : (
           <Button
             variant="destructive"
-            onClick={handleCancelClick}
+            onClick={() => setConfirmCancelOpen(true)}
             disabled={canceling}
             className="w-full"
           >
@@ -182,10 +167,7 @@ export function ManageSubscriptionDialog({
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Keep subscription</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={handleConfirmCancel}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            >
+            <AlertDialogAction onClick={handleConfirmCancel} variant="destructive">
               Yes, cancel
             </AlertDialogAction>
           </AlertDialogFooter>

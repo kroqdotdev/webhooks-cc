@@ -8,7 +8,6 @@ dist/
 .turbo/
 *.tsbuildinfo
 next-env.d.ts
-apps/cli/
 apps/cli-rs/target/
 apps/receiver-rs/target/
 apps/mx-rs/target/
@@ -16,7 +15,6 @@ apps/parser-rs/target/
 
 # Environment
 .env
-.env.local
 .env*.local
 .env*.bak*
 
@@ -36,10 +34,6 @@ coverage/
 # Misc
 *.log
 logs/
-.vercel
-
-# Feature work
-feat/
 
 # Documentation (internal planning docs)
 /branch-docs/
@@ -55,7 +49,6 @@ supabase/.temp/
 # Playwright artifacts (all output goes to apps/web/screenshots/)
 apps/web/screenshots/
 apps/web/playwright-report/
-apps/web/test-results/
 .playwright-mcp/
 
 # Migration data (Convex export)

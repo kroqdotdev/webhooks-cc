@@ -3,15 +3,14 @@
  * real database and Realtime: a held call answers with each capture once, in
  * order, and ends when its caller may no longer read the endpoint.
  */
-import { createHash, randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { GET as listRoute } from "@/app/api/endpoints/[slug]/requests/route";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
+import { adminClient } from "./helpers/clients";
+import { createApiKey, createTestAccount } from "./helpers/accounts";
+import { activateTeam, createTestTeam, shareEndpoint } from "./helpers/teams";
 
-const admin = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 const run = `${Date.now()}`;
 const users: string[] = [];
@@ -27,29 +26,12 @@ function must<T>(result: { data: T; error: { message: string } | null }): T {
 }
 
 async function account(name: string): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-waits-${name}-${run}@webhooks-test.local`,
-    password: randomBytes(12).toString("hex"),
-    email_confirm: true,
+  return createTestAccount(`test-waits-${name}-${run}@webhooks-test.local`, {
+    track: users,
   });
-  if (error) throw error;
-  users.push(data.user!.id);
-  return data.user!.id;
 }
 
-async function apiKey(userId: string): Promise<string> {
-  const key = `whcc_${randomBytes(18).toString("hex")}`;
-  must(
-    await admin.from("api_keys").insert({
-      user_id: userId,
-      key_hash: createHash("sha256").update(key).digest("hex"),
-      key_prefix: key.slice(0, 12),
-      name: "waits test",
-      expires_at: new Date(Date.now() + 3_600_000).toISOString(),
-    })
-  );
-  return key;
-}
+const apiKey = async (userId: string) => (await createApiKey(userId)).raw;
 
 interface TestEndpoint {
   id: string;
@@ -134,32 +116,8 @@ describe("held request lists", () => {
   beforeAll(async () => {
     [ownerId, memberId] = await Promise.all([account("owner"), account("member")]);
     [ownerKey, memberKey] = await Promise.all([apiKey(ownerId), apiKey(memberId)]);
-    const team = must(
-      await admin
-        .from("teams")
-        .insert({ name: `Waits ${run}`, created_by: ownerId })
-        .select("id")
-        .single()
-    );
-    teamId = team!.id;
-    must(
-      await admin
-        .from("teams")
-        .update({
-          subscription_status: "active",
-          seats: 2,
-          request_limit: 200_000,
-          period_start: new Date().toISOString(),
-          period_end: new Date(Date.now() + 30 * 86_400_000).toISOString(),
-        })
-        .eq("id", teamId)
-    );
-    must(
-      await admin.from("team_members").insert([
-        { team_id: teamId, user_id: ownerId, role: "owner" },
-        { team_id: teamId, user_id: memberId, role: "member" },
-      ])
-    );
+    teamId = await createTestTeam(ownerId, { members: [memberId] });
+    await activateTeam(teamId, 2);
   }, 30_000);
 
   afterAll(async () => {
@@ -385,11 +343,7 @@ describe("held request lists", () => {
 
   it("serves a team member until the share is withdrawn", async () => {
     const target = await endpoint("shared");
-    must(
-      await admin
-        .from("team_endpoints")
-        .insert({ team_id: teamId, endpoint_id: target.id, shared_by: ownerId })
-    );
+    await shareEndpoint(teamId, target.id, ownerId);
     let cursor = await begin(target.slug, memberKey);
     const first = ask(target.slug, { wait: 9, cursor }, { key: memberKey });
     await nap(1_500);

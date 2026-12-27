@@ -2,10 +2,7 @@
 
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
-import {
-  SupabaseAuthProvider,
-  useIsAuthenticated,
-} from "@/components/providers/supabase-auth-provider";
+import { useIsAuthenticated } from "@/components/providers/supabase-auth-provider";
 
 /**
  * A Dashboard button for pages anyone can land on (the 404s), shown only to
@@ -13,14 +10,6 @@ import {
  * stays the same at every URL and gains the button after hydration.
  */
 export function DashboardLinkIfSignedIn() {
-  return (
-    <SupabaseAuthProvider>
-      <Inner />
-    </SupabaseAuthProvider>
-  );
-}
-
-function Inner() {
   const isAuthenticated = useIsAuthenticated();
   if (!isAuthenticated) return null;
   return (

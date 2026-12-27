@@ -5,7 +5,7 @@ import { Sparkles } from "lucide-react";
 import type { Condition } from "@webhooks-cc/sdk";
 import type { EmailField } from "@webhooks-cc/sdk/email";
 import { useAuth } from "@/components/providers/supabase-auth-provider";
-import { assistsLeftText } from "@/lib/ai-assists-left";
+import { assistsLeftText, FIELD_NAME, MAX_SAMPLES } from "@/lib/ai-assists-left";
 import {
   askAiAssist,
   fetchAiAssists,
@@ -15,9 +15,6 @@ import {
 import { FieldControl } from "@/components/ui/field";
 import { Button } from "@/components/ui/button";
 import { CodeBox } from "@/components/ui/code";
-
-/** At most this many emails go to the model in one ask. */
-const MAX_SAMPLES = 5;
 
 export type AiAssistMode =
   { kind: "field" } | { kind: "layout" } | { kind: "repair"; field: EmailField };
@@ -79,12 +76,7 @@ export function AiAssistPanel({
       .then(setInfo)
       .catch(() => undefined);
   }, [accessToken, slug]);
-  useEffect(() => {
-    if (!accessToken) return;
-    fetchAiAssists(accessToken, slug)
-      .then(setInfo)
-      .catch(() => setInfo(null));
-  }, [accessToken, slug]);
+  useEffect(refreshInfo, [refreshInfo]);
   // With none left, read the count again when the next one comes back (within a day).
   const nextAt = info?.nextAt ?? null;
   const noneLeft = info !== null && info.used >= info.allowed;
@@ -113,7 +105,7 @@ export function AiAssistPanel({
     setError(null);
     setResult(null);
     setAdded(new Set());
-    if (mode.kind === "field" && !/^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(name)) {
+    if (mode.kind === "field" && !FIELD_NAME.test(name)) {
       return setError("Name the field: letters, digits and _, starting with a letter.");
     }
     if (mode.kind === "field" && !description.trim()) {
@@ -212,7 +204,7 @@ export function AiAssistPanel({
               Emails to learn from ({picked.length} of at most {MAX_SAMPLES}): pick a few that look
               alike.
             </legend>
-            <ul className="max-h-36 overflow-auto space-y-0.5">
+            <ul className="ph-no-capture max-h-36 overflow-auto space-y-0.5">
               {samples.map((sample) => (
                 <li key={sample.id}>
                   <label className="flex items-center gap-2 text-sm cursor-pointer">
@@ -274,7 +266,7 @@ export function AiAssistPanel({
           ) : (
             <>
               {mode.kind === "layout" && (
-                <p className="text-sm">
+                <p className="ph-no-capture text-sm">
                   <span className="font-medium">{result.layoutName ?? "New layout"}</span>
                   {result.match ? (
                     <span className="text-muted-foreground">
@@ -332,7 +324,7 @@ export function AiAssistPanel({
                         </Button>
                       )}
                     </div>
-                    <p className="text-xs text-muted-foreground">
+                    <p className="ph-no-capture text-xs text-muted-foreground">
                       Found{" "}
                       {values.map((value, i) => (
                         <span key={i}>

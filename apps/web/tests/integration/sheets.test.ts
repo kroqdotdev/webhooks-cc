@@ -1,7 +1,6 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { createEndpointForUser, updateEndpointBySlugForUser } from "@/lib/supabase/endpoints";
 import { createDestination } from "@/lib/supabase/destinations";
 import { saveGoogleConnection, listGoogleConnections } from "@/lib/supabase/google-connections";
@@ -11,7 +10,10 @@ import { GET as callbackRoute } from "@/app/api/integrations/google/callback/rou
 import { POST as spreadsheetsRoute } from "@/app/api/integrations/google/spreadsheets/route";
 import { createApproval, decideApproval, pollApproval } from "@/lib/approvals/store";
 import { actionSpec } from "@/lib/approvals/actions";
-import { generateApiKey, hashApiKey } from "@/lib/supabase/api-keys";
+import { adminClient } from "./helpers/clients";
+import { createApiKey, createTestAccount, signIn } from "./helpers/accounts";
+import { captureMail } from "./helpers/capture";
+import { drainForwarding } from "./helpers/forwarding";
 
 /**
  * The Google Sheets destination (migration 00068) against a local fake of
@@ -20,13 +22,7 @@ import { generateApiKey, hashApiKey } from "@/lib/supabase/api-keys";
  * for a retry. Runs in the forwarding group (it drives the worker).
  */
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
-
-const admin = createClient(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 let userId: string;
 const endpointIds: string[] = [];
@@ -94,13 +90,7 @@ beforeAll(async () => {
   process.env.GOOGLE_OAUTH_TOKEN_URL = `${base}/token`;
   process.env.GOOGLE_SHEETS_API_URL = base;
 
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-sheets-${Date.now()}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  userId = data.user!.id;
+  userId = await createTestAccount(`test-sheets-${Date.now()}@webhooks-test.local`);
 });
 
 afterAll(async () => {
@@ -113,35 +103,14 @@ afterAll(async () => {
   if (userId) await admin.auth.admin.deleteUser(userId);
 });
 
-async function capture(slug: string, subject: string) {
-  const { error } = await admin.rpc("capture_webhook", {
-    p_slug: slug,
-    p_method: "EMAIL",
-    p_path: `${slug}@mailhooks.cc`,
-    p_headers: { subject },
-    p_body: "raw",
-    p_query_params: {},
-    p_content_type: "message/rfc822",
-    p_ip: "192.0.2.10",
-    p_received_at: new Date().toISOString(),
-    p_kind: "email",
-    p_email: { subject, text: "body", from: [{ name: null, address: "orders@acme.example" }] },
+const capture = (slug: string, subject: string) =>
+  captureMail(slug, {
+    subject,
+    text: "body",
+    from: [{ name: null, address: "orders@acme.example" }],
   });
-  if (error) throw error;
-}
 
-async function drain(endpointId: string) {
-  for (let i = 0; i < 10; i++) {
-    await runForwardingBatch(16);
-    const { data } = await admin
-      .from("email_deliveries")
-      .select("id")
-      .eq("endpoint_id", endpointId)
-      .eq("status", "pending")
-      .lte("next_attempt_at", new Date().toISOString());
-    if (!data || data.length === 0) return;
-  }
-}
+const drain = (endpointId: string) => drainForwarding(endpointId, { dueOnly: true });
 
 describe("Google Sheets destination", () => {
   it("appends a batch of rows in one call, as text", async () => {
@@ -233,27 +202,27 @@ describe("Google Sheets destination", () => {
   });
 });
 
-describe("Google Sheets batches", () => {
-  async function sheetsEndpoint(name: string, connectionId: string, filter: unknown = null) {
-    const endpoint = await createEndpointForUser({ userId, name });
-    endpointIds.push(endpoint.id);
-    const destination = await createDestination(endpoint.id, {
-      url: `https://docs.google.com/spreadsheets/d/${SHEET_ID}/edit`,
-      format: "sheets",
-      email: true,
-      http: false,
-      filter: filter as never,
-      config: {
-        connectionId,
-        spreadsheetId: SHEET_ID,
-        sheet: "Sheet1",
-        rows: "email",
-        columns: [{ header: "Subject", value: "{{ subject }}" }],
-      },
-    });
-    return { endpoint, destination };
-  }
+async function sheetsEndpoint(name: string, connectionId: string, filter: unknown = null) {
+  const endpoint = await createEndpointForUser({ userId, name });
+  endpointIds.push(endpoint.id);
+  const destination = await createDestination(endpoint.id, {
+    url: `https://docs.google.com/spreadsheets/d/${SHEET_ID}/edit`,
+    format: "sheets",
+    email: true,
+    http: false,
+    filter: filter as never,
+    config: {
+      connectionId,
+      spreadsheetId: SHEET_ID,
+      sheet: "Sheet1",
+      rows: "email",
+      columns: [{ header: "Subject", value: "{{ subject }}" }],
+    },
+  });
+  return { endpoint, destination };
+}
 
+describe("Google Sheets batches", () => {
   it("filters each row, but sends a hand redelivery whatever the filter says", async () => {
     const connection = await saveGoogleConnection(userId, {
       sub: "sub-filter",
@@ -295,14 +264,9 @@ describe("Google Sheets batches", () => {
   });
 
   it("never writes with a Google account that is not the endpoint owner's", async () => {
-    const { data: other, error } = await admin.auth.admin.createUser({
-      email: `test-sheets-other-${Date.now()}@webhooks-test.local`,
-      password: "TestPassword123!",
-      email_confirm: true,
-    });
-    if (error) throw error;
+    const otherId = await createTestAccount(`test-sheets-other-${Date.now()}@webhooks-test.local`);
     try {
-      const foreign = await saveGoogleConnection(other.user!.id, {
+      const foreign = await saveGoogleConnection(otherId, {
         sub: "sub-other",
         email: null,
         refreshToken: "rt-other",
@@ -321,7 +285,7 @@ describe("Google Sheets batches", () => {
       expect(data?.status).toBe("pending");
       expect(data?.last_error).toContain("disconnected");
     } finally {
-      await admin.auth.admin.deleteUser(other.user!.id);
+      await admin.auth.admin.deleteUser(otherId);
     }
   });
 });
@@ -339,11 +303,13 @@ describe("connecting a Google account", () => {
     expect(url.searchParams.get("access_type")).toBe("offline");
     const state = url.searchParams.get("state")!;
 
-    // Without the starting browser's cookie, nothing is linked.
+    // Without the starting browser's cookie, nothing is linked and no code is exchanged.
+    const before = calls.filter((call) => call.path === "/token").length;
     const elsewhere = await callbackRoute(
       new Request(`http://localhost:3000/api/integrations/google/callback?code=abc&state=${state}`)
     );
     expect(new URL(elsewhere.headers.get("location")!).searchParams.get("google")).toBe("expired");
+    expect(calls.filter((call) => call.path === "/token")).toHaveLength(before);
 
     const response = await callbackRoute(
       new Request(
@@ -380,25 +346,10 @@ describe("connecting a Google account", () => {
     expect(new URL(forged.headers.get("location")!).searchParams.get("google")).toBe("expired");
   });
 
-  async function askingKey(): Promise<string> {
-    const raw = generateApiKey();
-    const { data, error } = await admin
-      .from("api_keys")
-      .insert({
-        user_id: userId,
-        name: "agent",
-        key_hash: hashApiKey(raw),
-        key_prefix: raw.slice(0, 12),
-      })
-      .select("id")
-      .single();
-    if (error) throw error;
-    return data.id as string;
-  }
   const requester = { client: "whk test", country: null, network: null, remote: false };
 
   it("connects an account through an approval an API key asked for", async () => {
-    const keyId = await askingKey();
+    const { id: keyId } = await createApiKey(userId);
     const asked = await createApproval({
       asker: { userId, keyId },
       action: "google.connect",
@@ -467,7 +418,7 @@ describe("connecting a Google account", () => {
   });
 
   it("hands the asker the spreadsheet the owner picked on the approval page", async () => {
-    const keyId = await askingKey();
+    const { id: keyId } = await createApiKey(userId);
     const connection = (await listGoogleConnections(userId))[0];
     const parsed = await actionSpec("google.pick").parse({ connectionId: connection.id }, userId);
     if (!parsed.ok) throw new Error(parsed.error);
@@ -504,19 +455,8 @@ describe("connecting a Google account", () => {
       refreshToken: "rt-good",
       scopes: "drive.file",
     });
-    // The route takes a session, never an API key (it writes to Google Drive).
     const { data: user } = await admin.auth.admin.getUserById(userId);
-    const client = createClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL ?? process.env.SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? process.env.SUPABASE_ANON_KEY!,
-      { auth: { autoRefreshToken: false, persistSession: false } }
-    );
-    const { data: session, error } = await client.auth.signInWithPassword({
-      email: user.user!.email!,
-      password: "TestPassword123!",
-    });
-    if (error) throw error;
-    const token = session.session!.access_token;
+    const token = await signIn(user.user!.email!);
     const write = async (spreadsheetId: string, previousHeaders: string[]) => {
       const response = await spreadsheetsRoute(
         new Request("http://localhost/api/integrations/google/spreadsheets", {
@@ -556,21 +496,7 @@ describe("connecting a Google account", () => {
       refreshToken: "rt-good",
       scopes: "drive.file",
     });
-    const endpoint = await createEndpointForUser({ userId, name: "sheets off" });
-    endpointIds.push(endpoint.id);
-    const destination = await createDestination(endpoint.id, {
-      url: `https://docs.google.com/spreadsheets/d/${SHEET_ID}/edit`,
-      format: "sheets",
-      email: true,
-      http: false,
-      config: {
-        connectionId: connection.id,
-        spreadsheetId: SHEET_ID,
-        sheet: "Orders",
-        rows: "email",
-        columns: [{ header: "Subject", value: "{{ subject }}" }],
-      },
-    });
+    const { endpoint, destination } = await sheetsEndpoint("sheets off", connection.id);
     await capture(endpoint.slug, "Queued before the switch");
     await admin.from("endpoint_destinations").update({ enabled: false }).eq("id", destination.id);
     const { data, error } = await admin.rpc("claim_destination_deliveries", {

@@ -1,15 +1,18 @@
 import { storedEmailFields } from "@/lib/email-fields";
 import { storedLayouts } from "@/lib/parsing/stored";
 import type { EmailField, Layout } from "@webhooks-cc/sdk/email";
+import { parseMillis } from "@/lib/dates";
 import { endpointSlug } from "@/lib/ids";
-import { decryptOwnerHeaders, maskOwnerHeaders } from "@/lib/forwarding/owner-headers";
+import { asStringRecord } from "@/lib/string-record";
 import { closeRunsWithoutAccess } from "@/lib/tunnels/access";
 import { createAdminClient } from "./admin";
 import {
   applyLegacyForwarding,
   applyLegacyNotificationUrl,
+  maskedHeaders,
   notificationDestination,
   primaryDestination,
+  type LegacyForwarding,
 } from "./destinations";
 import { serverEnv } from "../env";
 import type { Database, Json } from "./database";
@@ -72,7 +75,6 @@ type EmbeddedDestination = Pick<
   | "sent_field"
   | "secret_encrypted"
 >;
-type OwnedEndpointRow = Pick<EndpointRow, "id" | "slug" | "user_id">;
 
 const ENDPOINT_COLUMNS =
   "id, user_id, slug, name, mock_response, response_rules, is_ephemeral, expires_at, created_at, signing_provider, signing_secret_encrypted, signing_header, show_email_extracts, email_fields, retention_days, delete_after_delivery, agent_repo, retention_cap, layouts, layouts_cap, site, disabled_at, endpoint_destinations(id, position, created_at, legacy_role, enabled, url, http, email, format, headers_encrypted, append_path, retry_seconds, keep_order, sent_field, secret_encrypted)";
@@ -165,22 +167,8 @@ export const FORWARD_FORMAT_SETTINGS: readonly ForwardFormatSetting[] = [
 ];
 export const FORWARD_RETRY_CHOICES = [0, 3600, 86400] as const;
 
-/** One header the owner submits; a null value keeps the stored value of that name. */
-export interface ForwardHeaderInput {
-  name: string;
-  value: string | null;
-}
-
 /** Thrown when a submitted header keeps a value (null) that is not stored under its name. */
 export { DestinationHeaderValueMissingError as ForwardHeaderValueMissingError } from "./destinations";
-
-/** Thrown when a temporary endpoint cannot be created because the guest pool is full. */
-export class EphemeralCapacityError extends Error {
-  constructor() {
-    super("Too many active demo endpoints. Please try again later.");
-    this.name = "EphemeralCapacityError";
-  }
-}
 
 interface CreateEndpointInput {
   userId?: string;
@@ -194,7 +182,8 @@ interface CreateEndpointInput {
   notificationUrl?: string;
 }
 
-interface UpdateEndpointInput {
+/** The route validates every field, the forward* ones included. */
+interface UpdateEndpointInput extends LegacyForwarding {
   userId: string;
   slug: string;
   name?: string;
@@ -211,19 +200,6 @@ interface UpdateEndpointInput {
   emailFields?: EmailField[] | null;
   /** Validated by the route (lib/parsing/layouts.ts). */
   layouts?: Layout[] | null;
-  forwardEnabled?: boolean;
-  /** Validated by the route (lib/forwarding/target.ts). */
-  forwardUrl?: string | null;
-  forwardHttp?: boolean;
-  forwardEmail?: boolean;
-  forwardFormat?: ForwardFormatSetting;
-  forwardAppendPath?: boolean;
-  forwardRetrySeconds?: number;
-  forwardKeepOrder?: boolean;
-  /** The whole set; validated by the route (lib/forwarding/owner-headers.ts). */
-  forwardHeaders?: ForwardHeaderInput[];
-  /** Validated by the route (lib/forwarding/timing.ts); null clears it. */
-  forwardSentField?: string | null;
   /** Validated by the route against the account's retention; null keeps the plan's. */
   retentionDays?: number | null;
   deleteAfterDelivery?: boolean;
@@ -236,26 +212,10 @@ export function emailAddress(slug: string, userId: string | null): string | null
   return userId ? `${slug}@${serverEnv().EMAIL_CAPTURE_DOMAIN}` : null;
 }
 
-function webhookUrl(slug: string): string | undefined {
+export function webhookUrl(slug: string): string | undefined {
   const base = process.env.WEBHOOK_BASE_URL ?? process.env.NEXT_PUBLIC_WEBHOOK_URL;
   if (!base) return undefined;
   return `${base}/w/${slug}`;
-}
-
-function parseMillis(timestamp: string | null): number | undefined {
-  if (!timestamp) return undefined;
-  const value = Date.parse(timestamp);
-  return Number.isFinite(value) ? value : undefined;
-}
-
-function normalizeMockHeaders(value: unknown): Record<string, string> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    return {};
-  }
-
-  return Object.fromEntries(
-    Object.entries(value).filter(([, item]) => typeof item === "string")
-  ) as Record<string, string>;
 }
 
 function normalizeEndpoint(row: SelectedEndpointRow): EndpointRecord {
@@ -279,7 +239,7 @@ function normalizeEndpoint(row: SelectedEndpointRow): EndpointRecord {
         ? {
             status: mockResponse.status,
             body: typeof mockResponse.body === "string" ? mockResponse.body : "",
-            headers: normalizeMockHeaders(mockResponse.headers),
+            headers: asStringRecord(mockResponse.headers),
             ...(typeof mockResponse.delay === "number" &&
             Number.isInteger(mockResponse.delay) &&
             mockResponse.delay > 0 &&
@@ -316,7 +276,7 @@ function normalizeEndpoint(row: SelectedEndpointRow): EndpointRecord {
     forwardAppendPath: primary?.append_path ?? true,
     forwardRetrySeconds: primary?.retry_seconds ?? 86400,
     forwardKeepOrder: primary?.keep_order ?? false,
-    forwardHeaders: maskedForwardHeaders(primary?.headers_encrypted),
+    forwardHeaders: maskedHeaders(primary?.headers_encrypted ?? null),
     forwardSentField: primary?.sent_field ?? null,
     destinationCount: destinations.length,
     retentionDays: row.retention_days ?? null,
@@ -328,25 +288,6 @@ function normalizeEndpoint(row: SelectedEndpointRow): EndpointRecord {
     turnedOff: !!row.disabled_at,
     turnedOffAt: parseMillis(row.disabled_at ?? null) ?? null,
   };
-}
-
-/** The owner's headers as the dashboard shows them; never the values. */
-function maskedForwardHeaders(
-  encrypted: string | null | undefined
-): { name: string; value: string }[] {
-  if (!encrypted) return [];
-  try {
-    return maskOwnerHeaders(decryptOwnerHeaders(byteaToBuffer(encrypted)));
-  } catch {
-    return [];
-  }
-}
-
-/** PostgREST returns bytea as "\\x..." hex text. */
-function byteaToBuffer(value: string): Buffer {
-  return value.startsWith("\\x")
-    ? Buffer.from(value.slice(2), "hex")
-    : Buffer.from(value, "base64");
 }
 
 async function generateUniqueSlug(): Promise<string> {
@@ -372,21 +313,16 @@ async function generateUniqueSlug(): Promise<string> {
   throw new Error("Failed to generate unique slug");
 }
 
-async function findOwnedEndpoint(userId: string, slug: string): Promise<OwnedEndpointRow | null> {
-  const admin = createAdminClient();
-  const { data, error } = await admin
+/** The endpoint's id when the user owns it. */
+export async function ownedEndpointId(userId: string, slug: string): Promise<string | null> {
+  const { data, error } = await createAdminClient()
     .from("endpoints")
-    .select("id, slug, user_id")
+    .select("id")
     .eq("user_id", userId)
     .eq("slug", slug.toLowerCase())
-    .returns<OwnedEndpointRow>()
     .maybeSingle();
-
-  if (error) {
-    throw error;
-  }
-
-  return data;
+  if (error) throw error;
+  return data?.id ?? null;
 }
 
 /** Agent sandbox endpoints have a pool of their own (create_sandbox_endpoint). */
@@ -404,7 +340,8 @@ async function enforceEphemeralCapacity(): Promise<void> {
   }
 
   if ((count ?? 0) >= serverEnv().MAX_EPHEMERAL_ENDPOINTS) {
-    throw new EphemeralCapacityError();
+    // The routes and the landing page match this text.
+    throw new Error("Too many active demo endpoints. Please try again later.");
   }
 }
 
@@ -714,43 +651,26 @@ export async function updateEndpointBySlugForUser({
   if (agentRepo !== undefined) {
     updates.agent_repo = agentRepo;
   }
-  // Handle signing config
-  if (signingProvider !== undefined) {
-    if (signingProvider === null) {
-      // Clearing signing config — wipe everything
-      updates.signing_provider = null;
-      updates.signing_secret_encrypted = null;
-      updates.signing_header = null;
-    } else {
-      updates.signing_provider = signingProvider;
-      // Only process secret/header when not clearing
-      if (signingSecret !== undefined && signingSecret !== null && signingSecret !== "") {
-        const { encryptSigningSecret } = await import("@/lib/crypto");
-        const encrypted = encryptSigningSecret(signingSecret);
-        // Supabase PostgREST expects hex-encoded bytea with \\x prefix
-        updates.signing_secret_encrypted = `\\x${encrypted.toString("hex")}`;
-      } else if (signingSecret === null) {
-        updates.signing_secret_encrypted = null;
-      }
-      if (signingHeader !== undefined) {
-        updates.signing_header = signingProvider === "generic-hmac" ? signingHeader || null : null;
-      } else if (signingProvider !== "generic-hmac") {
-        updates.signing_header = null;
-      }
-    }
+  if (signingProvider !== undefined) updates.signing_provider = signingProvider;
+  if (signingProvider === null) {
+    updates.signing_secret_encrypted = null;
+    updates.signing_header = null;
   } else {
-    // Provider not being changed — still allow updating secret/header independently
-    if (signingSecret !== undefined && signingSecret !== null && signingSecret !== "") {
+    // With no provider given the stored one stays, and its secret and header can still change.
+    if (hasNewSigningSecret) {
       const { encryptSigningSecret } = await import("@/lib/crypto");
-      const encrypted = encryptSigningSecret(signingSecret);
-      updates.signing_secret_encrypted = `\\x${encrypted.toString("hex")}`;
+      // Supabase PostgREST expects hex-encoded bytea with \\x prefix
+      updates.signing_secret_encrypted = `\\x${encryptSigningSecret(signingSecret).toString("hex")}`;
     } else if (signingSecret === null) {
       updates.signing_secret_encrypted = null;
     }
-    if (signingHeader !== undefined && nextSigningProvider === "generic-hmac") {
+    // Only generic-hmac has a header of its own.
+    if (nextSigningProvider !== "generic-hmac") {
+      if (signingHeader !== undefined || signingProvider !== undefined) {
+        updates.signing_header = null;
+      }
+    } else if (signingHeader !== undefined) {
       updates.signing_header = signingHeader || null;
-    } else if (signingHeader !== undefined && nextSigningProvider !== "generic-hmac") {
-      updates.signing_header = null;
     }
   }
 
@@ -768,11 +688,11 @@ export async function updateEndpointBySlugForUser({
   };
   const forwardingTouched = Object.values(forwarding).some((value) => value !== undefined);
   if (forwardingTouched || notificationUrl !== undefined) {
-    const owned = await findOwnedEndpoint(userId, slug);
-    if (!owned) return null;
+    const ownedId = await ownedEndpointId(userId, slug);
+    if (!ownedId) return null;
     // The old fields stand for destinations now (lib/supabase/destinations.ts).
-    if (forwardingTouched) await applyLegacyForwarding(owned.id, forwarding);
-    if (notificationUrl !== undefined) await applyLegacyNotificationUrl(owned.id, notificationUrl);
+    if (forwardingTouched) await applyLegacyForwarding(ownedId, forwarding);
+    if (notificationUrl !== undefined) await applyLegacyNotificationUrl(ownedId, notificationUrl);
   }
 
   const { data, error } =
@@ -802,16 +722,16 @@ export async function updateEndpointBySlugForUser({
 
 export async function deleteEndpointBySlugForUser(userId: string, slug: string): Promise<boolean> {
   const admin = createAdminClient();
-  const endpoint = await findOwnedEndpoint(userId, slug);
+  const endpointId = await ownedEndpointId(userId, slug);
 
-  if (!endpoint) {
+  if (!endpointId) {
     return false;
   }
 
   const { error: requestDeleteError } = await admin
     .from("requests")
     .delete()
-    .eq("endpoint_id", endpoint.id);
+    .eq("endpoint_id", endpointId);
 
   if (requestDeleteError) {
     throw requestDeleteError;
@@ -820,7 +740,7 @@ export async function deleteEndpointBySlugForUser(userId: string, slug: string):
   const { data, error } = await admin
     .from("endpoints")
     .delete()
-    .eq("id", endpoint.id)
+    .eq("id", endpointId)
     .select("id")
     .maybeSingle();
 

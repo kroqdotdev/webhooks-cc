@@ -95,7 +95,6 @@ describe("calls", () => {
     expect(sharingNotSetUp(new SharesApiError("Try again", 503, "auth_unavailable"))).toBe(false);
     expect(sharingNotSetUp(new SharesApiError("No", 500))).toBe(false);
     expect(sharingNotSetUp(new TypeError("Failed to fetch"))).toBe(false);
-    expect(SharesApiError).toBeDefined();
   });
 
   it("clears a password with DELETE and sets one with PUT", async () => {

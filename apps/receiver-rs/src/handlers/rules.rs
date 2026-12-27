@@ -16,11 +16,12 @@ use serde_json::Value;
 use std::borrow::Cow;
 use std::collections::HashMap;
 
+use super::patterns::{MAX_PATTERNS, Wanted};
 use super::values::{self, LazyBody};
 use super::webhook::MockResponse;
 
 /// A single condition within a response rule.
-#[derive(Debug, Deserialize, Clone)]
+#[derive(Debug, Default, Deserialize, Clone, PartialEq, Eq, Hash)]
 pub struct RuleCondition {
     /// Field to match against: method, path, header, query, body,
     /// body_contains, body_path, content_type, size
@@ -29,13 +30,10 @@ pub struct RuleCondition {
     /// matches, regex, exists, not_exists, gt, gte, lt, lte
     pub op: String,
     /// Value to compare against (not required for exists and not_exists)
-    #[serde(default)]
     pub value: Option<String>,
     /// Header name or query param name
-    #[serde(default)]
     pub name: Option<String>,
     /// JSON dot-notation path for body_path conditions
-    #[serde(default)]
     pub path: Option<String>,
 }
 
@@ -43,12 +41,8 @@ pub struct RuleCondition {
 #[derive(Debug, Deserialize, Clone)]
 pub struct ResponseRule {
     /// Unique identifier for UI reference
-    #[serde(default)]
-    #[allow(dead_code)]
     pub id: Option<String>,
     /// Human-readable name
-    #[serde(default)]
-    #[allow(dead_code)]
     pub name: Option<String>,
     /// Whether this rule is active (default: true)
     #[serde(default = "default_true")]
@@ -91,18 +85,7 @@ pub struct RequestContext<'a> {
 #[cfg(test)]
 pub fn evaluate_rules(rules: &[ResponseRule], ctx: &RequestContext<'_>) -> Option<MockResponse> {
     let body = LazyBody::new(ctx.body, ctx.content_type);
-    evaluate_rules_with(rules, ctx, &body)
-}
-
-/// `evaluate_rules` with a body the caller parses at most once (the
-/// placeholders of the chosen response read it too).
-#[cfg(test)]
-pub(crate) fn evaluate_rules_with(
-    rules: &[ResponseRule],
-    ctx: &RequestContext<'_>,
-    body: &LazyBody<'_>,
-) -> Option<MockResponse> {
-    matching_rule(rules, ctx, body).map(|index| rules[index].response.clone())
+    matching_rule(rules, ctx, &body).map(|index| rules[index].response.clone())
 }
 
 /// The index of the first enabled rule whose conditions hold, if any.
@@ -134,6 +117,39 @@ pub(crate) fn conditions_hold(
     } else {
         conditions.iter().all(|c| evaluate_condition(c, ctx, body))
     }
+}
+
+fn has_pattern(condition: &RuleCondition) -> bool {
+    matches!(condition.op.as_str(), "regex" | "matches")
+}
+
+/// Makes those with a pattern past the first [`MAX_PATTERNS`] never hold.
+/// Whether there were any: the web app saves no such rules.
+pub(crate) fn limit_patterns(rules: &mut [ResponseRule]) -> bool {
+    let conditions = rules.iter_mut().flat_map(|rule| &mut rule.conditions);
+    let past = conditions.filter(|c| has_pattern(c)).skip(MAX_PATTERNS);
+    past.map(|condition| condition.op.clear()).count() > 0
+}
+
+/// What has to be searched for so that all conditions with a pattern are known.
+pub(crate) fn wanted(
+    rules: &[ResponseRule],
+    ctx: &RequestContext<'_>,
+    body: &LazyBody<'_>,
+) -> Wanted {
+    let mut wanted = Wanted::default();
+    let conditions = rules.iter().filter(|rule| rule.enabled);
+    let conditions = conditions.flat_map(|rule| &rule.conditions);
+    for condition in conditions.filter(|c| has_pattern(c) && op_allowed(&c.field, &c.op)) {
+        let pattern = condition.value.as_deref();
+        let pattern = pattern.and_then(|value| values::pattern(&condition.op, value));
+        let resolved = resolve(condition, ctx, body);
+        if let (Some(pattern), Some(text)) = (pattern, comparable(&resolved, body)) {
+            let text = (condition.field != "body").then_some(&*text);
+            wanted.add(condition, pattern.into_owned(), text);
+        }
+    }
+    wanted
 }
 
 /// What a condition reads: a value, or nothing when it is absent.
@@ -229,6 +245,16 @@ fn to_number(text: &str) -> Option<f64> {
     n.is_finite().then_some(n)
 }
 
+/// The value as text.
+fn comparable<'v>(actual: &Resolved<'v>, body: &'v LazyBody<'_>) -> Option<Cow<'v, str>> {
+    Some(match actual {
+        Resolved::Text(s) => Cow::Borrowed(*s),
+        Resolved::Json(value) => body.comparable(value),
+        Resolved::Number(n) => Cow::Owned(n.to_string()),
+        Resolved::Absent => return None,
+    })
+}
+
 /// A positive comparison against one present value.
 fn compare(
     op: &str,
@@ -255,11 +281,8 @@ fn compare(
             _ => a <= b,
         };
     }
-    let comparable = match actual {
-        Resolved::Text(s) => Cow::Borrowed(*s),
-        Resolved::Json(value) => body.comparable(value),
-        Resolved::Number(n) => Cow::Owned(n.to_string()),
-        Resolved::Absent => return false,
+    let Some(comparable) = comparable(actual, body) else {
+        return false;
     };
     let caseless = matches!(field, "method" | "content_type");
     let (text, target) = if caseless {
@@ -275,8 +298,8 @@ fn compare(
         "contains" => text.contains(&*target),
         "starts_with" => text.starts_with(&*target),
         "ends_with" => text.ends_with(&*target),
-        "matches" => values::glob_match(expected, &comparable),
-        "regex" => values::regex_search(expected, &comparable),
+        "matches" | "regex" => values::pattern(op, expected)
+            .is_some_and(|pattern| body.searches.search(&pattern, &comparable)),
         _ => false,
     }
 }
@@ -292,6 +315,9 @@ fn evaluate_condition(
     let op = condition.op.as_str();
     if !op_allowed(field, op) {
         return false;
+    }
+    if let Some(holds) = body.searches.known(condition) {
+        return holds;
     }
     let resolved = resolve(condition, ctx, body);
     if op == "exists" || op == "not_exists" {
@@ -388,8 +414,6 @@ mod tests {
         }
     }
 
-    // ── Method matching ──────────────────────────────────────────────
-
     // ── Path matching ────────────────────────────────────────────────
 
     #[test]
@@ -412,12 +436,6 @@ mod tests {
         )];
         assert!(evaluate_rules(&rules, &ctx).is_some());
     }
-
-    // ── Header matching ──────────────────────────────────────────────
-
-    // ── Body contains ────────────────────────────────────────────────
-
-    // ── Body JSON path ───────────────────────────────────────────────
 
     // ── Query param matching ─────────────────────────────────────────
 
@@ -563,8 +581,6 @@ mod tests {
         let val: serde_json::Value = serde_json::json!({"a": "string"});
         assert!(walk_json_path(&val, "a.b").is_none());
     }
-
-    // ── Integration-style tests ──────────────────────────────────────
 
     // ── Shared vectors (packages/sdk/conformance/rules.json) ─────────
 

@@ -1,6 +1,7 @@
 import { INBOUND_EMAIL_FORMAT_NAMES, isInboundEmailFormat } from "@webhooks-cc/sdk/email";
+import { formatCount } from "@/lib/format";
 import type { ForwardFormat } from "./format";
-import { isDiscordUrl } from "./chat";
+import { isDiscordUrl, isSlackUrl } from "./chat";
 import { formatDuration, type SenderTime } from "./timing";
 
 /**
@@ -72,13 +73,8 @@ export function formatIn(ms: number, now: number): string {
   return `in ${Math.round(seconds / 86_400)} d`;
 }
 
-/** "1,284": a count with thousands separators. */
-export function formatCount(n: number): string {
-  return n.toLocaleString("en-US");
-}
-
 /** The summary's counts stop here; a count at the cap reads "100,000+". */
-export const COUNT_CAP = 100_000;
+const COUNT_CAP = 100_000;
 
 /** "1,284", or "100,000+" for a count the summary stopped counting at. */
 export function formatCappedCount(n: number): string {
@@ -148,33 +144,30 @@ export function formatSenderLag(sent: SenderTime, receivedAt: number): string {
   return lag >= 0 ? formatDuration(lag) : `-${formatDuration(lag)}`;
 }
 
-/** Sources that are headers with whole seconds, or an email's Date header. */
+/** The headers senderTimestamp() reads, spelled as it records them: "date" is a body field. */
 const HEADER_SOURCES = new Set([
   "webhook-timestamp",
   "svix-timestamp",
-  "x-slack-request-timestamp",
-  "stripe-signature",
-  "date",
+  "X-Slack-Request-Timestamp",
+  "Stripe-Signature",
 ]);
 
-/** Whether a recorded sender source is a header (whole seconds) rather than a body field. */
-export function isHeaderSource(source: string): boolean {
-  return HEADER_SOURCES.has(source.toLowerCase());
-}
-
-/** A SenderTime from the columns the API stores for a delivery. */
+/**
+ * A SenderTime from the columns the API stores for a delivery. They do not say
+ * whether the timestamp had a fraction, so one on a whole second counts as without.
+ */
 export function senderTimeFromRecord(
   senderAt: number | null,
   senderSource: string | null
 ): SenderTime | null {
   if (senderAt === null || !senderSource) return null;
-  return { at: senderAt, source: senderSource, wholeSeconds: isHeaderSource(senderSource) };
+  return { at: senderAt, source: senderSource, wholeSeconds: senderAt % 1000 === 0 };
 }
 
 /** The small line under the Sent stop: where the time was read from. */
 export function describeSenderSource(source: string): string {
-  if (source.toLowerCase() === "date") return "from the Date header";
-  if (isHeaderSource(source)) return `sender's clock, from ${source}`;
+  if (source === "Date") return "from the Date header";
+  if (HEADER_SOURCES.has(source)) return `sender's clock, from ${source}`;
   return `from ${source}`;
 }
 
@@ -194,11 +187,28 @@ export function retryWindowName(seconds: number): string {
   return seconds <= 3600 ? "1 hour" : "1 day";
 }
 
-/** The host and path of a URL as the lead line names it; host only for chat webhooks. */
+/** A URL's host, or the text itself when it is not a URL. */
+export function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
+/** A destination as the delivery views name it: its name, or its host. */
+export function destinationLabel(destination: { name: string | null; url: string }): string {
+  return destination.name || hostOf(destination.url);
+}
+
+/**
+ * The host and path of where a delivery goes, never the query or credentials;
+ * only the host of a Slack or Discord webhook, whose path is its secret.
+ */
 export function targetOfUrl(url: string, format: ForwardFormat): string | null {
   try {
     const parsed = new URL(url);
-    if (format === "chat") return parsed.host;
+    if (format === "chat" || isSlackUrl(url) || isDiscordUrl(url)) return parsed.host;
     return `${parsed.host}${parsed.pathname === "/" ? "" : parsed.pathname}`;
   } catch {
     return null;

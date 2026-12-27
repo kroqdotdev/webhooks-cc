@@ -187,11 +187,6 @@ export function countImageReferences(html: string): { remote: number; inline: nu
   return counts;
 }
 
-/** How many image references would load from outside the message. */
-export function countRemoteImages(html: string): number {
-  return countImageReferences(html).remote;
-}
-
 export function previewPolicy(allowRemoteImages: boolean): string {
   const images = allowRemoteImages ? "data: cid: https: http:" : "data: cid:";
   return `default-src 'none'; style-src 'unsafe-inline'; img-src ${images}; font-src data:`;

@@ -30,8 +30,10 @@ ARG GIT_SHA=
 # it across container replacements.
 # Buffers from this size go back to the system when they are freed. glibc would
 # otherwise raise the size to that of the largest buffer so far and keep them.
+# Two arenas are enough: each keeps the memory freed in it to itself.
 ENV GIT_SHA=$GIT_SHA \
     MALLOC_MMAP_THRESHOLD_=262144 \
+    MALLOC_ARENA_MAX=2 \
     PORT=3001 \
     RECEIVER_LOG_DIR=/var/log/receiver
 

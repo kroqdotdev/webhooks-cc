@@ -1,23 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { describe, it, expect, afterAll, beforeAll } from "vitest";
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { updateDisplayName } from "@/lib/supabase/profile";
+import { adminClient, anonClient } from "./helpers/clients";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-const ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
-
-if (!SERVICE_ROLE_KEY) {
-  throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required for integration tests");
-}
-if (!ANON_KEY) {
-  throw new Error("NEXT_PUBLIC_SUPABASE_ANON_KEY env var required for integration tests");
-}
-
-const admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 const TEST_EMAIL = `test-auth-${Date.now()}@webhooks-test.local`;
 const TEST_PASSWORD = "TestPassword123!";
@@ -134,19 +121,19 @@ describe("Supabase Auth Integration", () => {
 
   describe("RLS enforcement on users table", () => {
     it("anon client cannot read other users data", async () => {
-      const anonClient = createClient(SUPABASE_URL, ANON_KEY);
+      const anon = anonClient();
 
       // Without auth, anon should not see any users (RLS: auth.uid() = id)
-      const { data, error } = await anonClient.from("users").select("id").limit(10);
+      const { data, error } = await anon.from("users").select("id").limit(10);
 
       expect(error).toBeNull();
       expect(data).toEqual([]);
     });
 
     it("authenticated user can only see their own row", async () => {
-      const anonClient = createClient(SUPABASE_URL, ANON_KEY);
+      const anon = anonClient();
 
-      const { data: signInData } = await anonClient.auth.signInWithPassword({
+      const { data: signInData } = await anon.auth.signInWithPassword({
         email: TEST_EMAIL,
         password: TEST_PASSWORD,
       });
@@ -154,7 +141,7 @@ describe("Supabase Auth Integration", () => {
       expect(signInData.session).toBeTruthy();
 
       // Authenticated user should see exactly 1 row (their own)
-      const { data: users, error } = await anonClient.from("users").select("id, email");
+      const { data: users, error } = await anon.from("users").select("id, email");
 
       expect(error).toBeNull();
       expect(users).toHaveLength(1);
@@ -187,9 +174,7 @@ rollback;`,
     let keyId: string;
 
     beforeAll(async () => {
-      userClient = createClient(SUPABASE_URL, ANON_KEY, {
-        auth: { autoRefreshToken: false, persistSession: false },
-      });
+      userClient = anonClient();
       const { error: signInError } = await userClient.auth.signInWithPassword({
         email: TEST_EMAIL,
         password: TEST_PASSWORD,
@@ -236,11 +221,9 @@ rollback;`,
     }
 
     it("anon cannot insert an unowned ephemeral endpoint", async () => {
-      const anonClient = createClient(SUPABASE_URL, ANON_KEY, {
-        auth: { autoRefreshToken: false, persistSession: false },
-      });
+      const anon = anonClient();
       const slug = `rls-writes-anon-${suffix}`;
-      const { error } = await anonClient.from("endpoints").insert({
+      const { error } = await anon.from("endpoints").insert({
         slug,
         is_ephemeral: true,
         expires_at: new Date(Date.now() + 3_600_000).toISOString(),

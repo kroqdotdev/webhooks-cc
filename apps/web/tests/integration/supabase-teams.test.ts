@@ -1,51 +1,38 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
+import { createTeam, listTeamsForUser, updateTeam, deleteTeam } from "@/lib/supabase/teams-crud";
+import { listTeamMembers, removeTeamMember, leaveTeam } from "@/lib/supabase/teams-members";
 import {
-  createTeam,
-  listTeamsForUser,
-  updateTeam,
-  deleteTeam,
-  listTeamMembers,
-  removeTeamMember,
-  leaveTeam,
   createInvite,
   listPendingInvitesForUser,
   listPendingInvitesForTeam,
   acceptInvite,
   declineInvite,
   revokeInvite,
+} from "@/lib/supabase/teams-invites";
+import {
   listTeamEndpoints,
   shareEndpointWithTeam,
   unshareEndpointFromTeam,
-  getTeamSharesForEndpoint,
   getSharedEndpointsForUser,
   resolveEndpointAccess,
   getShareMetadataForOwnedEndpoints,
-  hasActiveTeamMembership,
-  hasAnyTeamMembership,
-} from "@/lib/supabase/teams";
+} from "@/lib/supabase/teams-endpoints";
+import { hasActiveTeamMembership } from "@/lib/supabase/teams-gating";
 import {
   listRequestsForEndpointByUser,
-  listNewRequestsForEndpointByUser,
+  listRequestsAfterCursorForEndpointByUser,
   listPaginatedRequestsForEndpointByUser,
   getRequestByIdForUser,
   clearRequestsForEndpointByUser,
 } from "@/lib/supabase/requests";
 import { __resetEmailTestStore, getLastMessageForEmail } from "@/lib/email/dev-transport";
 import type { Database } from "@/lib/supabase/database";
+import { adminClient, anonClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
+import { activateTeam as subscribeTeam } from "./helpers/teams";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-
-if (!SERVICE_ROLE_KEY) {
-  throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required for integration tests");
-}
-
-const admin = createClient<Database>(SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient<Database>();
 
 const SEAT_REQUEST_LIMIT = 100_000;
 
@@ -53,7 +40,6 @@ const SEAT_REQUEST_LIMIT = 100_000;
 const INACTIVE_TEAM_ERROR = "This team needs an active Teams subscription";
 const NO_SEATS_ERROR = "Team has no available seats. Ask the owner to add seats";
 
-const TEST_PASSWORD = "TestPassword123!";
 const ts = Date.now();
 
 // Owner user
@@ -76,40 +62,12 @@ let endpointSlug: string;
 // Teams are plan-independent: membership and access hang off the team's own
 // subscription, so test users stay on the free plan.
 async function createTestUser(email: string, name: string): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email,
-    password: TEST_PASSWORD,
-    email_confirm: true,
-    user_metadata: { full_name: name },
-  });
-  if (error) throw error;
-  return data.user!.id;
+  return createTestAccount(email, { name });
 }
 
-/**
- * Puts a team on an active Teams subscription. `polar_subscription_id` stays
- * null unless a caller asks for one, so seat assignment short-circuits before
- * any Polar HTTP call.
- */
-async function activateTeam(
-  teamId: string,
-  seats: number,
-  opts: { subscriptionId?: string } = {}
-): Promise<void> {
-  const { error } = await admin
-    .from("teams")
-    .update({
-      subscription_status: "active",
-      seats,
-      request_limit: seats * SEAT_REQUEST_LIMIT,
-      requests_used: 0,
-      period_start: new Date().toISOString(),
-      period_end: new Date(Date.now() + 30 * 86_400_000).toISOString(),
-      polar_subscription_id: opts.subscriptionId ?? null,
-    })
-    .eq("id", teamId);
-  if (error) throw error;
-}
+/** On a subscription Polar does not know, so seat assignment stops before any Polar call. */
+const activateTeam = (teamId: string, seats: number) =>
+  subscribeTeam(teamId, seats, { polar_subscription_id: null });
 
 /**
  * `teamId` stamps the row as billed to that team's pooled quota — the same
@@ -388,6 +346,7 @@ describe("Teams Integration", () => {
   describe("Revoke invite", () => {
     let revokeInviteId: string;
 
+    // The invitee declined an earlier invite above, so this also proves a re-invite works.
     it("only the owner can revoke, and only within the invite's team", async () => {
       const result = await createInvite(ownerId, teamId, THIRD_EMAIL);
       expect(result.invite).toBeDefined();
@@ -618,6 +577,7 @@ describe("Teams Integration", () => {
       expect(member).toBeDefined();
       expect(member!.role).toBe("member");
       expect(member!.email).toBe(MEMBER_EMAIL);
+      expect(member).not.toHaveProperty("plan");
     });
 
     it("member can see the team in their team list", async () => {
@@ -637,7 +597,6 @@ describe("Teams Integration", () => {
     });
 
     it("rejects already-existing member invite", async () => {
-      // Clean the old declined invite for this email first
       const result = await createInvite(ownerId, teamId, MEMBER_EMAIL);
       expect(result.error).toBe("User is already a member of this team");
     });
@@ -702,13 +661,6 @@ describe("Teams Integration", () => {
       expect(result.error).toBe(INACTIVE_TEAM_ERROR);
 
       await admin.from("teams").delete().eq("id", unsubscribedTeamId);
-    });
-
-    it("getTeamSharesForEndpoint returns the sharing info", async () => {
-      const shares = await getTeamSharesForEndpoint(ownerId, endpointId);
-      expect(shares.length).toBe(1);
-      expect(shares[0].teamId).toBe(teamId);
-      expect(shares[0].teamName).toBe("Renamed Team");
     });
 
     it("getShareMetadataForOwnedEndpoints returns share map", async () => {
@@ -881,14 +833,14 @@ describe("Teams Integration", () => {
     });
 
     it("team member can list new requests", async () => {
-      const requests = await listNewRequestsForEndpointByUser({
+      const page = await listRequestsAfterCursorForEndpointByUser({
         userId: memberId,
         slug: endpointSlug,
         after: Date.now() - 60_000,
       });
 
-      expect(requests).not.toBeNull();
-      expect(requests!.length).toBeGreaterThanOrEqual(1);
+      expect(page).not.toBeNull();
+      expect(page!.records.length).toBeGreaterThanOrEqual(1);
     });
 
     it("non-member cannot list requests", async () => {
@@ -999,7 +951,6 @@ describe("Teams Integration", () => {
     });
 
     it("non-member cannot delete", async () => {
-      // memberId may or may not be a member of this temp team — tests non-owner path
       const result = await deleteTeam(memberId, tempTeamId);
       expect(result).toBe(false);
     });
@@ -1026,8 +977,7 @@ describe("Teams Integration", () => {
   describe("Paginated request access", () => {
     it("re-share endpoint for pagination tests", async () => {
       // Re-add member to the team (ignore if already exists)
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      await (admin as any)
+      await admin
         .from("team_members")
         .upsert(
           { team_id: teamId, user_id: memberId, role: "member" },
@@ -1146,18 +1096,10 @@ describe("Teams Integration", () => {
       expect(result).toBe(false);
     });
 
-    it("unsharing a non-shared endpoint succeeds silently", async () => {
-      // Create a new endpoint that is NOT shared
+    it("unsharing an endpoint that is not shared returns false", async () => {
       const ep2 = await createEndpointForUser({ userId: ownerId, name: "Unshared EP" });
-      // The delete runs but affects 0 rows — function returns true or false depending on implementation
       const result = await unshareEndpointFromTeam(ownerId, teamId, ep2.id);
-      // Either true (delete ran) or false (no row found) — just check it doesn't throw
-      expect(typeof result).toBe("boolean");
-    });
-
-    it("getTeamSharesForEndpoint returns empty for non-owner", async () => {
-      const shares = await getTeamSharesForEndpoint(memberId, endpointId);
-      expect(shares).toEqual([]);
+      expect(result).toBe(false);
     });
 
     it("getShareMetadataForOwnedEndpoints returns empty for user with no endpoints", async () => {
@@ -1215,8 +1157,7 @@ describe("Teams Integration", () => {
       await activateTeam(secondTeamId, 5);
 
       // Add member to second team
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      await (admin as any)
+      await admin
         .from("team_members")
         .insert({ team_id: secondTeamId, user_id: memberId, role: "member" });
 
@@ -1267,8 +1208,7 @@ describe("Teams Integration", () => {
       const inTeam = teams.some((t) => t.id === teamId);
       if (!inTeam) {
         // Re-add for this test
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        await (admin as any)
+        await admin
           .from("team_members")
           .upsert(
             { team_id: teamId, user_id: memberId, role: "member" },
@@ -1298,10 +1238,6 @@ describe("Teams Integration", () => {
       expect(result).toBe(false);
     });
   });
-
-  // ---------------------------------------------------------------------------
-  // Team creation limit (max 10 owned teams)
-  // ---------------------------------------------------------------------------
 
   describe("Departed-member share cleanup", () => {
     let cleanupTeamId: string;
@@ -1409,13 +1345,10 @@ describe("Teams Integration", () => {
     let suspensionEndpointSlug: string;
 
     it("setup: subscribed team, free owner, free member, shared endpoint", async () => {
-      const { data: ownerData } = await admin.auth.admin.createUser({
-        email: `test-suspend-owner-${ts}@webhooks-test.local`,
-        password: TEST_PASSWORD,
-        email_confirm: true,
-        user_metadata: { full_name: "Suspend Owner" },
-      });
-      suspOwnerId = ownerData!.user!.id;
+      suspOwnerId = await createTestUser(
+        `test-suspend-owner-${ts}@webhooks-test.local`,
+        "Suspend Owner"
+      );
       // The owner stays on the free personal plan on purpose.
 
       const teamResult = await createTeam(suspOwnerId, "Suspension Test Team");
@@ -1434,16 +1367,12 @@ describe("Teams Integration", () => {
       );
       expect(shared.success).toBe(true);
 
-      const { data: freeData } = await admin.auth.admin.createUser({
-        email: `test-suspend-free-${ts}@webhooks-test.local`,
-        password: TEST_PASSWORD,
-        email_confirm: true,
-        user_metadata: { full_name: "Suspend Free" },
-      });
-      freeMemberId = freeData!.user!.id;
+      freeMemberId = await createTestUser(
+        `test-suspend-free-${ts}@webhooks-test.local`,
+        "Suspend Free"
+      );
 
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      await (admin as any)
+      await admin
         .from("team_members")
         .insert({ team_id: suspensionTeamId, user_id: freeMemberId, role: "member" });
 
@@ -1494,17 +1423,13 @@ describe("Teams Integration", () => {
     });
 
     it("a Pro personal plan buys no access to an unsubscribed team", async () => {
-      const { data: proMemberData } = await admin.auth.admin.createUser({
-        email: `test-suspend-pro-member-${ts}@webhooks-test.local`,
-        password: TEST_PASSWORD,
-        email_confirm: true,
-        user_metadata: { full_name: "Pro Member Susp" },
-      });
-      proMemberId = proMemberData!.user!.id;
+      proMemberId = await createTestUser(
+        `test-suspend-pro-member-${ts}@webhooks-test.local`,
+        "Pro Member Susp"
+      );
       await admin.from("users").update({ plan: "pro" }).eq("id", proMemberId);
 
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      await (admin as any)
+      await admin
         .from("team_members")
         .insert({ team_id: suspensionTeamId, user_id: proMemberId, role: "member" });
 
@@ -1545,8 +1470,7 @@ describe("Teams Integration", () => {
       const lapsed = await createTeam(suspOwnerId, "Lapsed Share Team");
       const lapsedTeamId = (lapsed as { id: string }).id;
       await activateTeam(lapsedTeamId, 2);
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      await (admin as any)
+      await admin
         .from("team_members")
         .insert({ team_id: lapsedTeamId, user_id: freeMemberId, role: "member" });
       expect((await shareEndpointWithTeam(suspOwnerId, lapsedTeamId, ep.id)).success).toBe(true);
@@ -1591,30 +1515,17 @@ describe("Teams Integration", () => {
     let personalId: string;
 
     it("setup: free owner, subscribed team, two 10-day-old requests", async () => {
-      const [ownerData, memberData] = await Promise.all([
-        admin.auth.admin.createUser({
-          email: `test-retention-owner-${ts}@webhooks-test.local`,
-          password: TEST_PASSWORD,
-          email_confirm: true,
-          user_metadata: { full_name: "Retention Owner" },
-        }),
-        admin.auth.admin.createUser({
-          email: `test-retention-member-${ts}@webhooks-test.local`,
-          password: TEST_PASSWORD,
-          email_confirm: true,
-          user_metadata: { full_name: "Retention Member" },
-        }),
+      [retOwnerId, retMemberId] = await Promise.all([
+        createTestUser(`test-retention-owner-${ts}@webhooks-test.local`, "Retention Owner"),
+        createTestUser(`test-retention-member-${ts}@webhooks-test.local`, "Retention Member"),
       ]);
-      retOwnerId = ownerData.data!.user!.id;
-      retMemberId = memberData.data!.user!.id;
       // Both stay on the free personal plan (7-day retention).
 
       const teamResult = await createTeam(retOwnerId, "Retention Team");
       retTeamId = (teamResult as { id: string }).id;
       await activateTeam(retTeamId, 3);
 
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      await (admin as any)
+      await admin
         .from("team_members")
         .insert({ team_id: retTeamId, user_id: retMemberId, role: "member" });
 
@@ -1685,22 +1596,22 @@ describe("Teams Integration", () => {
       expect(requests!.map((r) => r.path)).not.toContain("/team-billed");
     });
 
-    it("listNewRequests honours `after` and still returns fresh team-billed rows", async () => {
+    it("listRequestsAfterCursor honours `after` and still returns fresh team-billed rows", async () => {
       const freshId = await insertRequest(retEndpointId, retOwnerId, "/team-billed-fresh", {
         teamId: retTeamId,
       });
 
-      const requests = await listNewRequestsForEndpointByUser({
+      const page = await listRequestsAfterCursorForEndpointByUser({
         userId: retMemberId,
         slug: retEndpointSlug,
         after: Date.now() - 60_000,
       });
-      expect(requests).not.toBeNull();
-      const paths = requests!.map((r) => r.path);
+      expect(page).not.toBeNull();
+      const paths = page!.records.map((r) => r.path);
       expect(paths).toContain("/team-billed-fresh");
       // The 10-day-old team-billed row is older than `after`.
       expect(paths).not.toContain("/team-billed");
-      expect(requests!.some((r) => r.id === freshId)).toBe(true);
+      expect(page!.records.some((r) => r.id === freshId)).toBe(true);
     });
 
     it("cleanup retention test", async () => {
@@ -1711,45 +1622,32 @@ describe("Teams Integration", () => {
   });
 
   // ---------------------------------------------------------------------------
-  // The two gates on GET /api/endpoints: share metadata for the caller's OWN
-  // endpoints (any membership) vs shared-with-me endpoints (paid, active only)
+  // The gate on shared-with-me endpoints in GET /api/endpoints: a paid, active team
   // ---------------------------------------------------------------------------
 
-  describe("Share-metadata gate", () => {
+  describe("Shared-with-me gate", () => {
     let gateUserId: string;
     let gateTeamId: string;
 
-    it("both gates are false for a user with no teams", async () => {
-      const { data } = await admin.auth.admin.createUser({
-        email: `test-teams-gate-${ts}@webhooks-test.local`,
-        password: TEST_PASSWORD,
-        email_confirm: true,
-        user_metadata: { full_name: "Gate User" },
-      });
-      gateUserId = data!.user!.id;
+    it("is false for a user with no teams", async () => {
+      gateUserId = await createTestUser(`test-teams-gate-${ts}@webhooks-test.local`, "Gate User");
 
-      expect(await hasAnyTeamMembership(gateUserId)).toBe(false);
       expect(await hasActiveTeamMembership(gateUserId)).toBe(false);
     });
 
-    it("membership alone is enough for the share-metadata gate", async () => {
+    it("membership alone is not enough", async () => {
       const created = await createTeam(gateUserId, "Gate Team");
       gateTeamId = (created as { id: string }).id;
 
-      // The team has no subscription: the owner still needs to see their own
-      // share rows to manage them, but buys no shared-with-me access.
-      expect(await hasAnyTeamMembership(gateUserId)).toBe(true);
       expect(await hasActiveTeamMembership(gateUserId)).toBe(false);
     });
 
-    it("the active gate flips true once the team subscribes and false when it lapses", async () => {
+    it("flips true once the team subscribes and false when it lapses", async () => {
       await activateTeam(gateTeamId, 2);
       expect(await hasActiveTeamMembership(gateUserId)).toBe(true);
-      expect(await hasAnyTeamMembership(gateUserId)).toBe(true);
 
       await admin.from("teams").update({ subscription_status: null }).eq("id", gateTeamId);
       expect(await hasActiveTeamMembership(gateUserId)).toBe(false);
-      expect(await hasAnyTeamMembership(gateUserId)).toBe(true);
     });
 
     it("cleanup gate test", async () => {
@@ -1769,29 +1667,16 @@ describe("Teams Integration", () => {
     let lapsedEndpointId: string;
 
     it("setup: shared endpoint on a team whose subscription then lapses", async () => {
-      const [ownerData, memberData] = await Promise.all([
-        admin.auth.admin.createUser({
-          email: `test-lapsed-owner-${ts}@webhooks-test.local`,
-          password: TEST_PASSWORD,
-          email_confirm: true,
-          user_metadata: { full_name: "Lapsed Owner" },
-        }),
-        admin.auth.admin.createUser({
-          email: `test-lapsed-member-${ts}@webhooks-test.local`,
-          password: TEST_PASSWORD,
-          email_confirm: true,
-          user_metadata: { full_name: "Lapsed Member" },
-        }),
+      [lapsedOwnerId, lapsedMemberId] = await Promise.all([
+        createTestUser(`test-lapsed-owner-${ts}@webhooks-test.local`, "Lapsed Owner"),
+        createTestUser(`test-lapsed-member-${ts}@webhooks-test.local`, "Lapsed Member"),
       ]);
-      lapsedOwnerId = ownerData.data!.user!.id;
-      lapsedMemberId = memberData.data!.user!.id;
 
       const created = await createTeam(lapsedOwnerId, "Lapsed Management Team");
       lapsedTeamId = (created as { id: string }).id;
       await activateTeam(lapsedTeamId, 3);
 
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      await (admin as any)
+      await admin
         .from("team_members")
         .insert({ team_id: lapsedTeamId, user_id: lapsedMemberId, role: "member" });
 
@@ -1831,27 +1716,6 @@ describe("Teams Integration", () => {
   });
 
   // ---------------------------------------------------------------------------
-  // API route: GET /api/endpoints returns { owned, shared }
-  // ---------------------------------------------------------------------------
-
-  describe("Endpoints API response shape", () => {
-    it("re-add member and share for API tests", async () => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      await (admin as any)
-        .from("team_members")
-        .upsert(
-          { team_id: teamId, user_id: memberId, role: "member" },
-          { onConflict: "team_id,user_id" }
-        );
-
-      const result = await shareEndpointWithTeam(ownerId, teamId, endpointId);
-      expect(
-        result.success === true || result.error === "Endpoint is already shared with this team"
-      ).toBe(true);
-    });
-  });
-
-  // ---------------------------------------------------------------------------
   // listTeamMembers exposes membership, never personal plan
   // ---------------------------------------------------------------------------
 
@@ -1887,13 +1751,7 @@ describe("Teams Integration", () => {
     let overflowUserId: string;
 
     it("setup: create a 2-seat team whose owner takes the first seat", async () => {
-      const { data: ownerData } = await admin.auth.admin.createUser({
-        email: `test-seat-owner-${ts}@webhooks-test.local`,
-        password: TEST_PASSWORD,
-        email_confirm: true,
-        user_metadata: { full_name: "Seat Owner" },
-      });
-      seatOwnerId = ownerData!.user!.id;
+      seatOwnerId = await createTestUser(`test-seat-owner-${ts}@webhooks-test.local`, "Seat Owner");
       seatUserIds.push(seatOwnerId);
 
       const teamResult = await createTeam(seatOwnerId, "Seat Cap Team");
@@ -1904,13 +1762,10 @@ describe("Teams Integration", () => {
     });
 
     it("invite succeeds while a seat is free", async () => {
-      const { data } = await admin.auth.admin.createUser({
-        email: `test-seat-overflow-${ts}@webhooks-test.local`,
-        password: TEST_PASSWORD,
-        email_confirm: true,
-        user_metadata: { full_name: "Overflow User" },
-      });
-      overflowUserId = data!.user!.id;
+      overflowUserId = await createTestUser(
+        `test-seat-overflow-${ts}@webhooks-test.local`,
+        "Overflow User"
+      );
       seatUserIds.push(overflowUserId);
 
       // 1 member, 2 seats
@@ -1924,17 +1779,14 @@ describe("Teams Integration", () => {
     });
 
     it("fills the last seat before the invite is accepted", async () => {
-      const { data } = await admin.auth.admin.createUser({
-        email: `test-seat-filler-${ts}@webhooks-test.local`,
-        password: TEST_PASSWORD,
-        email_confirm: true,
-        user_metadata: { full_name: "Seat Filler" },
-      });
-      seatUserIds.push(data!.user!.id);
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      await (admin as any)
+      const fillerId = await createTestUser(
+        `test-seat-filler-${ts}@webhooks-test.local`,
+        "Seat Filler"
+      );
+      seatUserIds.push(fillerId);
+      await admin
         .from("team_members")
-        .insert({ team_id: seatTeamId, user_id: data!.user!.id, role: "member" });
+        .insert({ team_id: seatTeamId, user_id: fillerId, role: "member" });
     });
 
     it("acceptInvite fails and rolls back when every seat is taken", async () => {
@@ -1987,18 +1839,9 @@ describe("Teams Integration", () => {
     // assertions below are what prove the policies are actually active.
     const TEAM_TABLES = ["teams", "team_members", "team_invites", "team_endpoints"] as const;
 
-    function anonClient() {
-      const anonKey = process.env.SUPABASE_ANON_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-      if (!anonKey) return null; // skip if no anon key
-      return createClient(SUPABASE_URL, anonKey, {
-        auth: { autoRefreshToken: false, persistSession: false },
-      });
-    }
-
     for (const table of TEAM_TABLES) {
       it(`anon client cannot read ${table} table`, async () => {
         const anon = anonClient();
-        if (!anon) return;
 
         const { data, error } = await anon.from(table).select("id").limit(1);
         expect(error).toBeNull();
@@ -2007,10 +1850,8 @@ describe("Teams Integration", () => {
 
       it(`anon client cannot insert into ${table} table (42501)`, async () => {
         const anon = anonClient();
-        if (!anon) return;
 
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const { data, error } = await (anon as any).from(table).insert({}).select("id");
+        const { data, error } = await anon.from(table).insert({}).select("id");
         expect(data).toBeNull();
         expect(error).not.toBeNull();
         expect(error!.code).toBe("42501");

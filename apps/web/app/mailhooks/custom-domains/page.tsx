@@ -4,12 +4,7 @@ import { mailhooksMetadata } from "@/lib/mailhooks-seo";
 
 const feature = mailhooksFeature("/custom-domains");
 
-export const metadata = mailhooksMetadata({
-  title: feature.title,
-  description: feature.description,
-  path: feature.path,
-  keywords: feature.keywords,
-});
+export const metadata = mailhooksMetadata(feature);
 
 export default function CustomDomainsPage() {
   return (

@@ -1,0 +1,13 @@
+{
+  "title": "Every request kept after Load More, and the URL as it was sent",
+  "items": [
+    "The request list keeps every request after Load More while new ones arrive. When it cannot tell what lies between, or more than 1,000 arrived since, it loads the older pages again",
+    "The cURL command and the signature check use the address the sender called, with its query string exactly as sent, and the cURL command passes `-g` so curl reads `[]` and `{}` in it as plain text",
+    "Requests in the API and the live stream carry `queryRaw`, the query string as it was sent, up to 8,192 characters. The API and SDK docs list it",
+    "An email sender check that did not finish says \"not checked\" instead of \"No SPF\", \"No DKIM\" or \"No DMARC\", and a neutral result says so. The deliverability report also names a DKIM signature that came back neutral",
+    "A response status outside 100 to 599 is refused with a message instead of being changed, and a response rule stays open after you save it",
+    "The delivery log no longer shows a late answer for another filter, and moves finished deliveries out of Pending and Failed",
+    "Copying a result in the free tools no longer sends the request again",
+    "j and k move the right way with oldest first, \"3 new requests\" goes away when you go live again, a comparison closes when you switch endpoint, Expand all opens every level and only for the request it was used on, a very long JSON list no longer breaks the page, and the timeline shows a running or failed search"
+  ]
+}

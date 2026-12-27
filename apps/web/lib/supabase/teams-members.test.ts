@@ -18,55 +18,8 @@ vi.mock("./teams-endpoints", () => ({
   removeMemberShares: mockFns.removeMemberShares,
 }));
 
+import { createFakeAdmin, type QueryResult } from "@/tests/fakes/recorded-queries";
 import { leaveTeam, removeTeamMember } from "./teams-members";
-
-// ---------------------------------------------------------------------------
-// Minimal supabase-js query-builder double (same shape as teams-crud.test.ts).
-// Responses are queued per `${table}:${operation}` and consumed in call order.
-// ---------------------------------------------------------------------------
-
-interface QueryResult {
-  data?: unknown;
-  error?: unknown;
-}
-
-function createFakeAdmin(responses: Record<string, QueryResult[]>) {
-  return {
-    from(table: string) {
-      let op = "select";
-
-      const take = (): QueryResult => {
-        const queue = responses[`${table}:${op}`];
-        return { data: null, error: null, ...queue?.shift() };
-      };
-
-      const builder: Record<string, unknown> = {};
-      const chain = () => builder;
-
-      for (const method of ["eq", "is", "not", "in", "order", "limit", "select"] as const) {
-        builder[method] = chain;
-      }
-
-      for (const method of ["insert", "update", "delete"] as const) {
-        builder[method] = () => {
-          op = method;
-          return builder;
-        };
-      }
-
-      const settle = () => Promise.resolve(take());
-
-      builder.maybeSingle = settle;
-      builder.single = settle;
-      builder.then = (
-        onFulfilled?: (value: QueryResult) => unknown,
-        onRejected?: (reason: unknown) => unknown
-      ) => settle().then(onFulfilled, onRejected);
-
-      return builder;
-    },
-  };
-}
 
 const OWNER_MEMBERSHIP: QueryResult = { data: { role: "owner" } };
 const MEMBER_MEMBERSHIP: QueryResult = { data: { role: "member" } };
@@ -84,7 +37,7 @@ afterEach(() => {
 describe("removeTeamMember", () => {
   // Query order: owner check, target-membership check, share cleanup (mocked),
   // membership delete, member-email lookup for the seat release.
-  const TARGET_MEMBERSHIP: QueryResult = { data: { id: "member_1" } };
+  const TARGET_MEMBERSHIP: QueryResult = { data: { role: "member" } };
 
   test("releases the removed member's Polar seat", async () => {
     mockFns.createAdminClient.mockReturnValue(
@@ -130,6 +83,15 @@ describe("removeTeamMember", () => {
     await expect(removeTeamMember("user_1", "team_1", "user_2")).resolves.toBe(true);
     expect(mockFns.revokeTeamSeat).toHaveBeenCalledWith("team_1", "seat_1", "");
     expect(consoleError).toHaveBeenCalled();
+  });
+
+  test("a member cannot remove anyone", async () => {
+    mockFns.createAdminClient.mockReturnValue(
+      createFakeAdmin({ "team_members:select": [MEMBER_MEMBERSHIP, TARGET_MEMBERSHIP] })
+    );
+
+    await expect(removeTeamMember("user_1", "team_1", "user_2")).resolves.toBe(false);
+    expect(mockFns.removeMemberShares).not.toHaveBeenCalled();
   });
 
   test("touches no seat when the target was not a member", async () => {

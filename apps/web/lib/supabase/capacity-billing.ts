@@ -27,7 +27,7 @@ import { reportError } from "@/lib/observability";
 import { recordBillingAttention, requireBillingAttention } from "@/lib/billing/attention";
 import { planEntitlements, teamAllowance, teamEntitlements } from "@/lib/entitlements";
 import { createAdminClient } from "./admin";
-import { addMonthUtc, ensurePolarCustomerId, getBillingUser } from "./billing";
+import { addMonthsUtc, ensurePolarCustomerId, getBillingUser } from "./billing";
 import { returnOrigin } from "@/lib/site-server";
 import {
   asNonEmptyString,
@@ -317,6 +317,8 @@ interface AccountRow {
   page_block_pages: number;
   page_overage_active: boolean;
   page_overage_max: number;
+  page_overage_used: number;
+  page_overage_period_start: string | null;
   cancel_at_period_end: boolean;
   polar_customer_id: string | null;
   requests_used: number;
@@ -332,7 +334,7 @@ interface AccountRow {
 }
 
 const ACCOUNT_COLUMNS =
-  "polar_customer_id, cancel_at_period_end, requests_used, request_limit, block_requests, credit_requests, overage_active, overage_max, overage_used, overage_period_start, period_start, period_end, credit_pages, page_block_pages, page_overage_active, page_overage_max, extra_domains";
+  "polar_customer_id, cancel_at_period_end, requests_used, request_limit, block_requests, credit_requests, overage_active, overage_max, overage_used, overage_period_start, period_start, period_end, credit_pages, page_block_pages, page_overage_active, page_overage_max, page_overage_used, page_overage_period_start, extra_domains";
 
 /** Records a refund for the account (lib/billing/refunds.ts). */
 async function refundFor(
@@ -448,7 +450,7 @@ async function readAccount(account: CapacityAccount): Promise<AccountRow | null>
  */
 function endsBeforeNextWindow(planEnd: string | null, windowEnd: string | null): boolean {
   if (!planEnd || !windowEnd) return true;
-  return Date.parse(planEnd) < Date.parse(addMonthUtc(windowEnd)) - 60_000;
+  return Date.parse(planEnd) < Date.parse(addMonthsUtc(windowEnd, 1)) - 60_000;
 }
 
 async function liveSubscriptions(account: CapacityAccount): Promise<CapacitySubscriptionRow[]> {
@@ -565,7 +567,7 @@ async function requireEligible(
       "plan_ending",
       account.kind === "team"
         ? "The team's subscription is set to end, and monthly blocks and overage end with it. Keep the subscription first."
-        : "Pro is set to end, and monthly blocks and overage end with it. Keep Pro first."
+        : "Your plan is set to end, and monthly blocks and overage end with it. Keep your plan first."
     );
   }
   return row;
@@ -631,6 +633,19 @@ function withUnits(
   };
 }
 
+/** The recurring blocks an account has, as its state names them. */
+function blocksState(blocks: CapacitySubscriptionRow | null): CapacityStateCore["blocks"] {
+  return (
+    blocks && {
+      units: blocks.units,
+      pendingUnits: blocks.pending_units,
+      cancelAtPeriodEnd: blocks.cancel_at_period_end,
+      pastDue: blocks.status === "past_due",
+      periodEnd: blocks.period_end,
+    }
+  );
+}
+
 async function requestState(account: CapacityAccount, row: AccountRow): Promise<CapacityStateCore> {
   const subscriptions = await liveSubscriptions(account);
   const blocks = liveOfKind(subscriptions, "blocks");
@@ -646,15 +661,7 @@ async function requestState(account: CapacityAccount, row: AccountRow): Promise<
     blockRequests: row.block_requests,
     used: row.requests_used,
     creditRequests: row.credit_requests,
-    blocks: blocks
-      ? {
-          units: blocks.units,
-          pendingUnits: blocks.pending_units,
-          cancelAtPeriodEnd: blocks.cancel_at_period_end,
-          pastDue: blocks.status === "past_due",
-          periodEnd: blocks.period_end,
-        }
-      : null,
+    blocks: blocksState(blocks),
     overage: {
       subscribed: overage !== null,
       active: row.overage_active,
@@ -693,15 +700,7 @@ async function pageState(account: CapacityAccount, row: AccountRow): Promise<Cap
     blockRequests: pages.blockPages,
     used: pages.used,
     creditRequests: pages.creditPages,
-    blocks: blocks
-      ? {
-          units: blocks.units,
-          pendingUnits: blocks.pending_units,
-          cancelAtPeriodEnd: blocks.cancel_at_period_end,
-          pastDue: blocks.status === "past_due",
-          periodEnd: blocks.period_end,
-        }
-      : null,
+    blocks: blocksState(blocks),
     overage: {
       subscribed: overage !== null,
       active: row.page_overage_active,
@@ -738,23 +737,27 @@ async function pageWindow(account: CapacityAccount, row: AccountRow): Promise<Pa
     allowance: number;
     used: number;
     credits: number;
-    overage_left: number;
   } | null;
-  const overageMax = row.page_overage_max;
+  // Counted as parsed_pages_balance() does. Its overage_left cannot say: it is
+  // 0 once overage is turned off or paused, whatever was used before that.
+  const overageInWindow =
+    balance?.window_start != null &&
+    row.page_overage_period_start !== null &&
+    Date.parse(row.page_overage_period_start) >= Date.parse(balance.window_start);
   return {
     periodStart: balance?.window_start ?? row.period_start,
     periodEnd: row.pages_follow_period
       ? row.period_end
       : balance?.window_start && Number(balance.used) > 0
-        ? addMonthUtc(balance.window_start)
+        ? addMonthsUtc(balance.window_start, 1)
         : null,
     planPages: balance ? Math.max(balance.allowance - row.page_block_pages, 0) : row.plan_pages,
     blockPages: row.page_block_pages,
     used: Number(balance?.used ?? 0),
     creditPages: Number(row.credit_pages),
     overageActive: row.page_overage_active,
-    overageUsed: Math.max(overageMax - Number(balance?.overage_left ?? overageMax), 0),
-    overageMax,
+    overageUsed: overageInWindow ? row.page_overage_used : 0,
+    overageMax: row.page_overage_max,
   };
 }
 
@@ -800,15 +803,7 @@ async function domainState(account: CapacityAccount, row: AccountRow): Promise<C
     blockRequests: row.domains_included > 0 ? row.extra_domains : 0,
     used: count ?? 0,
     creditRequests: 0,
-    blocks: blocks
-      ? {
-          units: blocks.units,
-          pendingUnits: blocks.pending_units,
-          cancelAtPeriodEnd: blocks.cancel_at_period_end,
-          pastDue: blocks.status === "past_due",
-          periodEnd: blocks.period_end,
-        }
-      : null,
+    blocks: blocksState(blocks),
     overage: {
       subscribed: false,
       active: false,
@@ -1121,9 +1116,7 @@ export async function setOverage(
   resource: CapacityResource = "requests"
 ): Promise<OverageResult> {
   const spec = RESOURCES[resource];
-  const products = requireProducts(resource);
-  if (!spec.overage || !products.overage) throw notOffered(resource);
-  const overageProduct = products.overage;
+  if (!spec.overage) throw notOffered(resource);
   const current = liveOfKind(await liveSubscriptions(account), spec.overage);
   const polar = createPolarClient();
 
@@ -1145,6 +1138,10 @@ export async function setOverage(
     return { kind: "updated" };
   }
 
+  // Only turning it on needs the products: with one withdrawn, overage
+  // turned on before can still be stopped.
+  const overageProduct = requireProducts(resource).overage;
+  if (!overageProduct) throw notOffered(resource);
   const row = await requireEligible(account, { renewing: true, resource });
   const storedMax = resource === "pages" ? row.page_overage_max : row.overage_max;
   const maxRequests = options.maxRequests ?? (storedMax > 0 ? storedMax : spec.defaultOverageMax);
@@ -1404,11 +1401,6 @@ export function capacityProductKind(productId: string | null): CapacityProductKi
   return null;
 }
 
-/** The product a subscription or order payload is for. */
-export function webhookProductId(data: Record<string, unknown>): string | null {
-  return asNonEmptyString(data.product_id) ?? asNonEmptyString(asRecord(data.product)?.id) ?? null;
-}
-
 /** Polar subscription status as stored on an add-on, or null once it has ended. */
 export function addonStatus(
   subscription: Record<string, unknown>
@@ -1626,23 +1618,6 @@ async function applySubscriptionEvent(
   }
 }
 
-/** The overage maximum a checkout link's subscription carries, if it is one and it is valid. */
-function linkOverageMax(
-  kind: CapacityKind,
-  subscription: Record<string, unknown>
-): { max: number; resource: CapacityResource } | null {
-  const entry = (Object.entries(RESOURCES) as Array<[CapacityResource, ResourceSpec]>).find(
-    ([, spec]) => spec.overage === kind
-  );
-  const metadata = asRecord(subscription.metadata);
-  if (!entry || !metadata || !asNonEmptyString(metadata[CHECKOUT_LINK_METADATA_KEY])) return null;
-  const [resource, spec] = entry;
-  // Polar keeps metadata values as given; a string is read as a number too.
-  const raw = metadata.overage_max;
-  const max = typeof raw === "string" && /^\d+$/.test(raw) ? Number(raw) : raw;
-  return isValidOverageMax(spec, max) ? { max, resource } : null;
-}
-
 /**
  * The overage maximum of the checkout link whose session made the
  * subscription: the session's metadata (the maximum read when the link was
@@ -1657,8 +1632,13 @@ async function linkOverageMaxFor(
   );
   if (!entry) return null;
   const [resource, spec] = entry;
-  const fromSession = linkOverageMax(kind, subscription);
-  if (fromSession) return fromSession;
+  const metadata = asRecord(subscription.metadata);
+  if (metadata && asNonEmptyString(metadata[CHECKOUT_LINK_METADATA_KEY])) {
+    // Polar keeps metadata values as given; a string is read as a number too.
+    const raw = metadata.overage_max;
+    const max = typeof raw === "string" && /^\d+$/.test(raw) ? Number(raw) : raw;
+    if (isValidOverageMax(spec, max)) return { max, resource };
+  }
   const fromRow = await checkoutLinkOverageMax(asNonEmptyString(subscription.checkout_id));
   return isValidOverageMax(spec, fromRow) ? { max: fromRow, resource } : null;
 }
@@ -1714,6 +1694,15 @@ async function keepAsOneTimeBlocks(
   });
 }
 
+/** Marks the checkout links a Polar record's session paid as superseded, not paid. */
+function supersedeLinksOf(record: Record<string, unknown>): Promise<void> {
+  return supersedeCheckoutLinks(
+    asNonEmptyString(record.checkout_id),
+    record.metadata,
+    asNonEmptyString(record.customer_id)
+  );
+}
+
 /**
  * A second subscription of a kind the account already has (a checkout
  * completed twice). Overage has charged nothing yet, so it simply ends.
@@ -1749,11 +1738,7 @@ async function settleDuplicate(
   }
   // Before the revoke: a redelivery after it reads the subscription as
   // ended and never comes back here.
-  await supersedeCheckoutLinks(
-    asNonEmptyString(subscription.checkout_id),
-    subscription.metadata,
-    asNonEmptyString(subscription.customer_id)
-  );
+  await supersedeLinksOf(subscription);
   await revokeQuietly(subscriptionId);
 }
 
@@ -1800,11 +1785,7 @@ async function applyPaidOrder(
   if (granted?.unapplied === true) {
     // Domains added to a subscription that ended while the checkout was open.
     await refundFor(account, { order: orderId }, "addon_not_applied");
-    await supersedeCheckoutLinks(
-      asNonEmptyString(data.checkout_id),
-      data.metadata,
-      asNonEmptyString(data.customer_id)
-    );
+    await supersedeLinksOf(data);
     return;
   }
   await checkTopUpBase(account, data, granted, units);
@@ -1815,11 +1796,7 @@ async function applyPaidOrder(
     // purchase was, so it reads as a duplicate): record it now.
     if (granted.status === "duplicate" && granted.kind === "domain_increase") {
       await refundFor(account, { order: orderId }, "addon_not_applied");
-      await supersedeCheckoutLinks(
-        asNonEmptyString(data.checkout_id),
-        data.metadata,
-        asNonEmptyString(data.customer_id)
-      );
+      await supersedeLinksOf(data);
     }
     return;
   }
@@ -1974,11 +1951,7 @@ async function settleEndedIncrease(
   if (!credits) {
     // Domains have no one-time form to keep what was paid: it goes back.
     await refundFor(account, { order: orderId }, "addon_ended");
-    await supersedeCheckoutLinks(
-      asNonEmptyString(order.checkout_id),
-      order.metadata,
-      asNonEmptyString(order.customer_id)
-    );
+    await supersedeLinksOf(order);
     return;
   }
   const { data: granted, error: grantError } = await admin.rpc("grant_capacity_purchase", {

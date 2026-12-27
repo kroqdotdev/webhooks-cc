@@ -5,7 +5,6 @@ import type { BillingCaller } from "@/lib/billing/ask";
 import {
   auditActionFor,
   BillingChangeRetry,
-  canonicalJson,
   chargeCeiling,
   changeRefusalOf,
   isPaymentActionRequired,
@@ -17,6 +16,7 @@ import {
   type BillingChange,
   type BillingChangeLease,
   type BillingChangeOutcome,
+  type BillingChangeRefusal,
   type BillingChangeRequest,
   type BillingChangeRun,
   type BillingQuote,
@@ -29,6 +29,7 @@ import {
   buildAgentBudgetSpentEmail,
   buildAgentBudgetUnknownEmail,
 } from "@/lib/email/agent-budget-email";
+import { startLoop } from "@/lib/background-loop";
 import { reportError } from "@/lib/observability";
 import {
   createPolarClient,
@@ -38,7 +39,8 @@ import {
 } from "@/lib/polar";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Json } from "@/lib/supabase/database";
-import { homeOrigin } from "@/lib/supabase/home-site";
+import { stableStringify } from "@/lib/stable-json";
+import { accountContact, homeOrigin } from "@/lib/supabase/home-site";
 import { cleanUntrustedName } from "@/lib/untrusted-name";
 
 /**
@@ -69,7 +71,7 @@ import { cleanUntrustedName } from "@/lib/untrusted-name";
  */
 
 export const MAX_AGENT_BUDGET_CENTS = 50_000;
-export const AGENT_BUDGET_WINDOW_DAYS = 30;
+const AGENT_BUDGET_WINDOW_DAYS = 30;
 /**
  * How near an annual subscription's next renewal must be for its rise to
  * count on top of the charge now (a monthly one always counts it). The
@@ -77,9 +79,6 @@ export const AGENT_BUDGET_WINDOW_DAYS = 30;
  * days away (take_agent_budget, migration 00107).
  */
 export const RISE_COUNTED_DAYS = 31;
-
-/** The words every place that sets a budget, and every budget email, carries. */
-export { AGENT_BUDGET_RENEWAL_NOTE };
 
 const DAY_MS = 86_400_000;
 
@@ -172,18 +171,6 @@ function accountArgs(account: BudgetAccount) {
   return account.teamId
     ? { p_user_id: null, p_team_id: account.teamId }
     : { p_user_id: account.userId, p_team_id: null };
-}
-
-export async function getAgentBudget(account: BudgetAccount): Promise<AgentBudget | null> {
-  const state = await getAgentBudgetState(account);
-  if (!state) return null;
-  return {
-    budgetCents: state.budgetCents,
-    spentCents: state.spentCents,
-    leftCents: state.leftCents,
-    nextReleaseAt: state.nextReleaseAt,
-    windowDays: state.windowDays,
-  };
 }
 
 /** The budget with its spends, both from one read at the database's clock (agent_budget_state). */
@@ -351,7 +338,6 @@ export interface BudgetAccountState {
   cancelAtPeriodEnd: boolean;
   paid: boolean;
   addonPastDue: boolean;
-  homeSite: string | null;
   /**
    * What the derived idempotency key is made of, besides the change and the
    * billing period (periodEnd, from the quote): the subscription and what
@@ -459,7 +445,6 @@ async function readAccountState(account: BudgetAccount): Promise<BudgetAccountSt
       cancelAtPeriodEnd: team.cancel_at_period_end ?? false,
       paid: team.polar_subscription_id !== null,
       addonPastDue: await addonPastDue({ teamId: account.teamId }),
-      homeSite: ownerId ? await homeSiteOf(ownerId) : null,
       version: {
         subscriptionId: team.polar_subscription_id,
         seats: team.seats,
@@ -473,7 +458,7 @@ async function readAccountState(account: BudgetAccount): Promise<BudgetAccountSt
   const { data: user, error } = await admin
     .from("users")
     .select(
-      "agent_budget_cents, plan, pending_plan, polar_subscription_id, subscription_status, cancel_at_period_end, billing_interval, home_site"
+      "agent_budget_cents, plan, pending_plan, polar_subscription_id, subscription_status, cancel_at_period_end, billing_interval"
     )
     .eq("id", account.userId)
     .maybeSingle();
@@ -487,7 +472,6 @@ async function readAccountState(account: BudgetAccount): Promise<BudgetAccountSt
     cancelAtPeriodEnd: user.cancel_at_period_end ?? false,
     paid: user.plan !== "free",
     addonPastDue: await addonPastDue({ userId: account.userId }),
-    homeSite: user.home_site ?? null,
     version: {
       subscriptionId: user.polar_subscription_id,
       plan: user.plan,
@@ -506,15 +490,6 @@ async function addonPastDue(owner: { userId?: string; teamId?: string }): Promis
   const { count, error } = await query;
   if (error) throw error;
   return (count ?? 0) > 0;
-}
-
-async function homeSiteOf(userId: string): Promise<string | null> {
-  const { data } = await createAdminClient()
-    .from("users")
-    .select("home_site")
-    .eq("id", userId)
-    .maybeSingle();
-  return data?.home_site ?? null;
 }
 
 // ---------------------------------------------------------------------------
@@ -560,9 +535,9 @@ export function idempotencyKeyFor(
   const scope = { userId: account.teamId ? null : account.userId, teamId: account.teamId };
   const usable = usableIdempotencyHeader(header);
   if (usable) {
-    return `h:${keyMac(canonicalJson({ account: scope, header: usable }))}`;
+    return `h:${keyMac(stableStringify({ account: scope, header: usable }))}`;
   }
-  return `d:${keyMac(canonicalJson({ account: scope, change, version }))}`;
+  return `d:${keyMac(stableStringify({ account: scope, change, version }))}`;
 }
 
 function keyMac(material: string): string {
@@ -586,7 +561,7 @@ export function spendTarget(teamId: string | null, change: BillingChange): Spend
 }
 
 /** Whether Polar's subscription is at the target already (seats or product). */
-export async function polarAtTarget(subscriptionId: string, target: SpendTarget): Promise<boolean> {
+async function polarAtTarget(subscriptionId: string, target: SpendTarget): Promise<boolean> {
   const subscription = (await createPolarClient().subscriptions.get(subscriptionId)) as unknown as {
     seats?: number | null;
     product_id?: string;
@@ -599,7 +574,7 @@ export async function polarAtTarget(subscriptionId: string, target: SpendTarget)
 // Spending
 // ---------------------------------------------------------------------------
 
-export interface BudgetFallback {
+interface BudgetFallback {
   used: false;
   reason: BudgetStop;
   message: string;
@@ -607,7 +582,7 @@ export interface BudgetFallback {
   neededCents?: number;
 }
 
-export type BudgetAttempt =
+type BudgetAttempt =
   /** Not for the budget: the usual approval. */
   | { kind: "none" }
   /** For the budget, but the budget cannot pay it: the approval, with why. */
@@ -722,7 +697,7 @@ function pendingPlanOf(state: BudgetAccountState): boolean {
  * (BudgetFacts.currency, beside the quote rather than in its basis), so it
  * costs no Polar read of its own. "unknown" when Polar named none.
  */
-export function budgetCurrency(facts: BudgetFacts): "usd" | "other" | "unknown" {
+function budgetCurrency(facts: BudgetFacts): "usd" | "other" | "unknown" {
   if (facts.currency === "usd") return "usd";
   return facts.currency === "" ? "unknown" : "other";
 }
@@ -756,7 +731,7 @@ export async function trySpendFromBudget(
   try {
     const state = await readAccountState(account);
     // No account, or a team the caller does not own: the approval path
-    // answers it (404 or 403), as before.
+    // answers it (404 or 403).
     if (!state || state.ownerId !== caller.userId) return { kind: "none" };
 
     // The same Idempotency-Key sent again after its change was made (a
@@ -867,7 +842,7 @@ async function spendLocked(
       };
     }
     // A budget with nothing left authorises nothing, reductions included.
-    const budget = await getAgentBudget(account);
+    const budget = await getAgentBudgetState(account);
     if (!budget || budget.leftCents <= 0) {
       return {
         kind: "fallback",
@@ -1032,7 +1007,7 @@ export const LOST_TAKE_RECHECK_MS = 500;
  * spend left running keeps counting until a retry of the same change looks
  * at it again.
  */
-export async function returnLostTake(id: string, account: BudgetAccount): Promise<void> {
+async function returnLostTake(id: string, account: BudgetAccount): Promise<void> {
   try {
     let status = await spendStatus(id);
     if (status === null) {
@@ -1102,7 +1077,7 @@ function runningResponse(context: SpendContext): Response {
 }
 
 /** How long an applied spend found by a derived key is answered again, rather than taken anew. */
-export const REPLAY_MAX_AGE_SECONDS = 24 * 60 * 60;
+const REPLAY_MAX_AGE_SECONDS = 24 * 60 * 60;
 /** How long after it was taken a spend whose outcome is not known may be sent to Polar again. */
 export const RESEND_MAX_AGE_SECONDS = 10 * 60;
 
@@ -1117,7 +1092,7 @@ export interface ExistingSpend {
   othersCents: number;
 }
 
-export function existingSpendOf(take: Record<string, unknown>): ExistingSpend {
+function existingSpendOf(take: Record<string, unknown>): ExistingSpend {
   return {
     ageSeconds: Number(take.age_seconds ?? Number.POSITIVE_INFINITY),
     quotedCents: Number(take.quoted_cents ?? 0),
@@ -1343,7 +1318,7 @@ async function replayByHeaderKey(
   const { data: row, error } = await query.maybeSingle();
   if (error) throw error;
   if (!row) return null;
-  if (canonicalJson(row.change) !== canonicalJson(change)) {
+  if (stableStringify(row.change) !== stableStringify(change)) {
     return Response.json(
       { error: KEY_REUSED_WORDS, code: "idempotency_key_reused", idempotencyKey: headerKey },
       { status: 409 }
@@ -1371,7 +1346,7 @@ async function settle(id: string, status: "applied" | "unsettled" | "returned", 
 const OUTCOME_UNKNOWN_WORDS =
   "The change may or may not have been made: Polar was asked to make it, and then something failed. It stays counted against the agent budget for 30 days unless Polar shows it was made. Check billing before asking again; sending the same request again within a few minutes finishes it if it was not made, and charges nothing twice.";
 
-/** An outcome that cannot be known, as PR 8's approvals answer it (`outcome_unknown`). */
+/** An outcome that cannot be known, as an approved billing change answers it too (`outcome_unknown`). */
 function unknownResponse(context: SpendContext, reason: string): Response {
   return Response.json(
     {
@@ -1383,6 +1358,15 @@ function unknownResponse(context: SpendContext, reason: string): Response {
       ...(context.headerKey ? { idempotencyKey: context.headerKey } : {}),
     },
     { status: 502 }
+  );
+}
+
+/** The answer for a change that was certainly not made (spendErrorKind says which are). */
+function notMadeResponse(error: BillingChangeRefusal | BillingChangeRetry): Response {
+  const retryCode = error.status === 409 ? "change_running" : "billing_unavailable";
+  return Response.json(
+    { error: error.message, code: error instanceof BillingChangeRetry ? retryCode : error.code },
+    { status: error.status }
   );
 }
 
@@ -1448,20 +1432,7 @@ async function runSpend(
         spendId: id,
         code,
       });
-      if (refusal) {
-        return Response.json(
-          { error: refusal.message, code: refusal.code },
-          { status: refusal.status }
-        );
-      }
-      const retry = error as BillingChangeRetry;
-      return Response.json(
-        {
-          error: retry.message,
-          code: retry.status === 409 ? "change_running" : "billing_unavailable",
-        },
-        { status: retry.status }
-      );
+      return notMadeResponse(refusal ?? (error as BillingChangeRetry));
     }
     if (kind === "payment_action") {
       // The mark keeps a retry from sending it again, so a settle that fails
@@ -1622,21 +1593,9 @@ async function runDecrease(
     if (kind === "refused") {
       const refusal = changeRefusalOf(error)!;
       await auditFailure(refusal.status, refusal.code, refusal.message);
-      return Response.json(
-        { error: refusal.message, code: refusal.code },
-        { status: refusal.status }
-      );
+      return notMadeResponse(refusal);
     }
-    if (kind === "retry") {
-      const retry = error as BillingChangeRetry;
-      return Response.json(
-        {
-          error: retry.message,
-          code: retry.status === 409 ? "change_running" : "billing_unavailable",
-        },
-        { status: retry.status }
-      );
-    }
+    if (kind === "retry") return notMadeResponse(error as BillingChangeRetry);
     const reason = kind === "payment_action" ? PAYMENT_ACTION_REQUIRED : DECREASE_UNKNOWN_WORDS;
     await auditFailure(502, "outcome_unknown", reason);
     if (kind === "unknown") {
@@ -1811,26 +1770,9 @@ export function keyLabelOf(key: {
 }
 
 /** Where the owner manages this account's billing, on the site they last signed in on. */
-export function billingPageUrl(homeSite: string | null, teamId: string | null): string {
+function billingPageUrl(homeSite: string | null, teamId: string | null): string {
   const origin = homeOrigin(homeSite);
   return teamId ? `${origin}/teams/${teamId}` : `${origin}/account/plan`;
-}
-
-/**
- * The owner's address, or null when the account has none. A failed read
- * throws: a notice whose owner could not be read is tried again, never
- * taken out of the queue as having nobody to go to.
- */
-async function ownerEmail(
-  userId: string
-): Promise<{ email: string; homeSite: string | null } | null> {
-  const { data, error } = await createAdminClient()
-    .from("users")
-    .select("email, home_site")
-    .eq("id", userId)
-    .maybeSingle();
-  if (error) throw error;
-  return data?.email ? { email: data.email, homeSite: data.home_site ?? null } : null;
 }
 
 async function teamName(teamId: string | null): Promise<string | null> {
@@ -1846,7 +1788,7 @@ async function teamName(teamId: string | null): Promise<string | null> {
 /**
  * A team's owner (its owner membership, else its creator), whom a team
  * spend's email goes to; null only when the reads found none (a failed read
- * throws, as ownerEmail's does).
+ * throws, as accountContact's does).
  */
 async function teamOwnerOf(teamId: string): Promise<string | null> {
   const admin = createAdminClient();
@@ -1957,11 +1899,11 @@ async function sendSpendEmail(id: string, kind: SpendEmailKind): Promise<EmailRe
   if (!row) return "undeliverable";
   const ownerId = row.team_id ? await teamOwnerOf(row.team_id) : row.user_id;
   if (!ownerId) return "undeliverable";
-  const owner = await ownerEmail(ownerId);
+  const owner = await accountContact(ownerId);
   if (!owner) return "undeliverable";
   const account: BudgetAccount = { userId: ownerId, teamId: row.team_id };
   const facts = (row.facts ?? {}) as Record<string, unknown>;
-  const budget = await getAgentBudget(account);
+  const budget = await getAgentBudgetState(account);
   const common = {
     to: owner.email,
     change: row.description,
@@ -1998,9 +1940,7 @@ interface Reduction {
  * reduction since the last). "wait" and "none" send nothing; a failed send
  * is tried again by the poller after the backoff.
  */
-export async function sendReductionNotice(
-  account: BudgetAccount
-): Promise<EmailResult | "wait" | "none"> {
+async function sendReductionNotice(account: BudgetAccount): Promise<EmailResult | "wait" | "none"> {
   const admin = createAdminClient();
   const { data, error } = await admin.rpc(
     "claim_agent_budget_reduction_notice",
@@ -2046,7 +1986,7 @@ async function sendReductionEmail(
   if (reductions.length === 0) return "undeliverable";
   const ownerId = account.teamId ? await teamOwnerOf(account.teamId) : account.userId;
   if (!ownerId) return "undeliverable";
-  const owner = await ownerEmail(ownerId);
+  const owner = await accountContact(ownerId);
   if (!owner) return "undeliverable";
   const labels = new Map<string, string>();
   const labelKey = (reduction: Reduction) =>
@@ -2082,7 +2022,7 @@ export async function emailBudgetSet(
   budgetCents: number,
   by: string
 ): Promise<void> {
-  const owner = await ownerEmail(account.userId);
+  const owner = await accountContact(account.userId);
   if (!owner) return;
   await sendEmail(
     buildAgentBudgetSetEmail({
@@ -2157,14 +2097,9 @@ export async function sendPendingAgentBudgetEmails(): Promise<{ sent: number; fa
   return { sent, failed };
 }
 
-const globalForPoller = globalThis as unknown as {
-  __agentBudgetEmailPoller?: ReturnType<typeof setInterval>;
-};
-
 /** Starts the poller that sends spend emails that failed or were never sent (instrumentation.ts). */
 export function startAgentBudgetEmailPoller(): void {
-  if (globalForPoller.__agentBudgetEmailPoller) return;
-  const tick = async () => {
+  const pass = async () => {
     try {
       const { sent, failed } = await sendPendingAgentBudgetEmails();
       if (sent || failed) console.info(`[agent-budget] emails sent=${sent} failed=${failed}`);
@@ -2172,8 +2107,7 @@ export function startAgentBudgetEmailPoller(): void {
       reportError("[agent-budget] the email poll failed", error);
     }
   };
-  globalForPoller.__agentBudgetEmailPoller = setInterval(tick, EMAIL_POLL_MS);
-  globalForPoller.__agentBudgetEmailPoller.unref();
+  startLoop("agent-budget-emails", EMAIL_POLL_MS, pass, { firstAfterMs: EMAIL_POLL_MS });
 }
 
 // ---------------------------------------------------------------------------

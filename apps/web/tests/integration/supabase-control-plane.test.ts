@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { aiOffered } from "@/lib/ai/model";
 import { tunnelConfig } from "@/lib/tunnels/config";
-import { createClient } from "@supabase/supabase-js";
 import { hashApiKey, validateApiKeyWithMetadata } from "@/lib/supabase/api-keys";
 import {
   createEndpointForUser,
@@ -11,41 +10,19 @@ import {
   updateEndpointBySlugForUser,
 } from "@/lib/supabase/endpoints";
 import { getUsageForUser } from "@/lib/supabase/usage";
+import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-
-if (!SERVICE_ROLE_KEY) {
-  throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required for integration tests");
-}
-
-const admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 const TEST_EMAIL = `test-control-plane-${Date.now()}@webhooks-test.local`;
-const TEST_PASSWORD = "TestPassword123!";
 const TEST_API_KEY = `whcc_test_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
 let testUserId: string;
 
 describe("Supabase Control Plane Integration", () => {
   beforeAll(async () => {
-    const { data, error } = await admin.auth.admin.createUser({
-      email: TEST_EMAIL,
-      password: TEST_PASSWORD,
-      email_confirm: true,
-      user_metadata: {
-        full_name: "Control Plane Test User",
-      },
-    });
-
-    if (error) {
-      throw error;
-    }
-
-    testUserId = data.user!.id;
+    testUserId = await createTestAccount(TEST_EMAIL, { name: "Control Plane Test User" });
   });
 
   afterAll(async () => {
@@ -207,7 +184,6 @@ describe("Supabase Control Plane Integration", () => {
     const fetched = await getEndpointBySlugForUser(testUserId, created.slug);
     expect(fetched?.notificationUrl).toBe("https://hooks.slack.com/services/T00/B00/xxx");
 
-    // Update notification URL
     const updated = await updateEndpointBySlugForUser({
       userId: testUserId,
       slug: created.slug,
@@ -216,7 +192,6 @@ describe("Supabase Control Plane Integration", () => {
 
     expect(updated?.notificationUrl).toBe("https://discord.com/api/webhooks/123/abc");
 
-    // Cleanup
     await deleteEndpointBySlugForUser(testUserId, created.slug);
   });
 
@@ -237,7 +212,6 @@ describe("Supabase Control Plane Integration", () => {
     expect(updated?.name).toBe("Renamed");
     expect(updated?.notificationUrl).toBe("https://hooks.slack.com/services/T00/B00/keep");
 
-    // Cleanup
     await deleteEndpointBySlugForUser(testUserId, created.slug);
   });
 

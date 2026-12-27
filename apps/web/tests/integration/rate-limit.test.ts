@@ -8,16 +8,16 @@ async function freshImport() {
   return import("@/lib/rate-limit");
 }
 
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 describe("checkRateLimitByKeyWithInfo", () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
-  });
-
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
   test("first request returns allowed=true with correct metadata", async () => {
     const { checkRateLimitByKeyWithInfo } = await freshImport();
     const info = await checkRateLimitByKeyWithInfo("test-key", 5, 60_000);
@@ -100,15 +100,6 @@ describe("checkRateLimitByKeyWithInfo", () => {
 });
 
 describe("checkRateLimitWithInfo (IP-based)", () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
-  });
-
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
   test("extracts IP from x-forwarded-for header", async () => {
     const { checkRateLimitWithInfo } = await freshImport();
 
@@ -135,10 +126,13 @@ describe("checkRateLimitWithInfo (IP-based)", () => {
     const request = new Request("https://example.com/test", {
       headers: { "x-real-ip": "9.8.7.6" },
     });
+    const other = new Request("https://example.com/test", {
+      headers: { "x-real-ip": "6.7.8.9" },
+    });
 
-    const info = await checkRateLimitWithInfo(request, "test", 5, 60_000);
-    expect(info.allowed).toBe(true);
-    expect(info.remaining).toBe(4);
+    expect((await checkRateLimitWithInfo(request, "test", 5, 60_000)).remaining).toBe(4);
+    expect((await checkRateLimitWithInfo(other, "test", 5, 60_000)).remaining).toBe(4);
+    expect((await checkRateLimitWithInfo(request, "test", 5, 60_000)).remaining).toBe(3);
   });
 
   test("uses 'unknown' when no IP headers are present", async () => {
@@ -162,15 +156,6 @@ describe("checkRateLimitWithInfo (IP-based)", () => {
 });
 
 describe("backwards-compatible wrappers", () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
-  });
-
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
   test("checkRateLimitByKey returns null when allowed", async () => {
     const { checkRateLimitByKey } = await freshImport();
     const result = await checkRateLimitByKey("test-key", 5, 60_000);

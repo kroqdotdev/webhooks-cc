@@ -73,10 +73,9 @@ module.exports = {
         url: `${endpointPath(bundle.inputData.endpoint)}/requests`,
         params: { kind: "email", limit: 3 },
       });
-      const requests = Array.isArray(response.data) ? response.data : [];
       const out = [];
-      for (const request of requests.slice(0, 3)) {
-        out.push(await renderEmail(z, request.id || request._id));
+      for (const request of response.data.slice(0, 3)) {
+        out.push(await renderEmail(z, request.id));
       }
       return out;
     },

@@ -2,7 +2,6 @@ export type DiffType = "added" | "removed" | "changed" | "unchanged";
 
 export interface DiffEntry {
   path: string;
-  key: string;
   type: DiffType;
   leftValue?: unknown;
   rightValue?: unknown;
@@ -24,13 +23,7 @@ function walk(left: unknown, right: unknown, path: string, entries: DiffEntry[])
 
   // Different structural types
   if (leftType !== rightType) {
-    entries.push({
-      path,
-      key: lastKey(path),
-      type: "changed",
-      leftValue: left,
-      rightValue: right,
-    });
+    entries.push({ path, type: "changed", leftValue: left, rightValue: right });
     return;
   }
 
@@ -46,9 +39,9 @@ function walk(left: unknown, right: unknown, path: string, entries: DiffEntry[])
       const inRight = Object.prototype.hasOwnProperty.call(rightObj, key);
 
       if (inLeft && !inRight) {
-        entries.push({ path: childPath, key, type: "removed", leftValue: leftObj[key] });
+        entries.push({ path: childPath, type: "removed", leftValue: leftObj[key] });
       } else if (!inLeft && inRight) {
-        entries.push({ path: childPath, key, type: "added", rightValue: rightObj[key] });
+        entries.push({ path: childPath, type: "added", rightValue: rightObj[key] });
       } else {
         walk(leftObj[key], rightObj[key], childPath, entries);
       }
@@ -65,9 +58,9 @@ function walk(left: unknown, right: unknown, path: string, entries: DiffEntry[])
     for (let i = 0; i < maxLen; i++) {
       const childPath = `${path}[${i}]`;
       if (i >= leftArr.length) {
-        entries.push({ path: childPath, key: String(i), type: "added", rightValue: rightArr[i] });
+        entries.push({ path: childPath, type: "added", rightValue: rightArr[i] });
       } else if (i >= rightArr.length) {
-        entries.push({ path: childPath, key: String(i), type: "removed", leftValue: leftArr[i] });
+        entries.push({ path: childPath, type: "removed", leftValue: leftArr[i] });
       } else {
         walk(leftArr[i], rightArr[i], childPath, entries);
       }
@@ -77,15 +70,9 @@ function walk(left: unknown, right: unknown, path: string, entries: DiffEntry[])
 
   // Primitives
   if (left === right) {
-    entries.push({
-      path,
-      key: lastKey(path),
-      type: "unchanged",
-      leftValue: left,
-      rightValue: right,
-    });
+    entries.push({ path, type: "unchanged", leftValue: left, rightValue: right });
   } else {
-    entries.push({ path, key: lastKey(path), type: "changed", leftValue: left, rightValue: right });
+    entries.push({ path, type: "changed", leftValue: left, rightValue: right });
   }
 }
 
@@ -94,54 +81,4 @@ function classify(value: unknown): "null" | "array" | "object" | "primitive" {
   if (Array.isArray(value)) return "array";
   if (typeof value === "object") return "object";
   return "primitive";
-}
-
-function lastKey(path: string): string {
-  if (!path) return "(root)";
-  const dotIndex = path.lastIndexOf(".");
-  const bracketIndex = path.lastIndexOf("[");
-  const lastSep = Math.max(dotIndex, bracketIndex);
-  if (lastSep === -1) return path;
-  return path.slice(lastSep + 1).replaceAll("]", "");
-}
-
-/**
- * Diffs two key-value record maps (headers, query params).
- * Returns entries for every key across both maps.
- */
-export function computeMapDiff(
-  left: Record<string, string>,
-  right: Record<string, string>
-): DiffEntry[] {
-  const entries: DiffEntry[] = [];
-  const allKeys = new Set([...Object.keys(left), ...Object.keys(right)]);
-
-  for (const key of allKeys) {
-    const inLeft = Object.prototype.hasOwnProperty.call(left, key);
-    const inRight = Object.prototype.hasOwnProperty.call(right, key);
-
-    if (inLeft && !inRight) {
-      entries.push({ path: key, key, type: "removed", leftValue: left[key] });
-    } else if (!inLeft && inRight) {
-      entries.push({ path: key, key, type: "added", rightValue: right[key] });
-    } else if (left[key] === right[key]) {
-      entries.push({
-        path: key,
-        key,
-        type: "unchanged",
-        leftValue: left[key],
-        rightValue: right[key],
-      });
-    } else {
-      entries.push({
-        path: key,
-        key,
-        type: "changed",
-        leftValue: left[key],
-        rightValue: right[key],
-      });
-    }
-  }
-
-  return entries;
 }

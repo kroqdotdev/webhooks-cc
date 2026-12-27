@@ -1,15 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
-import {
-  HelpCircle,
   Keyboard,
   Star,
   StickyNote,
@@ -28,9 +21,8 @@ import {
   ShieldCheck,
   Mail,
 } from "lucide-react";
-import Link from "next/link";
+import { TextLink } from "@/components/ui/text-link";
 import { WEB_VERIFICATION_PROVIDER_OPTIONS } from "@/lib/provider-catalog";
-import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs";
 
 interface Section {
@@ -470,11 +462,8 @@ const SECTIONS: Section[] = [
     content: (
       <div className="space-y-3">
         <p>
-          Everything the dashboard does is in the{" "}
-          <Link href="/docs/api" className="text-primary hover:underline font-bold">
-            REST API
-          </Link>
-          , which the CLI, the SDKs and the MCP server use too.
+          Everything the dashboard does is in the <TextLink href="/docs/api">REST API</TextLink>,
+          which the CLI, the SDKs and the MCP server use too.
         </p>
         <ul className="space-y-1.5 text-sm">
           <li>Every route, with its parameters, answers and errors, in the API docs</li>
@@ -487,9 +476,7 @@ const SECTIONS: Section[] = [
           </li>
           <li>
             API keys can be created from{" "}
-            <Link href="/account/api-keys" className="text-primary hover:underline font-bold">
-              your API keys page
-            </Link>
+            <TextLink href="/account/api-keys">your API keys page</TextLink>
           </li>
         </ul>
       </div>
@@ -522,30 +509,15 @@ export function DashboardGuideDialog({
   open,
   onOpenChange,
 }: {
-  /** Controlled open state, for opening from a menu; uses its own button otherwise. */
-  open?: boolean;
-  onOpenChange?: (open: boolean) => void;
-} = {}) {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
   const [activeSection, setActiveSection] = useState("overview");
 
   const current = SECTIONS.find((s) => s.id === activeSection) ?? SECTIONS[0];
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      {open === undefined && (
-        <DialogTrigger
-          render={
-            <Button
-              variant="surface"
-              className="py-1.5! px-3! text-xs flex items-center gap-1.5"
-              data-shortcut="guide"
-            />
-          }
-        >
-          <HelpCircle className="h-3.5 w-3.5" />
-          Guide
-        </DialogTrigger>
-      )}
       {/* As tall as the longer of the two columns, up to 85vh; each column scrolls past that. */}
       <DialogContent className="max-w-3xl max-h-[85vh] p-0 overflow-hidden">
         <Tabs

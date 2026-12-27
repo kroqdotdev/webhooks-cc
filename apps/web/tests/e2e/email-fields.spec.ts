@@ -1,6 +1,6 @@
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { test, expect, type Locator, type Page } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import {
   createTestUser,
   deleteTestUser,
@@ -8,6 +8,8 @@ import {
   admin,
   type TestUser,
 } from "./helpers/auth";
+import { captureEmail, createEndpoint, makePro } from "./helpers/seed";
+import { openEndpoint, openSettings, shown } from "./helpers/dashboard";
 
 /**
  * Named email fields and a mail provider's shape end to end: a field defined
@@ -28,23 +30,12 @@ const received: { headers: IncomingHttpHeaders; body: string }[] = [];
 
 test.beforeAll(async () => {
   testUser = await createTestUser();
-  await admin
-    .from("users")
-    .update({
-      plan: "pro",
-      request_limit: 10000,
-      requests_used: 0,
-      period_end: new Date(Date.now() + 86400000).toISOString(),
-    })
-    .eq("id", testUser.id);
-  const { data, error } = await admin
-    .from("endpoints")
-    .insert({ slug: `e2e-fields-${Date.now()}`, name: "Fields E2E", user_id: testUser.id })
-    .select("id, slug")
-    .single();
-  if (error) throw error;
-  endpointSlug = data.slug;
-  endpointId = data.id;
+  await makePro(testUser.id);
+  ({ id: endpointId, slug: endpointSlug } = await createEndpoint(
+    testUser.id,
+    "e2e-fields",
+    "Fields E2E"
+  ));
 
   server = createServer((req, res) => {
     let body = "";
@@ -61,33 +52,12 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   server?.closeAllConnections();
   server?.close();
-  if (endpointId) {
-    await admin
-      .from("endpoint_destinations")
-      .update({ enabled: false })
-      .eq("endpoint_id", endpointId);
-    await admin.from("requests").delete().eq("endpoint_id", endpointId);
-    await admin.from("endpoints").delete().eq("id", endpointId);
-  }
   if (testUser) await deleteTestUser(testUser.id);
 });
 
-/** The dashboard renders the detail for desktop and mobile; only one is shown. */
-function shown(locator: Locator) {
-  return locator.filter({ visible: true });
-}
-
-async function openSettings(page: Page, section: string) {
-  await signInTestUser(page, testUser, `/dashboard?endpoint=${endpointSlug}`);
-  await expect(page.getByRole("heading", { level: 1, name: "Fields E2E" })).toBeVisible({
-    timeout: 15000,
-  });
-  await page
-    .getByRole("navigation", { name: "Endpoint" })
-    .getByRole("button", { name: "Settings" })
-    .click();
-  const region = page.getByRole("region", { name: section });
-  await expect(region).toBeVisible();
+async function openSection(page: Page, section: string) {
+  await openEndpoint(page, testUser, endpointSlug, "Fields E2E");
+  const region = await openSettings(page, section);
   if (section === "Receiving") {
     // On webhooks.cc the email settings start folded under "Email options".
     const options = region.locator("details", { hasText: "Email options" });
@@ -97,39 +67,17 @@ async function openSettings(page: Page, section: string) {
 }
 
 async function captureReply() {
-  const to = `${endpointSlug}+inv@mailhooks.cc`;
   const text =
     "Paid this morning, thanks!\n\nOn Sat, 24 Oct 2026 at 18:02, Acme Billing <billing@acme.example> wrote:\n> Invoice INV-2041\n> Total: 42.00 EUR\n";
-  const { data, error } = await admin.rpc("capture_webhook", {
-    p_slug: endpointSlug,
-    p_method: "EMAIL",
-    p_path: to,
-    p_headers: { subject: "Re: Invoice INV-2041", from: "Acme Billing <billing@acme.example>" },
-    p_body: `From: Acme Billing <billing@acme.example>\r\nSubject: Re: Invoice INV-2041\r\n\r\n${text.replace(/\n/g, "\r\n")}`,
-    p_query_params: {},
-    p_content_type: "message/rfc822",
-    p_ip: "192.0.2.10",
-    p_received_at: new Date().toISOString(),
-    p_body_raw: null,
-    p_kind: "email",
-    p_email: {
-      subject: "Re: Invoice INV-2041",
-      from: [{ name: "Acme Billing", address: "billing@acme.example" }],
-      to: [{ name: null, address: to }],
-      tag: "inv",
-      text,
-    },
-    p_dedupe_key: null,
-    p_retry: false,
-    p_size: null,
+  return captureEmail(endpointSlug, "Re: Invoice INV-2041", text, {
+    from: { name: "Acme Billing", address: "billing@acme.example" },
+    tag: "inv",
   });
-  if (error) throw error;
-  return (data as { request_id: string }).request_id;
 }
 
 test("a field shows what it finds as it is typed, and saves", async ({ page }) => {
   await captureReply();
-  const receiving = await openSettings(page, "Receiving");
+  const receiving = await openSection(page, "Receiving");
 
   await receiving.getByRole("button", { name: "Add field" }).click();
   await receiving.getByLabel("Field 1: name").fill("invoice");
@@ -170,7 +118,7 @@ test("the email shows the field and the reply on its own", async ({ page }) => {
 });
 
 test("an inbound email handler destination posts emails as Postmark does", async ({ page }) => {
-  const forwarding = await openSettings(page, "Forwarding");
+  const forwarding = await openSection(page, "Forwarding");
   await forwarding.getByRole("button", { name: /^Inbound email handler/ }).click();
   await forwarding.getByLabel("Send to").fill(hookUrl);
   await expect(forwarding.getByLabel("Shaped like")).toHaveText("Postmark inbound");

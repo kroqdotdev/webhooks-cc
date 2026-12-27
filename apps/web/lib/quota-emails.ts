@@ -5,6 +5,7 @@ import { getCapacityProductIds } from "@/lib/polar";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getQuotaRejections, type QuotaRejections } from "@/lib/supabase/quota-rejections";
 import { createFailureStreak, reportLoopFailure } from "@/lib/failure-streak";
+import { startLoop } from "@/lib/background-loop";
 import { reportError } from "@/lib/observability";
 import { withStatus } from "@/lib/transient-errors";
 
@@ -73,15 +74,13 @@ export async function sendQuotaExhaustedEmails(): Promise<{ sent: number; failed
       await sendEmail(
         buildQuotaExhaustedEmail({
           to: user.email,
-          // A database without migration 00077 returns free users only, and
-          // none of these columns.
-          requestLimit: user.request_limit + (user.block_requests ?? 0),
+          requestLimit: user.request_limit + user.block_requests,
           periodEnd: new Date(user.period_end),
           teamBilledEndpoints: user.team_billed_endpoints,
           rejections,
-          plan: user.plan ?? "free",
-          planEnding: user.cancel_at_period_end ?? false,
-          overageActive: user.overage_active ?? false,
+          plan: user.plan,
+          planEnding: user.cancel_at_period_end,
+          overageActive: user.overage_active,
           extraRequestsOffered,
           appUrl: homeOrigin(siteOf.get(user.id)),
         })
@@ -105,14 +104,10 @@ export async function sendQuotaExhaustedEmails(): Promise<{ sent: number; failed
   return { sent, failed };
 }
 
-const globalForPoller = globalThis as unknown as { __quotaEmailPoller?: NodeJS.Timeout };
-
 /** Starts the poll loop once per process. Called from instrumentation.ts. */
 export function startQuotaEmailPoller(): void {
-  if (globalForPoller.__quotaEmailPoller) return;
-
   const pollFailures = createFailureStreak();
-  const tick = async () => {
+  startLoop("quota-emails", POLL_INTERVAL_MS, async () => {
     try {
       const { sent, failed } = await sendQuotaExhaustedEmails();
       pollFailures.succeeded();
@@ -120,9 +115,5 @@ export function startQuotaEmailPoller(): void {
     } catch (error) {
       reportLoopFailure("[quota-emails] poll failed", error, pollFailures);
     }
-  };
-
-  globalForPoller.__quotaEmailPoller = setInterval(tick, POLL_INTERVAL_MS);
-  globalForPoller.__quotaEmailPoller.unref();
-  void tick();
+  });
 }

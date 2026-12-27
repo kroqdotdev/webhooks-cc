@@ -2,6 +2,7 @@ import { PolarError, PolarNetworkError } from "@polar-sh/sdk";
 import type { Polar } from "@polar-sh/sdk/2026-10";
 import { auditSystemEvent } from "@/lib/audit";
 import { serverEnv } from "@/lib/env";
+import { startLoop } from "@/lib/background-loop";
 import { reportError } from "@/lib/observability";
 import { createPolarClient, loggablePolarError, polarErrorCode } from "@/lib/polar";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -164,10 +165,7 @@ function orderLine(order: PolarOrder): RefundOrderLine {
 /** Network trouble, a timeout, rate limiting or a 5xx: worth trying again. */
 export function isTransientPolarError(error: unknown): boolean {
   if (error instanceof PolarNetworkError) return true;
-  const status =
-    error instanceof PolarError && "statusCode" in error
-      ? (error as { statusCode?: unknown }).statusCode
-      : (error as { statusCode?: unknown } | null)?.statusCode;
+  const status = (error as { statusCode?: unknown } | null)?.statusCode;
   if (typeof status !== "number") return !(error instanceof PolarError);
   return status >= 500 || status === 429 || status === 408;
 }
@@ -743,8 +741,6 @@ export async function runRefunds(): Promise<Partial<Record<RefundOutcome, number
   return counts;
 }
 
-const globalForRefunds = globalThis as unknown as { __refundWorker?: NodeJS.Timeout };
-
 /**
  * Starts the refund loop once per process when Polar is configured. It runs
  * whether or not automatic refunds are on: held rows are prepared for the
@@ -752,12 +748,9 @@ const globalForRefunds = globalThis as unknown as { __refundWorker?: NodeJS.Time
  * instrumentation.ts.
  */
 export function startRefundWorker(): void {
-  if (globalForRefunds.__refundWorker || !process.env.POLAR_ACCESS_TOKEN) return;
+  if (!process.env.POLAR_ACCESS_TOKEN) return;
 
-  let running = false;
-  const tick = async () => {
-    if (running) return;
-    running = true;
+  startLoop("refund-worker", POLL_INTERVAL_MS, async () => {
     try {
       const counts = await runRefunds();
       const summary = Object.entries(counts)
@@ -766,12 +759,6 @@ export function startRefundWorker(): void {
       if (summary) console.info(`[refunds] ${summary}`);
     } catch (error) {
       reportError("[refunds] refund poll failed", error);
-    } finally {
-      running = false;
     }
-  };
-
-  globalForRefunds.__refundWorker = setInterval(() => void tick(), POLL_INTERVAL_MS);
-  globalForRefunds.__refundWorker.unref();
-  void tick();
+  });
 }

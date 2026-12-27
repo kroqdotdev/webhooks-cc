@@ -13,32 +13,11 @@ const SITE_URL = "https://webhooks.cc";
 const KEY = "131a408db4e92a7c59f8252f8777b7ec";
 const INDEXNOW_ENDPOINT = "https://api.indexnow.org/indexnow";
 
-/** Collect all public URLs from the sitemap page definitions + docs. */
+/** Every URL in the public sitemap. */
 async function getAllUrls() {
-  const sitemapPaths = ["/sitemap.xml"];
-
-  const urls = new Set();
-
-  for (const path of sitemapPaths) {
-    try {
-      const res = await fetch(`${SITE_URL}${path}`);
-      if (!res.ok) {
-        console.warn(`  warn: ${path} returned ${res.status}, skipping`);
-        continue;
-      }
-      const xml = await res.text();
-      // Extract <loc> values from sitemap XML
-      const locRegex = /<loc>([^<]+)<\/loc>/g;
-      let match;
-      while ((match = locRegex.exec(xml)) !== null) {
-        urls.add(match[1]);
-      }
-    } catch (err) {
-      console.warn(`  warn: failed to fetch ${path}: ${err.message}`);
-    }
-  }
-
-  return [...urls];
+  const res = await fetch(`${SITE_URL}/sitemap.xml`);
+  if (!res.ok) throw new Error(`/sitemap.xml returned ${res.status}`);
+  return [...(await res.text()).matchAll(/<loc>([^<]+)<\/loc>/g)].map((match) => match[1]);
 }
 
 async function submitToIndexNow(urls) {
@@ -76,10 +55,8 @@ async function main() {
 
   let urls;
   if (args.length > 0) {
-    // Submit specific paths passed as arguments
     urls = args.map((p) => (p.startsWith("http") ? p : `${SITE_URL}${p}`));
   } else {
-    // Submit all public URLs from sitemaps
     urls = await getAllUrls();
   }
 

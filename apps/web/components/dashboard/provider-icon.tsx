@@ -63,8 +63,6 @@ export function ProviderIcon({
   className,
 }: {
   glyph: WebProviderIconGlyph;
-  /** Kept for callers; providers without a logo now show the generic mark. */
-  fallbackText?: string;
   className?: string;
 }) {
   const simpleIcon = SIMPLE_PROVIDER_ICONS[glyph];
@@ -96,10 +94,6 @@ export function ProviderIcon({
 
   if (glyph === "standard-webhooks") {
     return <StandardWebhooksGlyph className={className} />;
-  }
-
-  if (glyph === "generic-hmac") {
-    return <GenericHmacGlyph className={className} />;
   }
 
   return (

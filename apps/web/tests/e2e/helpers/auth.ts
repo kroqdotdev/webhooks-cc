@@ -1,9 +1,11 @@
-import { createClient } from "@supabase/supabase-js";
+import { createClient, type Session } from "@supabase/supabase-js";
 import type { Page } from "@playwright/test";
 import { sessionCookieName } from "@/lib/supabase/session-cookie";
 
 if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
 const SUPABASE_URL = process.env.SUPABASE_URL;
+/** The address the browser uses, which the session cookie is named after. */
+const PUBLIC_URL = process.env.NEXT_PUBLIC_SUPABASE_URL ?? SUPABASE_URL;
 const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
 
 export const admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
@@ -41,7 +43,21 @@ export async function createTestUser(): Promise<TestUser> {
 }
 
 export async function deleteTestUser(userId: string): Promise<void> {
-  await admin.auth.admin.deleteUser(userId);
+  // deleteUser returns an auth error rather than throwing it. A 404 is an
+  // account the test deleted itself.
+  const { error } = await admin.auth.admin.deleteUser(userId);
+  if (error && error.status !== 404) {
+    throw new Error(`Failed to delete test user ${userId}: ${error.message}`);
+  }
+}
+
+/** Deletes each account that was made; one that fails stops none of the rest, and is named at the end. */
+export async function deleteTestUsers(...users: (TestUser | undefined)[]): Promise<void> {
+  const failures: string[] = [];
+  for (const user of users) {
+    if (user) await deleteTestUser(user.id).catch((error: Error) => failures.push(error.message));
+  }
+  if (failures.length > 0) throw new Error(failures.join("\n"));
 }
 
 /**
@@ -50,7 +66,8 @@ export async function deleteTestUser(userId: string): Promise<void> {
  * signup, so the spec can clean it up.
  */
 export async function findUserIdByEmail(email: string): Promise<string | null> {
-  const { data } = await admin.from("users").select("id").eq("email", email).maybeSingle();
+  const { data, error } = await admin.from("users").select("id").eq("email", email).maybeSingle();
+  if (error) throw error;
   return data?.id ?? null;
 }
 
@@ -73,42 +90,33 @@ export async function generateMagicLinkTokenHash(email: string): Promise<string>
   return data.properties!.hashed_token;
 }
 
-/**
- * Sign in a test user by calling signInWithPassword via the Supabase REST API
- * from Node.js, then injecting the session tokens into the browser via cookies
- * and localStorage so the app picks them up.
- */
-export async function signInTestUser(
-  page: Page,
-  testUser: TestUser,
-  targetPath = "/account",
-  /** Another site's origin (mailhooks.cc's); sessions are per host. Default: baseURL. */
-  origin?: string
-): Promise<void> {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL ?? SUPABASE_URL;
+/** Signs the account in with its password, outside any browser. */
+export async function passwordSession(user: TestUser): Promise<Session> {
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? process.env.SUPABASE_ANON_KEY!;
-
-  // Sign in via Node.js Supabase client to get tokens
-  const { createClient: createNodeClient } = await import("@supabase/supabase-js");
-  const nodeClient = createNodeClient(supabaseUrl, anonKey, {
+  const client = createClient(PUBLIC_URL, anonKey, {
     auth: { autoRefreshToken: false, persistSession: false },
   });
-  const { data, error } = await nodeClient.auth.signInWithPassword({
-    email: testUser.email,
-    password: testUser.password,
+  const { data, error } = await client.auth.signInWithPassword({
+    email: user.email,
+    password: user.password,
   });
   if (error) throw new Error(`signInWithPassword failed: ${error.message}`);
+  return data.session!;
+}
 
-  const session = data.session!;
+/** Puts a session in the browser, in the cookie the app reads, and opens `targetPath`. */
+export async function openWithSession(
+  page: Page,
+  session: Session,
+  targetPath: string,
+  origin = ""
+): Promise<void> {
   // Navigate to any page to establish the correct origin
-  await page.goto(origin ? `${origin}/login` : "/login");
+  await page.goto(`${origin}/login`);
   await page.waitForLoadState("domcontentloaded");
 
-  // Set Supabase auth cookies that @supabase/ssr expects, under the name the
+  // @supabase/ssr stores the session as chunked cookies, under the name the
   // app gives them (named after the public address, lib/supabase/session-cookie.ts).
-  const cookieBase = sessionCookieName(supabaseUrl);
-
-  // @supabase/ssr stores the session as chunked cookies
   const sessionPayload = JSON.stringify({
     access_token: session.access_token,
     refresh_token: session.refresh_token,
@@ -117,11 +125,9 @@ export async function signInTestUser(
     token_type: session.token_type,
     user: session.user,
   });
-
-  // Set the session cookie on the app's domain
   await page.context().addCookies([
     {
-      name: `${cookieBase}.0`,
+      name: `${sessionCookieName(PUBLIC_URL)}.0`,
       value: `base64-${Buffer.from(sessionPayload).toString("base64")}`,
       domain: new URL(page.url()).hostname,
       path: "/",
@@ -130,8 +136,17 @@ export async function signInTestUser(
       sameSite: "Lax",
     },
   ]);
+  await page.goto(`${origin}${targetPath}`);
+}
 
-  // Navigate to target — the middleware will read the session from cookies
-  await page.goto(origin ? `${origin}${targetPath}` : targetPath);
+/** Signs a test user in without the login form, and waits until the page has settled. */
+export async function signInTestUser(
+  page: Page,
+  testUser: TestUser,
+  targetPath = "/account",
+  /** Another site's origin (mailhooks.cc's); sessions are per host. Default: baseURL. */
+  origin?: string
+): Promise<void> {
+  await openWithSession(page, await passwordSession(testUser), targetPath, origin);
   await page.waitForLoadState("networkidle");
 }

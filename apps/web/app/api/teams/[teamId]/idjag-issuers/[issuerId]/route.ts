@@ -3,6 +3,7 @@ import { auditUserAction } from "@/lib/audit";
 import { orgIssuersEnabled, removeTeamIssuer } from "@/lib/agent/org-issuers";
 import { reportError } from "@/lib/observability";
 import { closeRunsWithoutAccess } from "@/lib/tunnels/access";
+import { isUuid } from "@/lib/uuid";
 
 /**
  * Stop trusting an organisation ID-JAG issuer (the owner only, session
@@ -13,8 +14,6 @@ import { closeRunsWithoutAccess } from "@/lib/tunnels/access";
  * counts them and names each one (its client and member), so the owner
  * sees what went. 404 while the feature is off.
  */
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function notFound(): Response {
   return Response.json({ error: "Not found" }, { status: 404 });
@@ -29,7 +28,7 @@ export async function DELETE(
   if (!auth.success) return auth.response;
 
   const { teamId, issuerId } = await params;
-  if (!UUID.test(teamId) || !UUID.test(issuerId)) return notFound();
+  if (!isUuid(teamId) || !isUuid(issuerId)) return notFound();
 
   try {
     const result = await removeTeamIssuer({ teamId, userId: auth.userId, issuerId });

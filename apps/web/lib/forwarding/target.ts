@@ -3,13 +3,11 @@ import { BlockList, isIP } from "node:net";
 
 /**
  * Where forwarded email may go when it is sent directly rather than through
- * the notify proxy: the receiver's rules for notifications
- * (apps/receiver-rs/src/handlers/webhook.rs), so a URL cannot reach the
- * box's own network. With `allowPrivate` (development only) http and local
- * addresses pass too, so forwarding can be tried against a local server.
+ * the notify proxy, so a URL cannot reach the box's own network. With
+ * `allowPrivate` (development only) http and local addresses pass too, so
+ * forwarding can be tried against a local server.
  */
 
-/** The receiver's BLOCKED_NOTIFICATION_PORTS. */
 export const BLOCKED_PORTS = new Set([
   22, 23, 25, 135, 139, 389, 445, 636, 3306, 3389, 5432, 5672, 5900, 6379, 9200, 9300, 11211, 15672,
   27017, 27018, 27019,
@@ -61,7 +59,7 @@ export function isBlockedAddress(address: string): boolean {
   return true;
 }
 
-function isLocalName(host: string): boolean {
+export function isLocalName(host: string): boolean {
   const name = host.toLowerCase().replace(/\.$/, "");
   return name === "localhost" || name.endsWith(".localhost");
 }
@@ -69,7 +67,7 @@ function isLocalName(host: string): boolean {
 export type UrlCheck = { ok: true; url: URL } | { ok: false; reason: string };
 
 /** Host and port, the way two URLs compare: lower case, no final dot, the default port spelled out. */
-function origin(url: URL): string {
+export function origin(url: URL): string {
   const port = url.port || (url.protocol === "https:" ? "443" : "80");
   return `${url.hostname.toLowerCase().replace(/\.$/, "")}:${port}`;
 }
@@ -79,7 +77,7 @@ function origin(url: URL): string {
  * captured again and queued again, by every destination of every endpoint
  * on the way, until the quota runs out; refused when saved and when sent.
  */
-function isOwnReceiver(url: URL, receiverUrl: string | undefined): boolean {
+export function isOwnReceiver(url: URL, receiverUrl: string | undefined): boolean {
   if (!receiverUrl) return false;
   try {
     return origin(url) === origin(new URL(receiverUrl));

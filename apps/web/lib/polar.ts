@@ -18,15 +18,6 @@ function requireEnv(name: string): string {
   return value;
 }
 
-/**
- * The Polar API version every request is pinned to, sent as `Polar-Version`.
- * The SDK client sends it because it is imported from the entry point of the
- * same name (`@polar-sh/sdk/2026-10`), so move both together; a request
- * made without the SDK sends this constant itself. Polar answers a request
- * without the header with its newest version, which changes under us.
- */
-export const POLAR_API_VERSION = "2026-10";
-
 export function createPolarClient(): Polar {
   const accessToken = requireEnv("POLAR_ACCESS_TOKEN");
 
@@ -48,13 +39,6 @@ export function createPolarClient(): Polar {
 /** The app's origin, which checkouts return to (by way of returnOrigin()). */
 export function polarAppUrl(): string {
   return publicEnv().NEXT_PUBLIC_APP_URL;
-}
-
-export function getPolarCheckoutConfig() {
-  return {
-    appUrl: publicEnv().NEXT_PUBLIC_APP_URL,
-    proProductId: requireEnv("POLAR_PRO_PRODUCT_ID"),
-  };
 }
 
 /** Polar products for extra request capacity (lib/capacity.ts). */

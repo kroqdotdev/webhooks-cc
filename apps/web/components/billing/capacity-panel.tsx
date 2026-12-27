@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Notice, Panel, PanelRow, settingsLink } from "@/components/settings/panel";
+import { useCheckoutReturn } from "@/hooks/use-checkout-return";
 import { longDate } from "@/lib/dates";
 import {
   AlertDialog,
@@ -25,7 +26,6 @@ import {
 import {
   BLOCK_REQUESTS,
   DEFAULT_OVERAGE_MAX_REQUESTS,
-  MAX_BLOCKS,
   MONTHLY_BLOCK_CENTS,
   ONE_TIME_BLOCK_CENTS,
   OVERAGE_BLOCK_CENTS,
@@ -34,15 +34,12 @@ import {
 import { changeCapacity, fetchCapacity } from "@/lib/capacity-api";
 import type { CapacityAction } from "@/lib/capacity-route";
 import type { CapacityState } from "@/lib/supabase/capacity-billing";
+import { formatCount } from "@/lib/format";
 import { formatCents } from "@/lib/team-pricing";
 import { BillingPortalLink } from "@/components/billing/billing-portal";
 
 /** Overage maximums offered, in blocks of 25,000 ($4 each). */
 const OVERAGE_MAX_OPTIONS = [5, 10, 25, 50, 100, 250];
-
-function requests(count: number): string {
-  return count.toLocaleString("en-US");
-}
 
 function blocksLabel(blocks: number): string {
   return `${blocks} ${blocks === 1 ? "block" : "blocks"}`;
@@ -56,7 +53,7 @@ interface PendingChange {
 }
 
 /** After a failed payment: the portal for whoever can update the card, a pointer otherwise. */
-function CardUpdate({
+export function CardUpdate({
   accessToken,
   teamId,
   canManage,
@@ -101,13 +98,14 @@ export function CapacityPanel({
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<PendingChange | null>(null);
-  /** Monthly blocks to have; null until the current count is known. */
-  const [monthlyBlocks, setMonthlyBlocks] = useState<number | null>(null);
+  const [monthlyBlocks, setMonthlyBlocks] = useState(0);
+  // The server's count fills the field until the person edits it, so a read
+  // made before Polar's webhook landed never sticks at 0.
+  const monthlyEdited = useRef(false);
   const [oneTimeBlocks, setOneTimeBlocks] = useState(1);
   const [overageMaxBlocks, setOverageMaxBlocks] = useState(
     String(DEFAULT_OVERAGE_MAX_REQUESTS / BLOCK_REQUESTS)
   );
-  const [returned, setReturned] = useState<string | null>(null);
   // Once the customer picks a maximum, a background reload must not undo it.
   const overageMaxPicked = useRef(false);
 
@@ -117,9 +115,9 @@ export function CapacityPanel({
       const next = await fetchCapacity(accessToken, teamId);
       setState(next);
       setLoadError(null);
-      setMonthlyBlocks((current) =>
-        current === null ? (next.blocks?.pendingUnits ?? next.blocks?.units ?? 0) : current
-      );
+      if (!monthlyEdited.current) {
+        setMonthlyBlocks(next.blocks?.pendingUnits ?? next.blocks?.units ?? 0);
+      }
       if (next.overage.maxRequests > 0 && !overageMaxPicked.current) {
         setOverageMaxBlocks(String(Math.round(next.overage.maxRequests / BLOCK_REQUESTS)));
       }
@@ -132,30 +130,10 @@ export function CapacityPanel({
     void load();
   }, [load, reloadKey]);
 
-  // Back from a Polar checkout: the purchase lands with Polar's webhook, a
-  // few seconds later, so look again a few times.
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const capacity = params.get("capacity");
-    // Back from buying parsed pages: that panel's to say.
-    // Pages and domains have panels of their own that read their returns.
-    if (!capacity || ["#extra-pages", "#extra-domains"].includes(window.location.hash)) return;
-    setReturned(capacity);
-    params.delete("capacity");
-    const query = params.toString();
-    window.history.replaceState(
-      null,
-      "",
-      `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`
-    );
-    const timers = [3_000, 8_000, 20_000].map((delay) =>
-      setTimeout(() => {
-        void load();
-        onChanged?.();
-      }, delay)
-    );
-    return () => timers.forEach(clearTimeout);
-  }, [load, onChanged]);
+  const { returned, dismiss } = useCheckoutReturn("extra-requests", [3000, 8000, 20000], () => {
+    void load();
+    onChanged?.();
+  });
 
   const run = async (action: CapacityAction) => {
     if (!accessToken) {
@@ -171,6 +149,8 @@ export function CapacityPanel({
         return;
       }
       setState(result.state);
+      // Saved: the server's count is the field's again.
+      monthlyEdited.current = false;
       setMonthlyBlocks(result.state.blocks?.pendingUnits ?? result.state.blocks?.units ?? 0);
       onChanged?.();
       setPending(null);
@@ -189,26 +169,30 @@ export function CapacityPanel({
       </Panel>
     );
   }
-  if (!state || !state.offered) return null;
+  if (!state) return null;
 
-  // Without a live plan only one-time blocks left over from it are shown.
-  if (!state.eligible && state.creditRequests <= 0) return null;
+  const overage = state.overage;
+  // Ending with the plan it still counts; only turned off is the maximum 0.
+  const overageOn = overage.subscribed && overage.maxRequests > 0;
+
+  // Overage that is on keeps the panel, so it can be turned off whatever is sold.
+  if (!overageOn) {
+    if (!state.offered) return null;
+    // Without a live plan only one-time blocks left over from it are shown.
+    if (!state.eligible && state.creditRequests <= 0) return null;
+  }
 
   const renewal = state.periodEnd ? longDate(state.periodEnd) : "the renewal";
   const blocks = state.blocks;
   const currentUnits = blocks?.units ?? 0;
   const renewsWith = blocks?.pendingUnits ?? currentUnits;
-  const manage = canManage && state.eligible;
+  const manage = canManage && state.offered && state.eligible;
   // Monthly blocks and overage end with a plan that is set to end, so they
   // cannot be started or kept until the plan is kept.
   const manageRenewing = manage && !state.planEnding;
 
   const proposeMonthly = () => {
-    const target = monthlyBlocks ?? 0;
-    if (!Number.isInteger(target) || target < 0 || target > MAX_BLOCKS) {
-      setActionError(`Choose up to ${requests(MAX_BLOCKS * BLOCK_REQUESTS)} requests.`);
-      return;
-    }
+    const target = monthlyBlocks;
     const action: CapacityAction = { action: "set_monthly_blocks", blocks: target };
     if (!blocks) {
       if (target === 0) return;
@@ -216,7 +200,7 @@ export function CapacityPanel({
         title: `Add ${blocksLabel(target)} a month`,
         body: (
           <>
-            {requests(target * BLOCK_REQUESTS)} more requests every period, starting now. You pay{" "}
+            {formatCount(target * BLOCK_REQUESTS)} more requests every period, starting now. You pay{" "}
             {formatCents(target * MONTHLY_BLOCK_CENTS)} today for the rest of this period, and the
             blocks then renew with your plan on {renewal} at{" "}
             {formatCents(target * MONTHLY_BLOCK_CENTS)} a month.
@@ -231,8 +215,8 @@ export function CapacityPanel({
         title: `Add ${blocksLabel(added)} a month`,
         body: (
           <>
-            {requests(added * BLOCK_REQUESTS)} more requests now. You pay the full monthly price for
-            them today ({formatCents(added * MONTHLY_BLOCK_CENTS)}), and from {renewal} your{" "}
+            {formatCount(added * BLOCK_REQUESTS)} more requests now. You pay the full monthly price
+            for them today ({formatCents(added * MONTHLY_BLOCK_CENTS)}), and from {renewal} your{" "}
             {blocksLabel(target)} renew at {formatCents(target * MONTHLY_BLOCK_CENTS)} a month.
             {blocks.pendingUnits !== null &&
               blocks.pendingUnits < currentUnits &&
@@ -294,17 +278,11 @@ export function CapacityPanel({
 
   const proposeOneTime = () => {
     const count = oneTimeBlocks;
-    if (!Number.isInteger(count) || count < 1 || count > MAX_BLOCKS) {
-      setActionError(
-        `Choose between 25,000 and ${requests(MAX_BLOCKS * BLOCK_REQUESTS)} requests.`
-      );
-      return;
-    }
     setPending({
       title: `Buy ${blocksLabel(count)}`,
       body: (
         <>
-          {requests(count * BLOCK_REQUESTS)} requests for{" "}
+          {formatCount(count * BLOCK_REQUESTS)} requests for{" "}
           {formatCents(count * ONE_TIME_BLOCK_CENTS)}, used after your plan&apos;s requests and
           monthly blocks run out. They never expire.
         </>
@@ -315,8 +293,6 @@ export function CapacityPanel({
   };
 
   const maxBlocks = Number(overageMaxBlocks);
-  const overage = state.overage;
-  const overageOn = overage.subscribed && overage.maxRequests > 0 && !overage.cancelAtPeriodEnd;
 
   return (
     <Panel
@@ -330,7 +306,7 @@ export function CapacityPanel({
             tone="success"
             title={returned === "overage" ? "Overage is being set up" : "Thanks, payment received"}
             action={
-              <Button variant="ghost" size="sm" onClick={() => setReturned(null)}>
+              <Button variant="ghost" size="sm" onClick={dismiss}>
                 Dismiss
               </Button>
             }
@@ -343,8 +319,8 @@ export function CapacityPanel({
         {state.planEnding && (
           <Notice tone="warning" title={`Monthly blocks and overage end on ${renewal}`}>
             {teamId
-              ? "The team's subscription is set to end, and they end with it. Keep the subscription to change them; one-time blocks stay with the team."
-              : "Pro is set to end, and they end with it. Keep Pro to change them; one-time blocks stay with your account."}
+              ? "The team's subscription is set to end, and they end with it. To change them, keep the subscription. One-time blocks stay with the team."
+              : "Your plan is set to end, and they end with it. To change them, keep your plan. One-time blocks stay with your account."}
           </Notice>
         )}
         {actionError && (
@@ -363,7 +339,7 @@ export function CapacityPanel({
                 {currentUnits > 0 ? (
                   <>
                     <span className="font-medium">{blocksLabel(currentUnits)}</span>:{" "}
-                    {requests(currentUnits * BLOCK_REQUESTS)} more requests this period
+                    {formatCount(currentUnits * BLOCK_REQUESTS)} more requests this period
                   </>
                 ) : (
                   <span className="text-muted-foreground">None</span>
@@ -387,8 +363,11 @@ export function CapacityPanel({
                 <div className="pt-1">
                   <BlockAmountPicker
                     label="Extra requests a month"
-                    blocks={monthlyBlocks ?? 0}
-                    onBlocksChange={setMonthlyBlocks}
+                    blocks={monthlyBlocks}
+                    onBlocksChange={(count) => {
+                      monthlyEdited.current = true;
+                      setMonthlyBlocks(count);
+                    }}
                     blockPriceCents={MONTHLY_BLOCK_CENTS}
                     perMonth
                     disabled={busy}
@@ -410,8 +389,8 @@ export function CapacityPanel({
               <p>
                 {state.creditRequests > 0 ? (
                   <>
-                    <span className="font-medium">{requests(state.creditRequests)}</span> requests
-                    left
+                    <span className="font-medium">{formatCount(state.creditRequests)}</span>{" "}
+                    requests left
                   </>
                 ) : (
                   <span className="text-muted-foreground">None left</span>
@@ -436,7 +415,7 @@ export function CapacityPanel({
             </div>
           </PanelRow>
 
-          {state.eligible && (
+          {(state.eligible || overageOn) && (
             <PanelRow
               label="Overage"
               hint={`${formatCents(OVERAGE_BLOCK_CENTS)} per 25,000 used, billed at the end of the period`}
@@ -444,8 +423,11 @@ export function CapacityPanel({
               <div className="space-y-2">
                 {overageOn ? (
                   <p>
-                    <span className="font-medium">On</span>: {requests(overage.usedRequests)} of up
-                    to {requests(overage.maxRequests)} this period (
+                    <span className="font-medium">
+                      On{overage.cancelAtPeriodEnd && ` until ${renewal}`}
+                    </span>
+                    : {formatCount(overage.usedRequests)} of up to{" "}
+                    {formatCount(overage.maxRequests)} this period (
                     {formatCents(overageCents(overage.usedRequests))} so far, at most{" "}
                     {formatCents(overageCents(overage.maxRequests))})
                   </p>
@@ -454,8 +436,9 @@ export function CapacityPanel({
                     <span className="font-medium">Off</span>
                     {overage.usedRequests > 0 && (
                       <span className="text-muted-foreground">
-                        : the {requests(overage.usedRequests)} used this period are billed on{" "}
-                        {renewal} ({formatCents(overageCents(overage.usedRequests))}).
+                        . The {formatCount(overage.usedRequests)} requests used this period are
+                        still billed on {renewal} ({formatCents(overageCents(overage.usedRequests))}
+                        ).
                       </span>
                     )}
                   </p>
@@ -468,56 +451,60 @@ export function CapacityPanel({
                     <CardUpdate accessToken={accessToken} teamId={teamId} canManage={canManage} />
                   </p>
                 )}
-                {manageRenewing && (
+                {canManage && (manageRenewing || overageOn) && (
                   <div className="flex flex-wrap items-center gap-2">
-                    <Select
-                      value={overageMaxBlocks}
-                      onValueChange={(value) => {
-                        overageMaxPicked.current = true;
-                        setOverageMaxBlocks(value);
-                      }}
-                    >
-                      <SelectTrigger className="w-56" aria-label="Overage maximum per period">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {[...new Set([...OVERAGE_MAX_OPTIONS, Number(overageMaxBlocks)])]
-                          .filter((option) => Number.isInteger(option) && option > 0)
-                          .sort((a, b) => a - b)
-                          .map((option) => (
-                            <SelectItem key={option} value={String(option)}>
-                              Up to {formatCents(option * OVERAGE_BLOCK_CENTS)} (
-                              {requests(option * BLOCK_REQUESTS)})
-                            </SelectItem>
-                          ))}
-                      </SelectContent>
-                    </Select>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={busy}
-                      onClick={() =>
-                        overage.subscribed
-                          ? void run({ action: "set_overage", enabled: true, maxBlocks })
-                          : setPending({
-                              title: "Turn on overage",
-                              body: (
-                                <>
-                                  Once everything else is used up, up to{" "}
-                                  {requests(maxBlocks * BLOCK_REQUESTS)} more requests each period
-                                  at {formatCents(OVERAGE_BLOCK_CENTS)} per 25,000, billed with the
-                                  plan at the end of the period: at most{" "}
-                                  {formatCents(maxBlocks * OVERAGE_BLOCK_CENTS)}. Nothing is charged
-                                  now; Polar asks for a card to bill it to.
-                                </>
-                              ),
-                              confirm: "Continue",
-                              action: { action: "set_overage", enabled: true, maxBlocks },
-                            })
-                      }
-                    >
-                      {overageOn ? "Save maximum" : "Turn on"}
-                    </Button>
+                    {manageRenewing && (
+                      <>
+                        <Select
+                          value={overageMaxBlocks}
+                          onValueChange={(value) => {
+                            overageMaxPicked.current = true;
+                            setOverageMaxBlocks(value);
+                          }}
+                        >
+                          <SelectTrigger className="w-56" aria-label="Overage maximum per period">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {[...new Set([...OVERAGE_MAX_OPTIONS, Number(overageMaxBlocks)])]
+                              .filter((option) => Number.isInteger(option) && option > 0)
+                              .sort((a, b) => a - b)
+                              .map((option) => (
+                                <SelectItem key={option} value={String(option)}>
+                                  Up to {formatCents(option * OVERAGE_BLOCK_CENTS)} (
+                                  {formatCount(option * BLOCK_REQUESTS)})
+                                </SelectItem>
+                              ))}
+                          </SelectContent>
+                        </Select>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() =>
+                            overage.subscribed
+                              ? void run({ action: "set_overage", enabled: true, maxBlocks })
+                              : setPending({
+                                  title: "Turn on overage",
+                                  body: (
+                                    <>
+                                      Once everything else is used up, up to{" "}
+                                      {formatCount(maxBlocks * BLOCK_REQUESTS)} more requests each
+                                      period at {formatCents(OVERAGE_BLOCK_CENTS)} per 25,000,
+                                      billed with the plan at the end of the period: at most{" "}
+                                      {formatCents(maxBlocks * OVERAGE_BLOCK_CENTS)}. Nothing is
+                                      charged now; Polar asks for a card to bill it to.
+                                    </>
+                                  ),
+                                  confirm: "Continue",
+                                  action: { action: "set_overage", enabled: true, maxBlocks },
+                                })
+                          }
+                        >
+                          {overageOn ? "Save maximum" : "Turn on"}
+                        </Button>
+                      </>
+                    )}
                     {overageOn && (
                       <Button
                         variant="ghost"

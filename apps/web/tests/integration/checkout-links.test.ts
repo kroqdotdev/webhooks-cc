@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import {
   bearer,
   cleanupRegistrations,
@@ -79,15 +78,12 @@ vi.mock("@polar-sh/sdk/2026-10", async (importOriginal) => {
 
 configureAgentEnv();
 
-import { generateApiKey, hashApiKey } from "@/lib/supabase/api-keys";
+import { polarWebhookRequest } from "./helpers/polar";
+import { adminClient } from "./helpers/clients";
+import { createApiKey, createTestAccount, signIn } from "./helpers/accounts";
+import { createTestTeam } from "./helpers/teams";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const admin = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
-const anon = createClient(process.env.SUPABASE_URL, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 type Handler = (request: Request) => Promise<Response>;
 type IdHandler = (request: Request, ctx: { params: Promise<{ id: string }> }) => Promise<Response>;
@@ -112,75 +108,23 @@ let cancelRoute: IdHandler;
 let webhookRoute: Handler;
 
 const ts = Date.now();
-const PASSWORD = "TestPassword123!";
 const users: string[] = [];
 const emails = new Map<string, string>();
 const teams: string[] = [];
 const registrations = new Set<string>();
-const saved: Record<string, string | undefined> = {};
 
 async function makeUser(label: string, fields: Record<string, unknown> = {}): Promise<string> {
   const email = `test-checkout-links-${label}-${ts}@webhooks-test.local`;
-  const { data, error } = await admin.auth.admin.createUser({
-    email,
-    password: PASSWORD,
-    email_confirm: true,
-  });
-  if (error) throw error;
-  const id = data.user!.id;
-  users.push(id);
+  const id = await createTestAccount(email, { track: users, fields });
   emails.set(id, email);
-  if (Object.keys(fields).length > 0) {
-    const { error: updateError } = await admin.from("users").update(fields).eq("id", id);
-    if (updateError) throw updateError;
-  }
   return id;
 }
 
 /** A browser session's access token for the user. */
-async function sessionToken(userId: string): Promise<string> {
-  const { data, error } = await anon.auth.signInWithPassword({
-    email: emails.get(userId)!,
-    password: PASSWORD,
-  });
-  if (error) throw error;
-  return data.session!.access_token;
-}
+const sessionToken = (userId: string) => signIn(emails.get(userId)!);
 
-/** A real API key for the user: its raw value and its row's id. */
-async function makeKey(userId: string): Promise<{ raw: string; id: string }> {
-  const raw = generateApiKey();
-  const { data, error } = await admin
-    .from("api_keys")
-    .insert({
-      user_id: userId,
-      name: "Agent",
-      key_hash: hashApiKey(raw),
-      key_prefix: raw.slice(0, 12),
-    })
-    .select("id")
-    .single();
-  if (error) throw error;
-  return { raw, id: data.id as string };
-}
-
-async function makeTeam(owner: string, member?: string): Promise<string> {
-  const { data, error } = await admin.rpc("create_team_with_owner", {
-    p_user_id: owner,
-    p_name: `Checkout links ${ts}`,
-  });
-  if (error) throw error;
-  const team = data as { id?: string; error?: string };
-  if (!team.id) throw new Error(`create_team_with_owner failed: ${team.error}`);
-  teams.push(team.id);
-  if (member) {
-    const { error: memberError } = await admin
-      .from("team_members")
-      .insert({ team_id: team.id, user_id: member, role: "member" });
-    if (memberError) throw memberError;
-  }
-  return team.id;
-}
+const makeTeam = (owner: string, member?: string) =>
+  createTestTeam(owner, { members: member ? [member] : [], track: teams });
 
 async function create(token: string, body: unknown) {
   const response = await createRoute(bearer("POST", "/api/billing/checkouts", token, body));
@@ -224,38 +168,37 @@ async function cancel(token: string, id: string) {
 }
 
 async function deliver(type: string, data: Record<string, unknown>) {
-  polar.validateEvent.mockResolvedValueOnce({ type, data });
-  const response = await webhookRoute(
-    new Request("https://webhooks.cc/api/polar-webhook", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "webhook-id": `evt_${Math.random()}`,
-        "webhook-signature": "sig",
-        "webhook-timestamp": `${Math.floor(Date.now() / 1000)}`,
-      },
-      body: "{}",
-    })
-  );
-  expect(response.status).toBe(200);
+  expect(await deliverStatus(type, data)).toBe(200);
 }
 
 /** As deliver(), for an event whose apply fails: the status the route answers. */
 async function deliverStatus(type: string, data: Record<string, unknown>): Promise<number> {
   polar.validateEvent.mockResolvedValueOnce({ type, data });
-  const response = await webhookRoute(
-    new Request("https://webhooks.cc/api/polar-webhook", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "webhook-id": `evt_${Math.random()}`,
-        "webhook-signature": "sig",
-        "webhook-timestamp": `${Math.floor(Date.now() / 1000)}`,
-      },
-      body: "{}",
-    })
-  );
+  const response = await webhookRoute(polarWebhookRequest());
   return response.status;
+}
+
+/** A live Pro subscription as Polar answers it, from the link's checkout when one is named. */
+function liveProSubscription(
+  id: string,
+  customerId: string,
+  checkout: { id: string; link: string } | null,
+  startedAt?: Date
+) {
+  return {
+    id,
+    status: "active",
+    ...(startedAt && { started_at: startedAt.toISOString() }),
+    ended_at: null,
+    product_id: "prod_pro_test",
+    customer_id: customerId,
+    checkout_id: checkout?.id ?? null,
+    metadata: checkout ? { checkout_link: checkout.link } : {},
+    current_period_start: new Date().toISOString(),
+    current_period_end: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+    cancel_at_period_end: false,
+    pending_update: null,
+  };
 }
 
 async function rows(column: "user_id" | "team_id", id: string) {
@@ -280,8 +223,7 @@ beforeAll(async () => {
     POLAR_BUSINESS_PRODUCT_ID: "prod_business_test",
     POLAR_TEAMS_PRODUCT_ID: "prod_teams_test",
   })) {
-    saved[key] = process.env[key];
-    process.env[key] = value;
+    vi.stubEnv(key, value);
   }
   [createRoute, getRoute, openRoute, reviewRoute, cancelRoute, webhookRoute] = await Promise.all([
     import("@/app/api/billing/checkouts/route").then((m) => m.POST),
@@ -294,10 +236,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  for (const [key, value] of Object.entries(saved)) {
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  }
+  vi.unstubAllEnvs();
   await cleanupRegistrations(admin, registrations);
   for (const id of teams) {
     await admin.from("polar_refunds").delete().eq("team_id", id);
@@ -318,7 +257,7 @@ describe("checkout links", () => {
   it("hands an API key our page, makes Polar's checkout only for the owner's session, then marks it paid", async () => {
     polar.customersCreate.mockClear();
     const userId = await makeUser("pro");
-    const key = await makeKey(userId);
+    const key = await createApiKey(userId);
     const appOrigin = new URL(process.env.NEXT_PUBLIC_APP_URL!).origin;
 
     const made = await create(key.raw, { kind: "plan", plan: "pro" });
@@ -417,7 +356,7 @@ describe("checkout links", () => {
 
     // Only the person who asked can read it, and only the account's owner open it.
     const strangerId = await makeUser("stranger");
-    const stranger = await makeKey(strangerId);
+    const stranger = await createApiKey(strangerId);
     expect((await read(stranger.raw, link.id)).status).toBe(404);
     const refused = await open(await sessionToken(strangerId), link.id);
     expect(refused.status).toBe(403);
@@ -426,7 +365,7 @@ describe("checkout links", () => {
 
   it("checks again when the link is opened", async () => {
     const userId = await makeUser("recheck");
-    const key = await makeKey(userId);
+    const key = await createApiKey(userId);
     const made = await create(key.raw, { kind: "plan", plan: "pro" });
     expect(made.status).toBe(201);
     // The account got a plan meanwhile.
@@ -447,7 +386,7 @@ describe("checkout links", () => {
 
   it("holds an account to 3 open links and 5 an hour", async () => {
     const userId = await makeUser("limits");
-    const key = await makeKey(userId);
+    const key = await createApiKey(userId);
     const body = { kind: "plan", plan: "pro" };
 
     for (let i = 0; i < 3; i++) expect((await create(key.raw, body)).status).toBe(201);
@@ -468,8 +407,8 @@ describe("checkout links", () => {
     const owner = await makeUser("owner");
     const member = await makeUser("member");
     const teamId = await makeTeam(owner, member);
-    const ownerKey = await makeKey(owner);
-    const memberKey = await makeKey(member);
+    const ownerKey = await createApiKey(owner);
+    const memberKey = await createApiKey(member);
     const ownerToken = await sessionToken(owner);
     const body = { kind: "team_plan", teamId, seats: 3 };
 
@@ -548,7 +487,7 @@ describe("checkout links", () => {
   it("ends and refunds the second team subscription, and its link reads superseded", async () => {
     const owner = await makeUser("two-paid");
     const teamId = await makeTeam(owner);
-    const ownerKey = await makeKey(owner);
+    const ownerKey = await createApiKey(owner);
     const ownerToken = await sessionToken(owner);
 
     // Two links for different seat counts, both opened: two sessions (the
@@ -646,7 +585,7 @@ describe("checkout links", () => {
 
   it("supersedes a link that never stored its session, named only in the metadata", async () => {
     const userId = await makeUser("never-stored");
-    const key = await makeKey(userId);
+    const key = await createApiKey(userId);
     const id = (await create(key.raw, { kind: "plan", plan: "pro" })).body.checkout.id;
     // The write after minting failed: the link never learned its session.
     expect(await stored(id)).toMatchObject({ status: "open", polar_checkout_id: null });
@@ -667,22 +606,13 @@ describe("checkout links", () => {
     const duplicate = `sub_dup_${ts}`;
     const session = `polar_checkout_never_stored_${ts}`;
     const state: Record<string, Record<string, unknown>> = {};
-    const live = (subscriptionId: string, checkoutId: string | null, startedAt: Date) => ({
-      id: subscriptionId,
-      status: "active",
-      started_at: startedAt.toISOString(),
-      ended_at: null,
-      product_id: "prod_pro_test",
-      customer_id: customerId,
-      checkout_id: checkoutId,
-      metadata: checkoutId === session ? { checkout_link: id } : {},
-      current_period_start: new Date().toISOString(),
-      current_period_end: new Date(Date.now() + 30 * 86_400_000).toISOString(),
-      cancel_at_period_end: false,
-      pending_update: null,
-    });
-    state[kept] = live(kept, null, new Date(Date.now() - 10 * 60_000));
-    state[duplicate] = live(duplicate, session, new Date());
+    state[kept] = liveProSubscription(kept, customerId, null, new Date(Date.now() - 10 * 60_000));
+    state[duplicate] = liveProSubscription(
+      duplicate,
+      customerId,
+      { id: session, link: id },
+      new Date()
+    );
     polar.subscriptionGet.mockImplementation(
       async (subscriptionId: string) => state[subscriptionId]
     );
@@ -726,7 +656,7 @@ describe("checkout links", () => {
 
   it("leaves a link's second plan subscription that Polar gives no start for to a person", async () => {
     const userId = await makeUser("no-start");
-    const key = await makeKey(userId);
+    const key = await createApiKey(userId);
     const id = (await create(key.raw, { kind: "plan", plan: "pro" })).body.checkout.id;
 
     // The account holds Pro already; neither subscription says when it
@@ -744,22 +674,9 @@ describe("checkout links", () => {
       .eq("id", userId);
     const duplicate = `sub_no_start_dup_${ts}`;
     const session = `polar_checkout_no_start_${ts}`;
-    const live = (subscriptionId: string, checkoutId: string | null) => ({
-      id: subscriptionId,
-      status: "active",
-      ended_at: null,
-      product_id: "prod_pro_test",
-      customer_id: customerId,
-      checkout_id: checkoutId,
-      metadata: checkoutId === session ? { checkout_link: id } : {},
-      current_period_start: new Date().toISOString(),
-      current_period_end: new Date(Date.now() + 30 * 86_400_000).toISOString(),
-      cancel_at_period_end: false,
-      pending_update: null,
-    });
     const state: Record<string, Record<string, unknown>> = {
-      [kept]: live(kept, null),
-      [duplicate]: live(duplicate, session),
+      [kept]: liveProSubscription(kept, customerId, null),
+      [duplicate]: liveProSubscription(duplicate, customerId, { id: session, link: id }),
     };
     polar.subscriptionGet.mockImplementation(
       async (subscriptionId: string) => state[subscriptionId]
@@ -870,7 +787,7 @@ describe("checkout links", () => {
 
   it("settles a link past its expiry from Polar when it is read, at most every 30 seconds", async () => {
     const userId = await makeUser("expiry");
-    const key = await makeKey(userId);
+    const key = await createApiKey(userId);
     const token = await sessionToken(userId);
     const past = new Date(Date.now() - 60_000).toISOString();
 
@@ -919,7 +836,7 @@ describe("checkout links", () => {
 
   it("expires on checkout.expired only a link past its expiry that never replaced a session", async () => {
     const userId = await makeUser("expired-event");
-    const key = await makeKey(userId);
+    const key = await createApiKey(userId);
     const past = new Date(Date.now() - 60_000).toISOString();
     const session = `polar_expired_${ts}`;
     const ids: string[] = [];
@@ -953,7 +870,7 @@ describe("checkout links", () => {
     process.env.NEXT_PUBLIC_MAILHOOKS_URL = "http://mailhooks.localhost:3020";
     try {
       const userId = await makeUser("mail-site", { home_site: "mailhooks" });
-      const key = await makeKey(userId);
+      const key = await createApiKey(userId);
       const made = await create(key.raw, { kind: "plan", plan: "pro" });
       expect(made.body.checkout.url).toBe(
         `http://mailhooks.localhost:3020/checkout/${made.body.checkout.id}`
@@ -965,20 +882,20 @@ describe("checkout links", () => {
 
       const owner = await makeUser("mail-owner", { home_site: "mailhooks" });
       const teamId = await makeTeam(owner);
-      const ownerKey = await makeKey(owner);
+      const ownerKey = await createApiKey(owner);
       const team = await create(ownerKey.raw, { kind: "team_plan", teamId, seats: 2 });
       expect(team.body.checkout.url).toMatch(/^http:\/\/mailhooks\.localhost:3020\/checkout\//);
 
       // Someone who uses webhooks.cc goes there.
       const appOrigin = new URL(process.env.NEXT_PUBLIC_APP_URL!).origin;
       const webUser = await makeUser("web-site", { home_site: "webhooks" });
-      const webKey = await makeKey(webUser);
+      const webKey = await createApiKey(webUser);
       const web = await create(webKey.raw, { kind: "plan", plan: "pro" });
       expect(web.body.checkout.url).toBe(`${appOrigin}/checkout/${web.body.checkout.id}`);
 
       // With one site configured, a mailhooks.cc account goes to webhooks.cc.
       delete process.env.NEXT_PUBLIC_MAILHOOKS_URL;
-      const key2 = await makeKey(userId);
+      const key2 = await createApiKey(userId);
       const one = await create(key2.raw, { kind: "plan", plan: "business" });
       expect(one.body.checkout.url).toBe(`${appOrigin}/checkout/${one.body.checkout.id}`);
     } finally {
@@ -993,7 +910,7 @@ describe("checkout links", () => {
       polar_subscription_id: `sub_attempts_${ts}`,
       subscription_status: "active",
     });
-    const key = await makeKey(userId);
+    const key = await createApiKey(userId);
     // Each is refused (the account has a plan) and leaves no link behind.
     for (let i = 0; i < 30; i++) {
       expect((await create(key.raw, { kind: "plan", plan: "business" })).status).toBe(409);
@@ -1005,7 +922,7 @@ describe("checkout links", () => {
     expect(polar.create).not.toHaveBeenCalled();
 
     // Another account is counted on its own.
-    const other = await makeKey(await makeUser("attempts-other"));
+    const other = await createApiKey(await makeUser("attempts-other"));
     expect((await create(other.raw, { kind: "plan", plan: "pro" })).status).toBe(201);
   });
 
@@ -1013,11 +930,11 @@ describe("checkout links", () => {
     const owner = await makeUser("budget-owner");
     const member = await makeUser("budget-member");
     const teamId = await makeTeam(owner, member);
-    const memberKey = await makeKey(member);
+    const memberKey = await createApiKey(member);
     const body = { kind: "team_plan", teamId, seats: 2 };
     for (let i = 0; i < 30; i++) expect((await create(memberKey.raw, body)).status).toBe(403);
     expect((await create(memberKey.raw, body)).status).toBe(429);
-    expect((await create((await makeKey(owner)).raw, body)).status).toBe(201);
+    expect((await create((await createApiKey(owner)).raw, body)).status).toBe(201);
   });
 
   it("deletes links 30 days after they were paid, superseded or expired", async () => {
@@ -1071,7 +988,7 @@ describe("checkout links", () => {
 
   it("shows the owner what a link buys, who asked and from where, and makes nothing", async () => {
     const userId = await makeUser("review");
-    const key = await makeKey(userId);
+    const key = await createApiKey(userId);
     const created = await createRoute(
       (() => {
         const request = bearer("POST", "/api/billing/checkouts", key.raw, {
@@ -1097,7 +1014,7 @@ describe("checkout links", () => {
       price: "$8 a month",
       email: emails.get(userId),
       teamName: null,
-      requester: { kind: "key", name: "Agent", prefix: key.raw.slice(0, 12) },
+      requester: { kind: "key", name: "test key", prefix: key.raw.slice(0, 12) },
       unavailable: null,
       country: "DK",
       network: "same",
@@ -1128,7 +1045,7 @@ describe("checkout links", () => {
 
   it("reads paid, not matching, when a session it replaced is the one paid", async () => {
     const userId = await makeUser("replaced");
-    const key = await makeKey(userId);
+    const key = await createApiKey(userId);
     const token = await sessionToken(userId);
     const id = (await create(key.raw, { kind: "plan", plan: "pro" })).body.checkout.id;
     expect((await open(token, id)).body.status).toBe("redirect");
@@ -1199,7 +1116,7 @@ describe("checkout links", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const customerId = `cus_metadata_owner_${ts}`;
     const userId = await makeUser("metadata-customer", { polar_customer_id: customerId });
-    const key = await makeKey(userId);
+    const key = await createApiKey(userId);
     const id = (await create(key.raw, { kind: "plan", plan: "pro" })).body.checkout.id;
 
     await deliver("order.paid", {
@@ -1240,7 +1157,7 @@ describe("checkout links", () => {
 
   it("never pays a cancelled link through a session's metadata", async () => {
     const userId = await makeUser("cancel-paid", { polar_customer_id: `cus_cancel_paid_${ts}` });
-    const key = await makeKey(userId);
+    const key = await createApiKey(userId);
     const id = (await create(key.raw, { kind: "plan", plan: "pro" })).body.checkout.id;
     expect((await cancel(key.raw, id)).status).toBe(200);
     expect((await stored(id)).cancelled_at).toBeTruthy();
@@ -1267,7 +1184,7 @@ describe("checkout links", () => {
 
   it("cancels a link nobody opened, and refuses one already opened", async () => {
     const userId = await makeUser("cancel");
-    const key = await makeKey(userId);
+    const key = await createApiKey(userId);
     const token = await sessionToken(userId);
     const unopened = (await create(key.raw, { kind: "plan", plan: "pro" })).body.checkout.id;
 
@@ -1288,7 +1205,7 @@ describe("checkout links", () => {
     expect((await stored(opened)).status).toBe("open");
 
     // Someone else's: not found.
-    const stranger = await makeKey(await makeUser("cancel-other"));
+    const stranger = await createApiKey(await makeUser("cancel-other"));
     expect((await cancel(stranger.raw, opened)).status).toBe(404);
 
     const { data: audits } = await admin
@@ -1308,8 +1225,8 @@ describe("checkout links", () => {
     const owner = await makeUser("follow-owner");
     const next = await makeUser("follow-next");
     const teamId = await makeTeam(owner, next);
-    const ownerKey = await makeKey(owner);
-    const nextKey = await makeKey(next);
+    const ownerKey = await createApiKey(owner);
+    const nextKey = await createApiKey(next);
     const id = (await create(ownerKey.raw, { kind: "team_plan", teamId, seats: 3 })).body.checkout
       .id;
 
@@ -1340,7 +1257,7 @@ describe("checkout links", () => {
   it("never pays a link let go of a team session through the session's old metadata", async () => {
     const owner = await makeUser("detach");
     const teamId = await makeTeam(owner);
-    const ownerKey = await makeKey(owner);
+    const ownerKey = await createApiKey(owner);
     const ownerToken = await sessionToken(owner);
     const { createTeamCheckout } = await import("@/lib/supabase/team-billing");
 
@@ -1383,7 +1300,7 @@ describe("checkout links", () => {
 describe("checkout links let go of or settled late", () => {
   it("stamps when the person opened it, and keeps it once the session is let go of", async () => {
     const userId = await makeUser("opened-at");
-    const key = await makeKey(userId);
+    const key = await createApiKey(userId);
     const token = await sessionToken(userId);
     const id = (await create(key.raw, { kind: "plan", plan: "pro" })).body.checkout.id;
     expect((await stored(id)).opened_at).toBeNull();
@@ -1403,7 +1320,7 @@ describe("checkout links let go of or settled late", () => {
   it("expires one Polar could not be read about as unsettled, and never says nothing was charged", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const userId = await makeUser("unsettled");
-    const key = await makeKey(userId);
+    const key = await createApiKey(userId);
     const token = await sessionToken(userId);
     const id = (await create(key.raw, { kind: "plan", plan: "pro" })).body.checkout.id;
     await open(token, id);
@@ -1445,7 +1362,7 @@ describe("checkout links let go of or settled late", () => {
 
   it("lets an undone session go for good, and pays a superseded link through its own session", async () => {
     const userId = await makeUser("undone");
-    const key = await makeKey(userId);
+    const key = await createApiKey(userId);
     const token = await sessionToken(userId);
     const id = (await create(key.raw, { kind: "plan", plan: "pro" })).body.checkout.id;
     await open(token, id);
@@ -1497,7 +1414,7 @@ describe("checkout links let go of or settled late", () => {
 
   it("never pays a link through a replaced session with a one-time order that was refunded", async () => {
     const userId = await makeUser("refunded");
-    const key = await makeKey(userId);
+    const key = await createApiKey(userId);
     const token = await sessionToken(userId);
     const id = (await create(key.raw, { kind: "plan", plan: "pro" })).body.checkout.id;
     await open(token, id);
@@ -1533,7 +1450,7 @@ describe("checkout links let go of or settled late", () => {
 
   it("keeps a link superseded when a refunded one-time order's session reads succeeded later", async () => {
     const userId = await makeUser("refunded-late");
-    const key = await makeKey(userId);
+    const key = await createApiKey(userId);
     const token = await sessionToken(userId);
     const id = (await create(key.raw, { kind: "plan", plan: "pro" })).body.checkout.id;
     await open(token, id);
@@ -1593,7 +1510,7 @@ describe("checkout links let go of or settled late", () => {
   it("keeps a link superseded when its duplicate subscription could not be revoked", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const userId = await makeUser("revoke-failed");
-    const key = await makeKey(userId);
+    const key = await createApiKey(userId);
     const token = await sessionToken(userId);
     const id = (await create(key.raw, { kind: "plan", plan: "pro" })).body.checkout.id;
     expect((await open(token, id)).body.status).toBe("redirect");
@@ -1622,23 +1539,14 @@ describe("checkout links let go of or settled late", () => {
         subscription_status: "active",
       })
       .eq("id", userId);
-    const live = (subscriptionId: string, checkoutId: string | null, startedAt: Date) => ({
-      id: subscriptionId,
-      status: "active",
-      started_at: startedAt.toISOString(),
-      ended_at: null,
-      product_id: "prod_pro_test",
-      customer_id: customerId,
-      checkout_id: checkoutId,
-      metadata: checkoutId === session ? { checkout_link: id } : {},
-      current_period_start: new Date().toISOString(),
-      current_period_end: new Date(Date.now() + 30 * 86_400_000).toISOString(),
-      cancel_at_period_end: false,
-      pending_update: null,
-    });
     const state: Record<string, Record<string, unknown>> = {
-      [kept]: live(kept, null, new Date(Date.now() - 10 * 60_000)),
-      [duplicate]: live(duplicate, session, new Date()),
+      [kept]: liveProSubscription(kept, customerId, null, new Date(Date.now() - 10 * 60_000)),
+      [duplicate]: liveProSubscription(
+        duplicate,
+        customerId,
+        { id: session, link: id },
+        new Date()
+      ),
     };
     polar.subscriptionGet.mockImplementation(
       async (subscriptionId: string) => state[subscriptionId]

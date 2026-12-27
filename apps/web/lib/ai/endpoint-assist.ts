@@ -1,11 +1,11 @@
 import {
   AssistInputError,
-  MAX_SAMPLES,
   prepareAssist,
   runAssist,
   type AssistAsk,
   type AssistResult,
 } from "@/lib/ai/assist";
+import { FIELD_NAME, MAX_SAMPLES } from "@/lib/ai-assists-left";
 import { AssistModelError, FIELD_SOURCES, aiOffered } from "@/lib/ai/model";
 import type { EmailField } from "@webhooks-cc/sdk/email";
 import { ownedEndpoint } from "@/lib/forwarding/destination-routes";
@@ -60,8 +60,6 @@ export interface AssistInput {
   ask: AssistAsk;
   requestIds: string[];
 }
-
-const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
 
 function parseAsk(value: unknown): AssistAsk | string {
   if (!value || typeof value !== "object") return "ask is { kind, ... }.";
@@ -220,7 +218,7 @@ export async function runEndpointAssist(
 
   // Once the model was asked, a failure keeps the assist ("error"); before, it is given back.
   let asked = false;
-  // Set by mayAskAgain below, read after runAssist returns.
+  // Set in runAssist's callback below, read after runAssist returns.
   let switchState = "on" as "on" | "off" | "unknown";
   try {
     let result: AssistResult;
@@ -230,11 +228,9 @@ export async function runEndpointAssist(
       // coming: the second request is not sent then, nor when the switch
       // cannot be read.
       result = await forAccount(userId, () =>
-        runAssist(input.ask, requests, prepared, {
-          mayAskAgain: async () => {
-            switchState = await freshSwitchState("ai_assists");
-            return switchState === "on";
-          },
+        runAssist(input.ask, requests, prepared, async () => {
+          switchState = await freshSwitchState("ai_assists");
+          return switchState === "on";
         })
       );
     } catch (error) {

@@ -1,7 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { randomInt } from "node:crypto";
-import { createClient } from "@supabase/supabase-js";
 import { configureAgentEnv } from "./agent-helpers";
+import { adminClient, anonClient } from "./helpers/clients";
+import { blockHits } from "./helpers/network-blocks";
+import { createApiKey, createTestAccount } from "./helpers/accounts";
+import { callOps, type OpsCall, type OpsHandler } from "./helpers/staff";
 
 /*
  * Network blocks and per-account rate-limit overrides (migration 00119):
@@ -17,29 +20,15 @@ configureAgentEnv();
 delete process.env.TURNSTILE_SITE_KEY;
 delete process.env.TURNSTILE_SECRET_KEY;
 
-vi.mock("@/lib/staff", async (importOriginal) => {
-  const real = await importOriginal<typeof import("@/lib/staff")>();
-  return {
-    ...real,
-    authenticateStaffRequest: async (request: Request) => {
-      const id = request.headers.get("x-test-staff");
-      return id
-        ? { success: true, userId: id }
-        : { success: false, response: Response.json({ error: "Not found" }, { status: 404 }) };
-    },
-  };
-});
+vi.mock("@/lib/staff", async (importOriginal) =>
+  (await import("./helpers/staff")).admitTestStaff(importOriginal)
+);
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const admin = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
-type Handler = (r: Request, c: { params: Promise<Record<string, string>> }) => Promise<Response>;
-type Route = Partial<Record<"GET" | "POST" | "PUT" | "PATCH" | "DELETE", Handler>>;
+type Route = Partial<Record<"GET" | "POST" | "PUT" | "PATCH" | "DELETE", OpsHandler>>;
 
 let routes: Record<string, Route>;
-let flushHits: () => Promise<void>;
 let forgetNetworkBlocks: () => void;
 
 const ts = Date.now();
@@ -56,36 +45,13 @@ let counter = 0;
 
 async function createUser() {
   counter += 1;
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-network-blocks-${counter}-${ts}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
+  return createTestAccount(`test-network-blocks-${counter}-${ts}@webhooks-test.local`, {
+    track: userIds,
   });
-  if (error) throw error;
-  userIds.push(data.user!.id);
-  return data.user!.id;
 }
 
-async function call(
-  route: string,
-  method: keyof Route,
-  opts: { body?: unknown; params?: Record<string, string>; staff?: string | null; ip?: string } = {}
-) {
-  const staff = opts.staff === undefined ? staffId : opts.staff;
-  const res = await routes[route][method]!(
-    new Request("http://localhost/api/ops/blocks", {
-      method,
-      headers: {
-        "content-type": "application/json",
-        "cf-connecting-ip": opts.ip ?? "198.51.100.41",
-        ...(staff ? { "x-test-staff": staff } : {}),
-      },
-      body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
-    }),
-    { params: Promise.resolve(opts.params ?? {}) }
-  );
-  return { status: res.status, body: (await res.json()) as Record<string, unknown> };
-}
+const call = (route: string, method: keyof Route, opts: OpsCall = {}) =>
+  callOps(routes[route][method]!, method, { staff: staffId, ip: "198.51.100.41", ...opts });
 
 async function block(network: string, extra: Record<string, unknown> = {}) {
   const res = await call("blocks", "POST", {
@@ -107,16 +73,6 @@ function from(ip: string, url: string, init: RequestInit = {}) {
       ...(init.headers as Record<string, string> | undefined),
     },
   });
-}
-
-async function hits(id: string) {
-  await flushHits();
-  const { data, error } = await admin
-    .from("network_block_hits")
-    .select("surface, hits")
-    .eq("block_id", id);
-  if (error) throw error;
-  return Object.fromEntries((data ?? []).map((row) => [row.surface, Number(row.hits)]));
 }
 
 async function audited(action: string, targetId: string) {
@@ -143,7 +99,7 @@ beforeAll(async () => {
     favorite: await import("@/app/api/endpoints/[slug]/favorite/route"),
     toolSend: await import("@/app/api/tools/send/route"),
   } as unknown as Record<string, Route>;
-  ({ flushHits, forgetNetworkBlocks } = await import("@/lib/network-blocks"));
+  ({ forgetNetworkBlocks } = await import("@/lib/network-blocks"));
   staffId = await createUser();
   const { error } = await admin.from("staff").insert({ user_id: staffId });
   if (error) throw error;
@@ -240,7 +196,7 @@ describe("network blocks in the operations center", () => {
     expect(slug).toEqual(expect.any(String));
     await admin.from("endpoints").delete().eq("slug", slug!);
 
-    expect(await hits(id)).toEqual({
+    expect(await blockHits(id)).toEqual({
       guest_endpoints: 1,
       agent_registration: 1,
       oauth_registration: 1,
@@ -269,7 +225,7 @@ describe("network blocks in the operations center", () => {
       { params: Promise.resolve({}) }
     );
     expect(challenge.status).toBe(200);
-    expect((await hits(id)).reports).toBe(1);
+    expect((await blockHits(id)).reports).toBe(1);
   });
 
   it("change a block's end, and stop refusing once it has passed or it is lifted", async () => {
@@ -480,8 +436,8 @@ describe("guest captures through the receiver", () => {
           body: JSON.stringify({ run: ts }),
         });
 
-      // The receiver reads the blocks again within its refresh interval: up
-      // to 15 probes a second apart, inside a guest endpoint's 25 captures.
+      // The receiver reads the blocks again every 15 seconds: up to 24 probes
+      // a second apart, inside a guest endpoint's 25 captures.
       let ready = false;
       for (let attempt = 0; attempt < 24 && !ready; attempt += 1) {
         ready = (await send(probeSlug, inside)).status === 403;
@@ -553,7 +509,7 @@ describe("the free webhook sender (migration 00122)", () => {
     const refused = await toolSend(`${V6}:7::9`, "https://example.com/hook");
     expect(refused.status).toBe(403);
     expect(await refused.json()).toMatchObject({ code: "network_blocked" });
-    expect(await hits(id)).toEqual({ tools_send: 1 });
+    expect(await blockHits(id)).toEqual({ tools_send: 1 });
   });
 
   it("refuses a send to a guest capture URL from a network blocked from guest captures, never an account's", async () => {
@@ -578,7 +534,7 @@ describe("the free webhook sender (migration 00122)", () => {
       const refused = await toolSend(`${V6}:8::9`, `${receiver}/w/${guestSlug}`);
       expect(refused.status).toBe(403);
       expect(await refused.json()).toMatchObject({ code: "network_blocked" });
-      expect(await hits(id)).toEqual({ guest_captures: 1 });
+      expect(await blockHits(id)).toEqual({ guest_captures: 1 });
       // An account's endpoint is never refused by a block; the send goes out
       // (whatever the receiver then answers).
       const owned = await toolSend(`${V6}:8::9`, `${receiver}/w/${ownedSlug}`);
@@ -647,17 +603,11 @@ describe("the network block functions", () => {
     expect(
       (await add([{ block_id: id, surface: "reports", hits: 2, last_hit_at: now }])).error
     ).toBeNull();
-    expect(await hits(id)).toEqual({ reports: 5 });
+    expect(await blockHits(id)).toEqual({ reports: 5 });
   });
 
   it("are not callable by client roles", async () => {
-    const anon = createClient(
-      process.env.SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-      {
-        auth: { autoRefreshToken: false, persistSession: false },
-      }
-    );
+    const anon = anonClient();
     const { error } = await anon.rpc("network_block_hits_add", { p_hits: [] });
     expect(error).not.toBeNull();
     const { data } = await anon.from("network_blocks").select("id").limit(1);
@@ -668,15 +618,8 @@ describe("the network block functions", () => {
 describe("rate-limit overrides", () => {
   it("are set, listed, applied to the account's own limits, and cleared, with audit events", async () => {
     const userId = await createUser();
-    const { generateApiKey, hashApiKey } = await import("@/lib/supabase/api-keys");
     const { createEndpointForUser } = await import("@/lib/supabase/endpoints");
-    const apiKey = generateApiKey();
-    await admin.from("api_keys").insert({
-      user_id: userId,
-      key_hash: hashApiKey(apiKey),
-      key_prefix: apiKey.slice(0, 12),
-      name: "Rate limit override test",
-    });
+    const { raw: apiKey } = await createApiKey(userId);
     const endpoint = await createEndpointForUser({ userId, name: "Limits" });
 
     expect((await call("limits", "GET", { params: { id: userId }, staff: null })).status).toBe(404);

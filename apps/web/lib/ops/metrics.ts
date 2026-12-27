@@ -1,6 +1,7 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Database } from "@/lib/supabase/database";
 import { createPolarClient, loggablePolarError } from "@/lib/polar";
+import { startLoop } from "@/lib/background-loop";
 import { reportError } from "@/lib/observability";
 
 /**
@@ -122,12 +123,9 @@ async function fillPolarMetrics(from: string, to: string): Promise<void> {
   }
 }
 
-const globalForOps = globalThis as unknown as { __opsRollups?: ReturnType<typeof setInterval> };
-
 /** Starts the hourly rollup once per process. Called from instrumentation.ts. */
 export function startOpsRollups(): void {
-  if (globalForOps.__opsRollups) return;
-  const tick = async () => {
+  startLoop("ops-rollups", POLL_MS, async () => {
     // The snapshot first, so its time is the tick's, and on its own: a
     // failed snapshot only leaves a dash in the "Last 24h" column tomorrow.
     try {
@@ -140,10 +138,7 @@ export function startOpsRollups(): void {
     } catch (error) {
       reportError("[ops] rollup failed", error);
     }
-  };
-  globalForOps.__opsRollups = setInterval(tick, POLL_MS);
-  globalForOps.__opsRollups.unref();
-  void tick();
+  });
 }
 
 export interface MetricLine {

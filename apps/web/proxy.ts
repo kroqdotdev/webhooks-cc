@@ -4,7 +4,7 @@ import { serverSupabaseUrl, sessionCookieName } from "@/lib/supabase/session-coo
 import { NAV_SECTIONS } from "@/lib/docs-nav";
 import { layoutTemplate } from "@/lib/layout-templates";
 import { malformedApiId, malformedApiIdResponse } from "@/lib/api-path-ids";
-import { imgSrcDirective } from "@/lib/csp-img-src";
+import { IMG_SRC_DIRECTIVE } from "@/lib/csp-img-src";
 import { toolConnectSources } from "@/lib/tools/csp";
 import {
   MARKDOWN_TWIN_HEADER,
@@ -347,13 +347,7 @@ export async function proxy(request: NextRequest) {
   );
 
   // WebSocket origin from Supabase URL for Realtime
-  let supabaseWsOrigin: string;
-  try {
-    const url = new URL(supabaseOrigin);
-    supabaseWsOrigin = `${url.protocol === "https:" ? "wss:" : "ws:"}//${url.host}`;
-  } catch {
-    supabaseWsOrigin = "wss://api1.webhooks.cc";
-  }
+  const supabaseWsOrigin = supabaseOrigin.replace(/^http/, "ws");
 
   const isDev = process.env.NODE_ENV === "development";
   const edgeSetsSecurityHeaders = process.env.EDGE_SETS_SECURITY_HEADERS === "true";
@@ -363,10 +357,10 @@ export async function proxy(request: NextRequest) {
     // challenges.cloudflare.com: Cloudflare Turnstile on the report form (/report).
     `script-src 'self' 'unsafe-inline' 'unsafe-eval' https://eu-assets.i.posthog.com https://f.webhooks.cc https://challenges.cloudflare.com`,
     "style-src 'self' 'unsafe-inline'",
-    imgSrcDirective(),
+    IMG_SRC_DIRECTIVE,
     "font-src 'self'",
-    // The last part is empty except on the two free tools that call a provider
-    // from the browser, each allowed its one origin (lib/tools/csp.ts).
+    // The last part is empty except on the free tools that call a provider from
+    // the browser, each allowed its provider's origins (lib/tools/csp.ts).
     [
       `connect-src 'self' ${supabaseOrigin} ${supabaseWsOrigin} ${webhookOrigin} https://eu-assets.i.posthog.com https://f.webhooks.cc`,
       ...(site === "webhooks" ? toolConnectSources(pathname) : []),

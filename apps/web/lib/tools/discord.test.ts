@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { isChatWebhookUrl } from "./chat-handoff";
 import {
   buildDiscordJsonPayload,
   buildDiscordPayload,
@@ -401,13 +402,9 @@ describe("discordConnectTarget", () => {
 
   it("says where messages go when the tested URL names a thread", () => {
     const target = discordConnectTarget(parsed(`${URL_OK}?thread_id=223456789012345678`));
-    // Whichever URL the hand-off takes, the note matches it.
-    if (target.url === URL_OK) {
-      expect(target.note).toMatch(/channel, not this thread/);
-    } else {
-      expect(target.url).toBe(`${URL_OK}?thread_id=223456789012345678`);
-      expect(target.note).toBe("Messages go to the same thread.");
-    }
+    expect(target.url).toBe(`${URL_OK}?thread_id=223456789012345678`);
+    expect(isChatWebhookUrl("discord", target.url)).toBe(true);
+    expect(target.note).toBe("Messages go to the same thread.");
   });
 
   it("warns that a forum channel needs a thread", () => {

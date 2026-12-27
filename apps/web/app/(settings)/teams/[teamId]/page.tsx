@@ -21,7 +21,7 @@ import { CapacityPanel } from "@/components/billing/capacity-panel";
 import { ParsedPagesPanel } from "@/components/billing/parsed-pages-panel";
 import { DomainsPanel } from "@/components/settings/domains-panel";
 import { TeamBillingPanel } from "@/components/teams/team-billing-panel";
-import { TeamIdJagIssuersPanel } from "@/components/teams/team-idjag-issuers-panel";
+import { errorText, TeamIdJagIssuersPanel } from "@/components/teams/team-idjag-issuers-panel";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -66,11 +66,6 @@ interface OwnedEndpoint {
 }
 
 type Message = { tone: "success" | "warning" | "error"; text: string };
-
-async function errorText(res: Response, fallback: string): Promise<string> {
-  const data = (await res.json().catch(() => ({}))) as { error?: string };
-  return res.status < 500 && data.error ? data.error : fallback;
-}
 
 function TeamDetailContent() {
   const params = useParams();
@@ -136,16 +131,15 @@ function TeamDetailContent() {
         members: TeamMember[];
         pendingInvites: TeamInvite[];
       };
+      const teamEndpoints = teamEndpointsRes.ok
+        ? ((await teamEndpointsRes.json()) as { endpoints: TeamEndpoint[] })
+        : null;
+      const owned = ownedRes.ok ? ((await ownedRes.json()) as { owned: OwnedEndpoint[] }) : null;
+      // Set together once all are read: `members` ends the page's loading state.
       setMembers(memberData.members ?? []);
       setInvites(memberData.pendingInvites ?? []);
-      if (teamEndpointsRes.ok) {
-        const data = (await teamEndpointsRes.json()) as { endpoints: TeamEndpoint[] };
-        setEndpoints(data.endpoints ?? []);
-      }
-      if (ownedRes.ok) {
-        const data = (await ownedRes.json()) as { owned: OwnedEndpoint[] };
-        setOwnedEndpoints(data.owned ?? []);
-      }
+      if (teamEndpoints) setEndpoints(teamEndpoints.endpoints ?? []);
+      if (owned) setOwnedEndpoints(owned.owned ?? []);
       // A failed endpoints read must not pass for "nothing shared yet".
       setDetailError(!teamEndpointsRes.ok || !ownedRes.ok);
     } catch (error) {
@@ -153,12 +147,6 @@ function TeamDetailContent() {
       setDetailError(true);
     }
   }, [accessToken, teamId, authHeader]);
-
-  // Clear the table only for another team: loadDetails also changes when the
-  // session token refreshes, and that re-read should not flash a loading state.
-  useEffect(() => {
-    setMembers(null);
-  }, [teamId]);
 
   useEffect(() => {
     void loadDetails();
@@ -218,8 +206,9 @@ function TeamDetailContent() {
     if (!returnedFromCheckout || !isTeamActive) return;
     const url = new URL(window.location.href);
     url.searchParams.delete("subscribed");
-    router.replace(`${url.pathname}${url.search}`, { scroll: false });
-  }, [returnedFromCheckout, isTeamActive, router]);
+    // Not router.replace(): when its request fails, Next loads the page anew.
+    window.history.replaceState(null, "", `${url.pathname}${url.search}`);
+  }, [returnedFromCheckout, isTeamActive]);
 
   const poolPercent =
     team && team.requestLimit > 0
@@ -529,7 +518,7 @@ function TeamDetailContent() {
             />
             {team.blockRequests > 0 && (
               <p className="mt-2 text-xs text-muted-foreground">
-                Includes {team.blockRequests.toLocaleString()} from monthly blocks.
+                Includes {team.blockRequests.toLocaleString("en-US")} from monthly blocks.
               </p>
             )}
           </Panel>
@@ -720,7 +709,7 @@ function TeamDetailContent() {
                                   <AlertDialogCancel>Keep member</AlertDialogCancel>
                                   <AlertDialogAction
                                     onClick={() => void handleRemoveMember(member)}
-                                    className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                                    variant="destructive"
                                   >
                                     Remove
                                   </AlertDialogAction>
@@ -814,6 +803,8 @@ function TeamDetailContent() {
             <p className="p-5 text-sm text-muted-foreground">
               The shared endpoints could not be loaded. Try again above.
             </p>
+          ) : members === null ? (
+            <p className="p-5 text-sm text-muted-foreground">Loading shared endpoints...</p>
           ) : endpoints.length === 0 ? (
             <div className="space-y-1 p-5">
               <p className="text-sm font-medium">Nothing shared yet</p>
@@ -845,7 +836,7 @@ function TeamDetailContent() {
                     </div>
                     <div className="flex items-center gap-4">
                       <span className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">
-                        {endpoint.requestCount.toLocaleString()} requests
+                        {endpoint.requestCount.toLocaleString("en-US")} requests
                       </span>
                       <span className="flex items-center gap-2 text-sm whitespace-nowrap">
                         <Avatar
@@ -946,7 +937,7 @@ function TeamDetailContent() {
                       <AlertDialogCancel>Keep team</AlertDialogCancel>
                       <AlertDialogAction
                         onClick={() => void handleDeleteTeam()}
-                        className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                        variant="destructive"
                       >
                         Delete team
                       </AlertDialogAction>
@@ -980,7 +971,7 @@ function TeamDetailContent() {
                       <AlertDialogCancel>Stay</AlertDialogCancel>
                       <AlertDialogAction
                         onClick={() => void handleLeaveTeam()}
-                        className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                        variant="destructive"
                       >
                         Leave team
                       </AlertDialogAction>

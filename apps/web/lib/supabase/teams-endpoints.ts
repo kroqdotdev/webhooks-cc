@@ -1,8 +1,11 @@
 import { createAdminClient } from "./admin";
+import { parseMillisOrNow } from "./team-time";
 import { isUuid } from "@/lib/uuid";
 import { isEndpointSite } from "@/lib/site";
+import { asStringRecord } from "@/lib/string-record";
 import type { Json } from "./database";
-import { emailAddress } from "./endpoints";
+import { emailAddress, webhookUrl } from "./endpoints";
+import { teamRole } from "./team-role";
 import { requireActiveTeam } from "./teams-gating";
 import type {
   TeamEndpointShare,
@@ -16,30 +19,6 @@ import { closeRunsWithoutAccess } from "@/lib/tunnels/access";
 // Helpers
 // ---------------------------------------------------------------------------
 
-// Ids from the URL go straight into uuid columns; a malformed one is a miss,
-// not a database error.
-
-function parseMillis(timestamp: string | null): number {
-  if (!timestamp) return Date.now();
-  const value = Date.parse(timestamp);
-  return Number.isFinite(value) ? value : Date.now();
-}
-
-function webhookUrl(slug: string): string | undefined {
-  const base = process.env.WEBHOOK_BASE_URL ?? process.env.NEXT_PUBLIC_WEBHOOK_URL;
-  if (!base) return undefined;
-  return `${base}/w/${slug}`;
-}
-
-function normalizeMockHeaders(value: unknown): Record<string, string> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    return {};
-  }
-  return Object.fromEntries(
-    Object.entries(value as Record<string, unknown>).filter(([, v]) => typeof v === "string")
-  ) as Record<string, string>;
-}
-
 function normalizeMockResponse(mock_response: Json | null): SharedEndpoint["mockResponse"] {
   if (!mock_response || typeof mock_response !== "object" || Array.isArray(mock_response)) {
     return null;
@@ -49,7 +28,7 @@ function normalizeMockResponse(mock_response: Json | null): SharedEndpoint["mock
   return {
     status: mr.status,
     body: typeof mr.body === "string" ? mr.body : "",
-    headers: normalizeMockHeaders(mr.headers),
+    headers: asStringRecord(mr.headers),
     ...(typeof mr.delay === "number" &&
     Number.isInteger(mr.delay) &&
     mr.delay > 0 &&
@@ -107,30 +86,6 @@ async function everyRow<Key extends string, Row extends Record<Key, string>>(
   }
 }
 
-/**
- * Narrows a set of team ids to the subscribed ones. Callers that only need a
- * yes/no answer pass `limit: 1`.
- */
-async function filterActiveTeamIds(teamIds: string[], limit?: number): Promise<string[]> {
-  if (teamIds.length === 0) return [];
-
-  const admin = createAdminClient();
-  let query = admin
-    .from("teams")
-    .select("id")
-    .in("id", teamIds)
-    .not("subscription_status", "is", null);
-  if (limit !== undefined) query = query.limit(limit);
-
-  const { data, error } = await query;
-  if (error) throw error;
-  return (data ?? []).map((row) => row.id);
-}
-
-// ---------------------------------------------------------------------------
-// shareEndpointWithTeam
-// ---------------------------------------------------------------------------
-
 export async function shareEndpointWithTeam(
   userId: string,
   teamId: string,
@@ -149,16 +104,8 @@ export async function shareEndpointWithTeam(
   if (endpointError) throw endpointError;
   if (!endpoint) return { success: false, error: "Endpoint not found or not owned by you" };
 
-  // Verify user is a team member
-  const { data: membership, error: memberError } = await admin
-    .from("team_members")
-    .select("id")
-    .eq("team_id", teamId)
-    .eq("user_id", userId)
-    .maybeSingle();
-
-  if (memberError) throw memberError;
-  if (!membership) return { success: false, error: "You are not a member of this team" };
+  if (!(await teamRole(teamId, userId)))
+    return { success: false, error: "You are not a member of this team" };
 
   // Sharing hands a whole team read access, so it needs the team's subscription.
   // Unsharing stays ungated: revoking access must keep working after a lapse.
@@ -179,10 +126,6 @@ export async function shareEndpointWithTeam(
 
   return { success: true };
 }
-
-// ---------------------------------------------------------------------------
-// unshareEndpointFromTeam
-// ---------------------------------------------------------------------------
 
 export async function unshareEndpointFromTeam(
   userId: string,
@@ -215,10 +158,6 @@ export async function unshareEndpointFromTeam(
   return !!data;
 }
 
-// ---------------------------------------------------------------------------
-// removeMemberShares
-// ---------------------------------------------------------------------------
-
 /**
  * Deletes the share rows a departing member created for this team, so their
  * endpoints stop billing the team's pooled quota. Callers run this BEFORE
@@ -239,61 +178,6 @@ export async function removeMemberShares(teamId: string, userId: string): Promis
 
   if (error) throw error;
 }
-
-// ---------------------------------------------------------------------------
-// getTeamSharesForEndpoint
-// ---------------------------------------------------------------------------
-
-export async function getTeamSharesForEndpoint(
-  userId: string,
-  endpointId: string
-): Promise<TeamEndpointShare[]> {
-  const admin = createAdminClient();
-
-  // Verify user owns the endpoint
-  const { data: endpoint, error: endpointError } = await admin
-    .from("endpoints")
-    .select("id")
-    .eq("id", endpointId)
-    .eq("user_id", userId)
-    .maybeSingle();
-
-  if (endpointError) throw endpointError;
-  if (!endpoint) return [];
-
-  // Fetch team_endpoints rows
-  const { data: sharesData, error: sharesError } = await admin
-    .from("team_endpoints")
-    .select("team_id, endpoint_id, shared_by")
-    .eq("endpoint_id", endpointId);
-
-  if (sharesError) throw sharesError;
-  if (!sharesData || sharesData.length === 0) return [];
-
-  const shares = sharesData as Pick<TeamEndpointRow, "team_id" | "endpoint_id" | "shared_by">[];
-  const teamIds = [...new Set(shares.map((s) => s.team_id))];
-
-  // Fetch team names
-  const { data: teamsData, error: teamsError } = await admin
-    .from("teams")
-    .select("id, name")
-    .in("id", teamIds);
-
-  if (teamsError) throw teamsError;
-
-  const teamMap = new Map(
-    ((teamsData ?? []) as { id: string; name: string }[]).map((t) => [t.id, t.name])
-  );
-
-  return shares.map((s) => ({
-    teamId: s.team_id,
-    teamName: teamMap.get(s.team_id) ?? "",
-  }));
-}
-
-// ---------------------------------------------------------------------------
-// getSharedEndpointsForUser
-// ---------------------------------------------------------------------------
 
 export async function getSharedEndpointsForUser(userId: string): Promise<SharedEndpoint[]> {
   const admin = createAdminClient();
@@ -387,7 +271,7 @@ export async function getSharedEndpointsForUser(userId: string): Promise<SharedE
       url: webhookUrl(ep.slug),
       mockResponse: normalizeMockResponse(ep.mock_response),
       isEphemeral: ep.is_ephemeral,
-      createdAt: parseMillis(ep.created_at),
+      createdAt: parseMillisOrNow(ep.created_at),
       fromTeam: team,
       fromTeams: [team],
       ownerId: ep.user_id ?? "",
@@ -402,16 +286,12 @@ export async function getSharedEndpointsForUser(userId: string): Promise<SharedE
       deleteAfterDelivery: ep.delete_after_delivery === true,
       agentRepo: ep.agent_repo ?? null,
       turnedOff: ep.disabled_at !== null,
-      turnedOffAt: ep.disabled_at ? parseMillis(ep.disabled_at) : null,
+      turnedOffAt: ep.disabled_at ? parseMillisOrNow(ep.disabled_at) : null,
     });
   }
 
   return [...byEndpoint.values()];
 }
-
-// ---------------------------------------------------------------------------
-// listTeamEndpoints
-// ---------------------------------------------------------------------------
 
 /**
  * Every endpoint shared with one team, oldest share first. Any member may
@@ -426,15 +306,7 @@ export async function listTeamEndpoints(
   if (!isUuid(teamId)) return null;
   const admin = createAdminClient();
 
-  const { data: membership, error: memberError } = await admin
-    .from("team_members")
-    .select("id")
-    .eq("team_id", teamId)
-    .eq("user_id", userId)
-    .maybeSingle();
-
-  if (memberError) throw memberError;
-  if (!membership) return null;
+  if (!(await teamRole(teamId, userId))) return null;
 
   type ShareRow = Omit<TeamEndpointRow, "id"> & {
     endpoints: {
@@ -477,19 +349,15 @@ export async function listTeamEndpoints(
       ownerName: owner?.name ?? null,
       ownerEmail: owner?.email ?? "",
       sharedBy: share.shared_by,
-      sharedAt: parseMillis(share.shared_at),
+      sharedAt: parseMillisOrNow(share.shared_at),
       requestCount: ep.request_count ?? 0,
       turnedOff: !!ep.disabled_at,
-      turnedOffAt: ep.disabled_at ? parseMillis(ep.disabled_at) : null,
+      turnedOffAt: ep.disabled_at ? parseMillisOrNow(ep.disabled_at) : null,
     });
   }
 
   return result;
 }
-
-// ---------------------------------------------------------------------------
-// resolveEndpointAccess
-// ---------------------------------------------------------------------------
 
 /** What a route answers when asked to send from an endpoint staff turned off. */
 export { TURNED_OFF_ERROR } from "@/lib/turned-off";
@@ -573,9 +441,14 @@ export async function resolveEndpointAccess(
   if (shareAccessError) throw shareAccessError;
   if (!shareAccess || shareAccess.length === 0) return null;
 
-  const shareTeamIds = [...new Set(shareAccess.map((s) => s.team_id))];
-  const activeShareTeamIds = await filterActiveTeamIds(shareTeamIds, 1);
-  if (activeShareTeamIds.length === 0) return null;
+  const { data: activeTeam, error: activeTeamError } = await admin
+    .from("teams")
+    .select("id")
+    .in("id", [...new Set(shareAccess.map((s) => s.team_id))])
+    .not("subscription_status", "is", null)
+    .limit(1);
+  if (activeTeamError) throw activeTeamError;
+  if (!activeTeam?.length) return null;
 
   return {
     endpointId: endpoint.id,
@@ -586,10 +459,6 @@ export async function resolveEndpointAccess(
     verifiesSignatures: Boolean(endpoint.signing_provider),
   };
 }
-
-// ---------------------------------------------------------------------------
-// getShareMetadataForOwnedEndpoints
-// ---------------------------------------------------------------------------
 
 export async function getShareMetadataForOwnedEndpoints(
   userId: string

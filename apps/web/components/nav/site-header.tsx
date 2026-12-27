@@ -24,8 +24,6 @@ import { Popover } from "@/components/ui/popover";
 interface NavLink {
   href: string;
   label: string;
-  /** On the other site: marked with an arrow and named for screen readers. */
-  external?: boolean;
   /** Left out of the desktop nav below lg, where the row runs out of room (the footer keeps it). */
   wideOnly?: boolean;
   /** Marked as the current page anywhere under this path, not only at `href`. */
@@ -219,12 +217,6 @@ export function SiteHeader({
                   )}
                 >
                   {link.label}
-                  {link.external && (
-                    <>
-                      <ArrowUpRight aria-hidden className="inline h-3.5 w-3.5 ml-0.5 -mt-0.5" />
-                      <span className="sr-only"> (on webhooks.cc)</span>
-                    </>
-                  )}
                 </Link>
               ))}
               {/* The repository, on the public pages only. */}
@@ -291,18 +283,6 @@ export function SiteHeader({
                         onClick={() => setOpen(false)}
                       >
                         {link.label}
-                        {link.external && (
-                          <>
-                            <ArrowUpRight
-                              aria-hidden
-                              className="inline h-3.5 w-3.5 ml-0.5 -mt-0.5"
-                            />
-                            <span className="text-sm font-normal text-muted-foreground">
-                              {" "}
-                              on webhooks.cc
-                            </span>
-                          </>
-                        )}
                       </Link>
                     ))}
                     {!appLinks && (

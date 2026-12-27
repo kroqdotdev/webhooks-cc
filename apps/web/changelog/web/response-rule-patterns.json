@@ -1,0 +1,9 @@
+{
+  "title": "Limits on rule patterns",
+  "items": [
+    "An endpoint can have at most 50 patterns, globs and regular expressions together, in all its rules, switched-off rules included. Rules saved earlier stay saved. On an endpoint with more than 50, the conditions past the first 50 never match, and saving asks you to use fewer.",
+    "`\\w`, `\\d`, `\\s` and `\\b` now mean ASCII on the endpoint, as in RE2 and as the dashboard preview already did. Before, the endpoint read them as Unicode, so a pattern such as `^\\w{1,30}$` matched in the preview but never on the endpoint. For letters of any language, use `\\p{L}`.",
+    "A class of many characters, such as `\\p{L}`, can appear only a few times in one pattern, and a count counts each repeat: `\\p{L}{5}` is refused, `\\p{L}+` is accepted. A few rare spellings are refused with a message saying what to write instead, such as `\\{` for a literal `{`. Rules saved earlier stay saved. One with such a spelling is refused the next time the rules are saved, and one with such a count may never match.",
+    "The patterns of all rules together have a limit on classes such as `\\p{L}` and wide ranges used with `(?i)`, and the time spent searching one request is limited. A condition that is not finished in time does not match. When the patterns take longer on a request, it is stored first and the sender waits up to 10 seconds. If the search is not done by then, the sender gets a plain `200` with the body `OK`. When too many requests are already waiting to be searched, the sender gets that same plain `200` at once, without the wait, and the request is stored in both cases."
+  ]
+}

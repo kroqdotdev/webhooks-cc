@@ -26,14 +26,10 @@
  * from the suite's documents, since the issuer's https host does not exist.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import * as jose from "jose";
-import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { getLastMessageForEmail } from "@/lib/email/dev-transport";
-import { hashApiKey } from "@/lib/supabase/api-keys";
 import {
-  adminClient,
   APP,
   bearer,
   cleanupRegistrations,
@@ -44,6 +40,9 @@ import {
   registerAnonymous,
   type AgentRoutes,
 } from "./agent-helpers";
+import { psqlSession } from "./helpers/psql";
+import { adminClient } from "./helpers/clients";
+import { createApiKey, createTestAccount, signIn } from "./helpers/accounts";
 
 const PREFIX = "https://identity.idjag-test.local/issuers/";
 configureAgentEnv({ AGENT_IDJAG_ORG_ISSUER_PREFIXES: PREFIX });
@@ -68,7 +67,6 @@ const admin = adminClient();
 const RUN = Date.now();
 const ISS = `${PREFIX}org-${RUN}`;
 const CLIENT = "https://client.idjag-test.local/oauth/client.json";
-const PASSWORD = "TestPassword123!";
 const OWNER_EMAIL = `idjag-owner-${RUN}@webhooks-test.local`;
 const MEMBER_EMAIL = `idjag-member-${RUN}@webhooks-test.local`;
 const OUTSIDER_EMAIL = `idjag-outsider-${RUN}@webhooks-test.local`;
@@ -106,22 +104,8 @@ const registrations = new Set<string>();
 const jtis = new Set<string>();
 
 async function makeUser(email: string): Promise<{ id: string; session: string }> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email,
-    password: PASSWORD,
-    email_confirm: true,
-  });
-  if (error) throw error;
-  userIds.push(data.user!.id);
-  const anon = createClient(process.env.SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-  const { data: signIn, error: signInError } = await anon.auth.signInWithPassword({
-    email,
-    password: PASSWORD,
-  });
-  if (signInError) throw signInError;
-  return { id: data.user!.id, session: signIn.session!.access_token };
+  const userId = await createTestAccount(email, { track: userIds });
+  return { id: userId, session: await signIn(email) };
 }
 
 async function mint(
@@ -787,14 +771,7 @@ describe("team ID-JAG issuers", () => {
     });
 
     it("lists the issuers for a member's API key, and never adds or connects with one", async () => {
-      const apiKey = `whcc_${randomBytes(24).toString("hex")}`;
-      const { error } = await admin.from("api_keys").insert({
-        user_id: memberId,
-        key_hash: hashApiKey(apiKey),
-        key_prefix: apiKey.slice(0, 12),
-        name: "ID-JAG list test",
-      });
-      if (error) throw error;
+      const { raw: apiKey } = await createApiKey(memberId, "ID-JAG list test");
       try {
         const listed = await listAs(apiKey);
         expect(listed.status).toBe(200);
@@ -812,13 +789,7 @@ describe("team ID-JAG issuers", () => {
           .select("id")
           .eq("email", OUTSIDER_EMAIL)
           .single();
-        const otherKey = `whcc_${randomBytes(24).toString("hex")}`;
-        await admin.from("api_keys").insert({
-          user_id: outsider!.id,
-          key_hash: hashApiKey(otherKey),
-          key_prefix: otherKey.slice(0, 12),
-          name: "ID-JAG list test",
-        });
+        const { raw: otherKey } = await createApiKey(outsider!.id, "ID-JAG list test");
         expect((await listAs(otherKey)).status).toBe(404);
       } finally {
         await admin.from("api_keys").delete().eq("name", "ID-JAG list test");
@@ -894,26 +865,13 @@ select 'locked';
 select pg_sleep(1.5);
 delete from auth.users where id = '${leaving.id}';
 commit;`;
-      const psql = spawn("psql", [process.env.SUPABASE_DB_URL!, "-At", "-v", "ON_ERROR_STOP=1"], {
-        stdio: ["pipe", "pipe", "pipe"],
-      });
-      let output = "";
-      let errors = "";
-      psql.stderr.on("data", (chunk: Buffer) => (errors += chunk.toString()));
-      const locked = new Promise<void>((resolve) => {
-        psql.stdout.on("data", (chunk: Buffer) => {
-          output += chunk.toString();
-          if (output.includes("locked")) resolve();
-        });
-      });
-      const done = new Promise<number>((resolve) => psql.on("close", resolve));
-      psql.stdin.end(sql);
-      await locked;
+      const { marked, done } = psqlSession(sql, "locked");
+      await marked;
 
       // The window's bind path: waits for the deletion, then finds no member.
       const res = await present(await mint(`leaving-${RUN}`, email));
-      expect(await done).toBe(0);
-      expect(errors).not.toContain("deadlock");
+      // A deadlock would end psql with another code (ON_ERROR_STOP).
+      expect((await done).code).toBe(0);
       expect(res.status).toBe(400);
       expect((await res.json()).error).toBe("access_denied");
       const { data: rows } = await admin
@@ -1115,19 +1073,8 @@ select public.link_team_idjag_identity('${ISS2}', '${sub}', '${MEMBER2_EMAIL}', 
   'race-client', '${hash()}', '${hash()}', '${hash()}', 3600, 600, 5, 3, 25)->>'status';
 select pg_sleep(2);
 commit;`;
-      const psql = spawn("psql", [process.env.SUPABASE_DB_URL!, "-At", "-v", "ON_ERROR_STOP=1"], {
-        stdio: ["pipe", "pipe", "pipe"],
-      });
-      let output = "";
-      const linked = new Promise<void>((resolve) => {
-        psql.stdout.on("data", (chunk: Buffer) => {
-          output += chunk.toString();
-          if (output.includes("pending")) resolve();
-        });
-      });
-      const done = new Promise<number>((resolve) => psql.on("close", resolve));
-      psql.stdin.end(sql);
-      await linked;
+      const { marked, done } = psqlSession(sql, "pending");
+      await marked;
 
       // The member leaves now: the delete waits for the link's transaction,
       // and its trigger then sees the pending registration.
@@ -1139,34 +1086,11 @@ commit;`;
         .eq("user_id", member2Id);
       if (leaveError) throw leaveError;
       expect(Date.now() - started).toBeGreaterThan(1000);
-      expect(await done).toBe(0);
+      expect((await done).code).toBe(0);
 
       const row = await registrationOf(sub);
       expect(row.revoked_at).not.toBeNull();
     });
-
-    /**
-     * Runs SQL in psql inside a transaction it holds open. Resolves once
-     * `marker` prints, with `done` for psql's exit (wrapped, since an async
-     * function returning a promise would wait for it).
-     */
-    async function holdOpen(sql: string, marker: string): Promise<{ done: Promise<number> }> {
-      const psql = spawn("psql", [process.env.SUPABASE_DB_URL!, "-At", "-v", "ON_ERROR_STOP=1"], {
-        stdio: ["pipe", "pipe", "pipe"],
-      });
-      let output = "";
-      const reached = new Promise<void>((resolve, reject) => {
-        psql.stdout.on("data", (chunk: Buffer) => {
-          output += chunk.toString();
-          if (output.includes(marker)) resolve();
-        });
-        psql.on("close", (code) => reject(new Error(`psql ended (${code}) before "${marker}"`)));
-      });
-      const done = new Promise<number>((resolve) => psql.on("close", resolve));
-      psql.stdin.end(sql);
-      await reached;
-      return { done };
-    }
 
     async function joinBoth() {
       for (const team of [teamA, teamB]) {
@@ -1186,13 +1110,14 @@ commit;`;
       const token = await bind(teamA, trustA, sub);
 
       // The owner removes team B's trust row in a transaction held open.
-      const { done } = await holdOpen(
+      const { marked, done } = psqlSession(
         `begin;
 select public.remove_team_idjag_issuer('${teamB}', '${ownerId}', '${trustB}')->>'status';
 select pg_sleep(2);
 commit;`,
         "ok"
       );
+      await marked;
       // The member leaves team A meanwhile. Its move to team B waits for the
       // removal and then finds the row gone: revoked, where it used to fail
       // with a foreign key violation.
@@ -1204,7 +1129,7 @@ commit;`,
         .eq("user_id", member2Id);
       expect(error).toBeNull();
       expect(Date.now() - started).toBeGreaterThan(1000);
-      expect(await done).toBe(0);
+      expect((await done).code).toBe(0);
 
       expect((await registrationOf(sub)).revoked_at).not.toBeNull();
       expect(await tokenWorks(token)).toBe(false);
@@ -1220,7 +1145,7 @@ commit;`,
       const token = await bind(teamA, trustA, sub);
 
       // The member leaves team B in a transaction held open.
-      const { done } = await holdOpen(
+      const { marked, done } = psqlSession(
         `begin;
 delete from public.team_members where team_id = '${teamB}' and user_id = '${member2Id}';
 select 'left';
@@ -1228,6 +1153,7 @@ select pg_sleep(2);
 commit;`,
         "left"
       );
+      await marked;
       // And team A now: its trigger waits for team B's leave instead of
       // moving the delegation onto a membership that is going away.
       const started = Date.now();
@@ -1238,7 +1164,7 @@ commit;`,
         .eq("user_id", member2Id);
       expect(error).toBeNull();
       expect(Date.now() - started).toBeGreaterThan(1000);
-      expect(await done).toBe(0);
+      expect((await done).code).toBe(0);
 
       const row = await registrationOf(sub);
       expect(row.revoked_at).not.toBeNull();
@@ -1262,7 +1188,7 @@ commit;`,
       // databases. A trigger whose name sorts before them forces the order
       // that used to move the delegation: the member's row goes first, with
       // the team row already gone and its trust row still there.
-      const { done } = await holdOpen(
+      const { marked, done } = psqlSession(
         `begin;
 -- Taken first, not on top of the weaker one that creating the trigger takes:
 -- that upgrade deadlocks with the teams other suites are making.
@@ -1284,7 +1210,8 @@ commit;
 select 'deleted';`,
         "deleted"
       );
-      expect(await done).toBe(0);
+      await marked;
+      expect((await done).code).toBe(0);
       const { data: gone } = await admin.from("teams").select("id").eq("id", teamA);
       expect(gone).toEqual([]);
 

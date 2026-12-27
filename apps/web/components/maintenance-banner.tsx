@@ -1,11 +1,4 @@
-import { BANNER_HEIGHT } from "@/lib/announcements";
-
-export function isMaintenanceBannerEnabled(): boolean {
-  return (
-    process.env.NEXT_PUBLIC_MAINTENANCE_BANNER_ENABLED === "true" &&
-    !!process.env.NEXT_PUBLIC_MAINTENANCE_BANNER_TEXT
-  );
-}
+import { BANNER_HEIGHT, isMaintenanceBannerEnabled } from "@/lib/announcements";
 
 export function MaintenanceBanner() {
   if (!isMaintenanceBannerEnabled()) return null;

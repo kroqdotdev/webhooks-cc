@@ -14,9 +14,7 @@ module.exports = {
   operation: {
     perform: async (z) => {
       const response = await z.request({ url: `${baseUrl()}/api/endpoints` });
-      const data = response.data;
-      const list = Array.isArray(data) ? data : (data && (data.owned || data.endpoints)) || [];
-      return list.map((endpoint) => ({
+      return response.data.owned.map((endpoint) => ({
         id: endpoint.slug,
         slug: endpoint.slug,
         name: endpoint.name || endpoint.slug,

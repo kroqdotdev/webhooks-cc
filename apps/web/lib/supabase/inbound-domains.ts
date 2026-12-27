@@ -1,6 +1,7 @@
 import { Resolver } from "node:dns/promises";
 import { createAdminClient } from "./admin";
 import { getTeamForOwner } from "./team-billing";
+import { startLoop } from "@/lib/background-loop";
 import { reportError } from "@/lib/observability";
 import { mailhooksOrigin, webhooksOrigin } from "@/lib/site";
 
@@ -166,6 +167,24 @@ export const systemResolver: DomainResolver = {
     }
   },
 };
+
+/**
+ * Whether a domain's CNAME record points at this host. People look once
+ * before they add the record, and a resolver remembers that there was none
+ * for up to an hour, so 1.1.1.1 is asked to forget it. A lookup that failed
+ * is a no as well: the asker looks again.
+ */
+export async function cnamePointsAt(domain: string, target: string): Promise<boolean> {
+  const hosts = await resolver()
+    .resolveCname(domain)
+    .catch(() => []);
+  if (hosts.some((host) => host.toLowerCase().replace(/\.$/, "") === target)) return true;
+  await fetch(`https://1.1.1.1/api/v1/purge?domain=${domain}&type=CNAME`, {
+    method: "POST",
+    signal: AbortSignal.timeout(3000),
+  }).catch(() => {});
+  return false;
+}
 
 /** Which of the two records are in place. */
 export async function checkRecords(
@@ -731,12 +750,12 @@ export async function recheckDomains(
     } catch (updateError) {
       // Restoring collides with another account that verified it meanwhile,
       // or an account signed up at the domain meanwhile: it stays lapsed,
-      // checked again in a week.
+      // checked again in a week. One removed during its check is skipped.
       if (
         !isUniqueViolation(updateError) &&
         !(
           updateError instanceof DomainError &&
-          (updateError.code === "has_accounts" || updateError.code === "busy")
+          ["has_accounts", "busy", "not_found"].includes(updateError.code)
         )
       ) {
         throw updateError;
@@ -754,19 +773,11 @@ export async function recheckDomains(
   return { checked: rows.length, lapsed, restored };
 }
 
-const globalForChecker = globalThis as unknown as {
-  __domainChecker?: ReturnType<typeof setInterval>;
-};
-
 /** Runs recheckDomains every hour (each domain is due once a day). */
 export function startDomainChecker(): void {
-  if (globalForChecker.__domainChecker) return;
-  let running = false;
-  const tick = async () => {
-    // A long run (many slow nameservers) never overlaps the next hour's, which
-    // would check the same rows twice and count one failure as two.
-    if (running) return;
-    running = true;
+  // A long run (many slow nameservers) must never overlap the next hour's, which
+  // would check the same rows twice and count one failure as two; startLoop skips it.
+  startLoop("domain-checker", 60 * 60 * 1000, async () => {
     try {
       // Every domain due this hour, a batch at a time (bounded per tick).
       const result = { checked: 0, lapsed: 0, restored: 0 };
@@ -784,12 +795,8 @@ export function startDomainChecker(): void {
       }
     } catch (error) {
       reportError("[domains] recheck failed", error);
-    } finally {
-      running = false;
     }
-  };
-  globalForChecker.__domainChecker = setInterval(() => void tick(), 60 * 60 * 1000);
-  void tick();
+  });
 }
 
 /** Whether an email address is at a domain that receives mail here (not to become an account email). */

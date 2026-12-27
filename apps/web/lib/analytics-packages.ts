@@ -1,3 +1,4 @@
+import { addDays } from "@/lib/ops/metrics";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 /**
@@ -148,10 +149,6 @@ export async function cliDownloadsTotal(fetchImpl: Fetch): Promise<number> {
     if (releases.length < 100) return total;
   }
   return total;
-}
-
-function addDays(day: string, days: number): string {
-  return new Date(Date.parse(`${day}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 }
 
 /**

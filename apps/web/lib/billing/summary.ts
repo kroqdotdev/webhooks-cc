@@ -13,9 +13,6 @@ import type { Team } from "@/lib/supabase/teams-types";
  * plan and its subscription, the add-ons (extra requests, parsed pages and
  * domains) and, for every team the account belongs to, the team's
  * subscription and add-ons. Reads only our own tables, never Polar.
- *
- * Changing any of it (a plan, seats, add-ons) still takes a browser session:
- * payments stay with a person.
  */
 export interface BillingSummary {
   plan: "free" | "pro" | "business";

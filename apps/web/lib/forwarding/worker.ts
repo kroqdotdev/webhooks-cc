@@ -8,7 +8,11 @@ import {
 } from "@webhooks-cc/sdk/email";
 import { emailFieldValues, storedEmailFields } from "@/lib/email-fields";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { withDeadline, withSupabaseCallTimeout } from "@/lib/supabase/call-timeout";
+import {
+  withDeadline,
+  withSupabaseCallTimeout,
+  withSupabaseDeadline,
+} from "@/lib/supabase/call-timeout";
 import type { Database } from "@/lib/supabase/database";
 import { getRequestsByIds, getRequestsInPieces, type RequestRecord } from "@/lib/supabase/requests";
 import {
@@ -35,6 +39,7 @@ import {
 } from "./chat";
 import { retryDelaySeconds } from "./schedule";
 import { sendOptions } from "./config";
+import { targetOfUrl } from "./display";
 import { resolveFormat, type ForwardFormat } from "./format";
 import { Places } from "./places";
 import { inQueueOrder } from "./queue-order";
@@ -64,7 +69,7 @@ import {
   GoogleError,
   googleConfig,
 } from "@/lib/integrations/google";
-import { googleRefreshTokenById } from "@/lib/supabase/google-connections";
+import { googleRefreshToken } from "@/lib/supabase/google-connections";
 import { dropUrl, storedFileDropConfig, type FileDropConfig } from "@/lib/drops/config";
 import { DropError, dropsOffered } from "@/lib/drops/connect";
 import {
@@ -201,7 +206,7 @@ const MAX_DROP_FILE_BYTES = 50 * 1024 * 1024;
 const MAX_SHEETS_APPEND_CHARS = 10 * 1024 * 1024;
 /** The same as JSON: room for that much text in any language (three bytes a character). */
 const MAX_SHEETS_APPEND_BYTES = 32 * 1024 * 1024;
-/** The notify proxy's cap (infra/notify-proxy); a larger body could never be delivered. */
+/** The notify proxy's cap (infra/notify-proxy); a larger body, a filled-in template too, could never be delivered. */
 const MAX_FORWARD_BYTES = 10 * 1024 * 1024;
 /**
  * Chat webhooks take about one message a second (Slack) or a few every two
@@ -247,7 +252,7 @@ interface Found {
 }
 
 /** The forwarded body and its signed headers for one email (the signed JSON format). */
-export function forwardRequest(
+function forwardRequest(
   request: RequestRecord,
   endpoint: { slug: string; name: string | null },
   secret: string,
@@ -266,7 +271,7 @@ export function forwardRequest(
 }
 
 /** A captured HTTP request as signed JSON (request-json.ts). */
-export function forwardRequestJson(
+function forwardRequestJson(
   request: RequestRecord,
   endpoint: { slug: string; name: string | null },
   secret: string
@@ -313,16 +318,13 @@ export interface DeliveryFacts {
 
 const NO_FACTS: DeliveryFacts = { format: null, target: null, sent: null };
 
-/** Host and path of where a delivery goes, never the query or credentials. */
-export function deliveryTarget(url: string, format: ForwardFormat): string | null {
-  try {
-    const parsed = new URL(url);
-    if (format === "chat" || isSlackUrl(url) || isDiscordUrl(url)) return parsed.host;
-    return `${parsed.host}${parsed.pathname === "/" ? "" : parsed.pathname}`;
-  } catch {
-    return null;
-  }
-}
+/** The outcome of a delivery that was not sent, and why. */
+const notSent = (error: string): SendResult => ({
+  status: null,
+  durationMs: 0,
+  excerpt: null,
+  error,
+});
 
 /**
  * An outcome that is not recorded leaves its delivery leased for a minute and
@@ -352,6 +354,12 @@ async function record(
   facts: DeliveryFacts = NO_FACTS
 ): Promise<void> {
   const delivered = isDelivered(result);
+  if (!delivered) {
+    // First: a try that is not recorded is sent again, and needs the slot too.
+    await returnSlot(claim).catch((error: unknown) =>
+      reportError("[forwarding] could not free a throttle slot", error)
+    );
+  }
   const error = storable(
     result.error ?? (delivered ? null : `The URL answered ${result.status ?? "nothing"}.`)
   );
@@ -391,7 +399,7 @@ async function record(
 }
 
 /** A chat message for one captured request (format.ts picks this for Slack and Discord). */
-export function chatForward(
+function chatForward(
   request: RequestRecord,
   slug: string,
   url: string,
@@ -422,7 +430,7 @@ export function chatForward(
 
 export interface OutgoingSettings {
   url: string;
-  /** endpoints.forward_format: null picks from the URL. */
+  /** The destination's format; null picks from the URL. */
   format: string | null;
   appendPath: boolean;
   slug: string;
@@ -431,7 +439,7 @@ export interface OutgoingSettings {
   ownerHeaders: [string, string][];
   attempt: number;
   secret: string;
-  /** endpoints.forward_sent_field: the body field with the sender's time. */
+  /** The body field with the sender's time. */
   sentField?: string | null;
   /** The destination's JSON body template (format "template"). */
   bodyTemplate?: Json | null;
@@ -448,16 +456,13 @@ export interface OutgoingSettings {
 const hmacSha256Hex = (key: string, message: string) =>
   createHmac("sha256", key).update(message).digest("hex");
 
-/** The most a template may produce; the notify proxy refuses larger bodies. */
-const MAX_TEMPLATE_BYTES = 10 * 1024 * 1024;
-
 /** A template whose filters read as much as they may (`templateWork()`). */
 function logTemplateStopped(format: string) {
   console.warn(`[forwarding] a template stopped at its work limit format=${format}`);
 }
 
 /** The sender's own time for a request, as the dashboard reads it too (timing.ts). */
-export function requestSenderTime(
+function requestSenderTime(
   request: RequestRecord,
   sentField: string | null | undefined
 ): SenderTime | null {
@@ -485,7 +490,7 @@ export async function outgoingFor(
   const format = resolveFormat(request.kind, settings.format, settings.url);
   const facts: DeliveryFacts = {
     format,
-    target: deliveryTarget(settings.url, format),
+    target: targetOfUrl(settings.url, format),
     sent: requestSenderTime(request, settings.sentField),
   };
   const endpoint = { slug: settings.slug, name: settings.name };
@@ -493,6 +498,16 @@ export async function outgoingFor(
     settings.fieldValues === undefined
       ? await emailFieldValues(request, settings.emailFields ?? [])
       : settings.fieldValues;
+  // The owner's headers last, after the signed ones; they never touch webhook-*.
+  const signed = (headers: Record<string, string>, body: string | Buffer) => ({
+    outgoing: jsonForward(
+      settings.url,
+      { ...headers, ...Object.fromEntries(settings.ownerHeaders) },
+      body,
+      { ownerHeaders: settings.ownerHeaders.length > 0 }
+    ),
+    facts,
+  });
   if (isInboundEmailFormat(format)) {
     if (request.kind !== "email" || !request.email) {
       return { reason: "The email could not be read.", facts };
@@ -511,17 +526,8 @@ export async function outgoingFor(
     const body = Buffer.from(payload.body.buffer, payload.body.byteOffset, payload.body.byteLength);
     // Signed like the JSON format too (over the exact bytes), so a handler
     // can check it came from here.
-    const headers: Record<string, string> = {
-      ...forwardHeaders(settings.secret, request.id, body),
-      "content-type": payload.contentType,
-    };
-    for (const [name, value] of settings.ownerHeaders) headers[name] = value;
-    return {
-      outgoing: jsonForward(settings.url, headers, body, {
-        ownerHeaders: settings.ownerHeaders.length > 0,
-      }),
-      facts,
-    };
+    const headers = forwardHeaders(settings.secret, request.id, body);
+    return signed({ ...headers, "content-type": payload.contentType }, body);
   }
   if (format === "chat") {
     if (settings.messageTemplate) {
@@ -552,13 +558,12 @@ export async function outgoingFor(
     }
     return { outgoing: chatForward(request, settings.slug, settings.url, facts.sent), facts };
   }
-  const hasOwnerHeaders = settings.ownerHeaders.length > 0;
   if (format === "template") {
     if (settings.bodyTemplate === undefined || settings.bodyTemplate === null) {
       return { reason: "The destination has no template.", facts };
     }
     let body: string;
-    const work = templateWork(MAX_TEMPLATE_BYTES);
+    const work = templateWork(MAX_FORWARD_BYTES);
     try {
       const context = templateContextFor(request, endpoint, {
         includeExtracts: settings.showEmailExtracts,
@@ -567,7 +572,7 @@ export async function outgoingFor(
       });
       const filled = await inTurns(
         renderJsonTemplateSteps(settings.bodyTemplate, context, {
-          maxBytes: MAX_TEMPLATE_BYTES,
+          maxBytes: MAX_FORWARD_BYTES,
           work,
         })
       );
@@ -587,12 +592,7 @@ export async function outgoingFor(
         facts,
       };
     }
-    const headers = { ...forwardHeaders(settings.secret, request.id, body) };
-    for (const [name, value] of settings.ownerHeaders) headers[name] = value;
-    return {
-      outgoing: jsonForward(settings.url, headers, body, { ownerHeaders: hasOwnerHeaders }),
-      facts,
-    };
+    return signed(forwardHeaders(settings.secret, request.id, body), body);
   }
   if (format === "json") {
     const prepared =
@@ -600,15 +600,7 @@ export async function outgoingFor(
         ? forwardRequest(request, endpoint, settings.secret, settings.showEmailExtracts, fields)
         : forwardRequestJson(request, endpoint, settings.secret);
     if (!prepared) return { reason: "The email could not be read.", facts };
-    const headers = { ...prepared.headers };
-    // After the signed headers; the owner's never touch webhook-*.
-    for (const [name, value] of settings.ownerHeaders) headers[name] = value;
-    return {
-      outgoing: jsonForward(settings.url, headers, prepared.body, {
-        ownerHeaders: hasOwnerHeaders,
-      }),
-      facts,
-    };
+    return signed(prepared.headers, prepared.body);
   }
   try {
     const outgoing = buildRelay(request, {
@@ -621,7 +613,7 @@ export async function outgoingFor(
     });
     return {
       outgoing,
-      facts: { ...facts, target: deliveryTarget(outgoing.url, format) },
+      facts: { ...facts, target: targetOfUrl(outgoing.url, format) },
     };
   } catch (error) {
     // A captured path that would leave the owner's path (relay.ts): never sent.
@@ -810,18 +802,28 @@ async function takeSlot(claim: Claim): Promise<boolean> {
 }
 
 /**
- * Frees the slot takeSlot() took, if it did, for a delivery that goes out from
- * another claim: it would find its own slot used and be skipped. Once the
- * throttle's time has passed the slot is free again by itself.
+ * Frees the slot takeSlot() took, if it did, for a delivery that failed or goes
+ * out from another claim: it would find its own slot used and be skipped. Once
+ * the throttle's time has passed the slot is free again by itself.
  */
 async function returnSlot(claim: Partial<Claim>): Promise<void> {
-  if (claim.slotUntil === undefined || Date.now() >= claim.slotUntil) return;
-  const { error } = await createAdminClient()
-    .from("endpoint_destinations")
-    .update({ last_queued_at: null })
-    .eq("id", claim.destination_id!);
-  if (error) throw error;
-  claim.slotUntil = undefined;
+  const taken = () => claim.slotUntil !== undefined && Date.now() < claim.slotUntil;
+  // A batch renews no lease meanwhile, and its outcomes wait for this.
+  await withSupabaseDeadline(RECORD_TIMEOUT_MS, async () => {
+    for (let tries = 1; taken(); tries++) {
+      const { error, status } = await createAdminClient()
+        .from("endpoint_destinations")
+        .update({ last_queued_at: null })
+        .eq("id", claim.destination_id!);
+      if (!error) {
+        claim.slotUntil = undefined;
+        return;
+      }
+      const failure = withStatus(error, status);
+      if (tries === RECORD_TRIES || !isTransientDbError(failure)) throw failure;
+      await new Promise((resolve) => setTimeout(resolve, tries * 500));
+    }
+  });
 }
 
 function hasConditions(filter: Json | null): boolean {
@@ -835,7 +837,7 @@ function hasConditions(filter: Json | null): boolean {
  * sent: after an outage, or while chat spacing holds it, a burst of stale
  * heads-ups says nothing the first did not.
  */
-export const HEADS_UP_MAX_LATE_MS = 60_000;
+const HEADS_UP_MAX_LATE_MS = 60_000;
 
 export function isStaleHeadsUp(
   claim: Pick<Claim, "throttle_seconds" | "forward_retry_seconds" | "queued_at" | "bypass_filter">,
@@ -931,8 +933,7 @@ async function admitted(claim: Claim, request: RequestRecord, place: Place): Pro
         delivery: claim.delivery_id,
       });
       if (claimedAgain(claim, error)) return null;
-      const result = { status: null, durationMs: 0, excerpt: null, error: "The delivery failed." };
-      await record(claim, result, true);
+      await record(claim, notSent("The delivery failed."), true);
       return null;
     } finally {
       claim.waiting = false;
@@ -1083,7 +1084,7 @@ async function deliverSheets(claim: Claim, request: RequestRecord): Promise<void
   const config = storedSheetsConfig(claim.destination_config);
   const google = googleConfig();
   const fail = (target: Claim, error: string, retry: boolean) =>
-    record(target, { status: null, durationMs: 0, excerpt: null, error }, retry, {
+    record(target, notSent(error), retry, {
       ...NO_FACTS,
       format: "sheets",
       target: "Google Sheets",
@@ -1159,6 +1160,8 @@ async function deliverSheets(claim: Claim, request: RequestRecord): Promise<void
 
   const sendStarted = performance.now();
   const facts: DeliveryFacts = { ...NO_FACTS, format: "sheets", target: "Google Sheets" };
+  let status: number | null = 200;
+  let problem: string | null = null;
   try {
     const { data: owner, error: ownerError } = await createAdminClient()
       .from("endpoints")
@@ -1168,50 +1171,43 @@ async function deliverSheets(claim: Claim, request: RequestRecord): Promise<void
     if (ownerError) throw ownerError;
     // Only the endpoint owner's own Google account writes its rows.
     const refreshToken = owner?.user_id
-      ? await googleRefreshTokenById(config.connectionId, owner.user_id)
+      ? await googleRefreshToken(owner.user_id, config.connectionId)
       : null;
-    if (!refreshToken) {
-      for (const item of batch) {
-        await fail(item.claim, "The Google account was disconnected. Connect it again.", true);
+    if (refreshToken) {
+      const token = await googleAccessToken(google, refreshToken);
+      const rows = batch.flatMap((item) => item.rows);
+      const body = rows.length > 0 ? await appendBody(rows) : null;
+      // An append that the process does not live to record would be made again.
+      if (stop.signal.aborted) {
+        await Promise.all(batch.map((item) => release(item.claim, 0)));
+        return;
       }
-      return;
-    }
-    const token = await googleAccessToken(google, refreshToken);
-    const rows = batch.flatMap((item) => item.rows);
-    const body = rows.length > 0 ? await appendBody(rows) : null;
-    // An append that the process does not live to record would be made again.
-    if (stop.signal.aborted) {
-      await Promise.all(batch.map((item) => release(item.claim, 0)));
-      return;
-    }
-    if (body) await appendRows(token, config.spreadsheetId, config.sheet, body);
-    const durationMs = Math.round(performance.now() - sendStarted);
-    for (const item of batch) {
-      await record(
-        item.claim,
-        {
-          status: 200,
-          durationMs,
-          excerpt: `${item.rows.length} row${item.rows.length === 1 ? "" : "s"} added`,
-          error: null,
-        },
-        true,
-        facts
-      );
+      if (body) await appendRows(token, config.spreadsheetId, config.sheet, body);
+    } else {
+      status = null;
+      problem = "The Google account was disconnected. Connect it again.";
     }
   } catch (sendError) {
-    const message =
+    problem =
       sendError instanceof GoogleError
         ? sendError.reconnect
           ? "Google no longer accepts this connection. Connect the account again."
           : `Google Sheets: ${sendError.message}`
         : "Google Sheets could not be reached.";
-    const status = sendError instanceof GoogleError ? sendError.status : null;
-    const durationMs = Math.round(performance.now() - sendStarted);
-    for (const item of batch) {
-      await record(item.claim, { status, durationMs, excerpt: null, error: message }, true, facts);
-    }
+    status = sendError instanceof GoogleError ? sendError.status : null;
   }
+  // Outside the try, and each on its own: an outcome that cannot be recorded
+  // must not turn rows that were added into failures, which adds them again.
+  // One after the other: a failure's next try counts from when it is recorded,
+  // and the rows must come due in the order they were captured.
+  const durationMs = Math.round(performance.now() - sendStarted);
+  let lost: unknown;
+  for (const { claim: target, rows } of batch) {
+    const added = `${rows.length} row${rows.length === 1 ? "" : "s"} added`;
+    const result = { status, durationMs, excerpt: problem ? null : added, error: problem };
+    await record(target, result, true, facts).catch((error) => (lost ??= error));
+  }
+  if (lost) throw lost;
 }
 
 /** What one delivery adds to a drop's file: its rows (CSV, XML) or its document (JSON). */
@@ -1260,10 +1256,7 @@ const DROP_BUILD_MS = 120_000;
  */
 async function deliverFileDrop(claim: Claim, request: RequestRecord): Promise<void> {
   const fail = (target: Claim, error: string, retry: boolean, facts: DeliveryFacts = NO_FACTS) =>
-    record(target, { status: null, durationMs: 0, excerpt: null, error }, retry, {
-      ...facts,
-      format: "file_drop",
-    });
+    record(target, notSent(error), retry, { ...facts, format: "file_drop" });
   if (!dropsOffered()) return fail(claim, "File drops are not set up on this server.", true);
   // The config and the secret from one read of the row: a secret is only
   // ever sent with the config it was saved for, whatever the claim carried.
@@ -1323,6 +1316,8 @@ async function deliverFileDrop(claim: Claim, request: RequestRecord): Promise<vo
   // Every delivery a file holds is settled at once: some settled and some
   // not would send the rest again in another batch, under another name.
   const succeeded = async (claims: Claim[], name: string) => {
+    // The files are written: their slots stay used, recorded or not.
+    for (const target of claims) target.slotUntil = undefined;
     const { error: settleError } = await admin.rpc("record_drop_deliveries", {
       p_delivery_ids: claims.map((target) => target.delivery_id),
       p_attempts: claims.map((target) => target.attempt),
@@ -1519,8 +1514,7 @@ async function deliver(
   place: Place
 ): Promise<void> {
   // Deliveries that cannot be sent at all fail at once: retrying will not help.
-  const giveUp = (reason: string) =>
-    record(claim, { status: null, durationMs: 0, excerpt: null, error: reason }, false);
+  const giveUp = (reason: string) => record(claim, notSent(reason), false);
   if (!request) return giveUp("The request is no longer stored.");
   if (!claim.forward_url) return giveUp("The destination has no URL.");
   const { forward_format: format } = claim;
@@ -1588,13 +1582,7 @@ async function deliverOne(
     // usual schedule, so deliveries resume once it is fixed.
     place.built(Infinity);
     reportError("[forwarding] could not prepare delivery", error, { delivery: claim.delivery_id });
-    const result = {
-      status: null,
-      durationMs: 0,
-      excerpt: null,
-      error: "The delivery could not be signed on this server.",
-    };
-    return record(claim, result, true);
+    return record(claim, notSent("The delivery could not be signed on this server."), true);
   }
   const { facts } = prepared;
   try {
@@ -1603,17 +1591,11 @@ async function deliverOne(
     await returnSlot(claim);
     throw putOff;
   }
-  const noResult = (reason: string) => ({
-    status: null,
-    durationMs: 0,
-    excerpt: null,
-    error: reason,
-  });
-  if ("reason" in prepared) return record(claim, noResult(prepared.reason), false, facts);
+  if ("reason" in prepared) return record(claim, notSent(prepared.reason), false, facts);
   if ((prepared.outgoing.body?.byteLength ?? 0) > MAX_FORWARD_BYTES) {
     return record(
       claim,
-      noResult("The request is too large to forward (over 10 MB)."),
+      notSent("The request is too large to forward (over 10 MB)."),
       false,
       facts
     );
@@ -1795,7 +1777,7 @@ async function returnLostTries(except: () => Set<string>): Promise<void> {
 }
 
 /** Why a delivery of a turned-off endpoint was put down (migration 00114). */
-export const TURNED_OFF_REASON = "The endpoint was turned off.";
+const TURNED_OFF_REASON = "The endpoint was turned off.";
 
 /**
  * Whose these endpoints are, and which of them staff turned off. Turning one

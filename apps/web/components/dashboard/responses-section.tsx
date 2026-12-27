@@ -2,13 +2,13 @@
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, ChevronDown, Plus, Trash2 } from "lucide-react";
-import { conditionIssues, type Condition } from "@webhooks-cc/sdk";
+import { MAX_RESPONSE_RULES, conditionIssues, type Condition } from "@webhooks-cc/sdk";
 import { cn } from "@/lib/utils";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { useAuth } from "@/components/providers/supabase-auth-provider";
 import { useSite } from "@/components/providers/site-provider";
 import { describeConditions } from "@/lib/condition-labels";
-import { trackEndpointSaved } from "@/lib/analytics";
+import { trackMockResponseSaved } from "@/lib/analytics";
 import {
   fetchDashboardRequests,
   previewResponses,
@@ -48,7 +48,6 @@ import { Button } from "@/components/ui/button";
  * and marks the row that answers.
  */
 
-const MAX_RULES = 50;
 /** The "Preview with" choice that means the newest request (every Select item needs a value). */
 const NEWEST_REQUEST = "__newest__";
 
@@ -65,10 +64,12 @@ interface RuleDraft {
 const randomId = () => Math.random().toString(36).slice(2, 10);
 
 /** A saved rule as a draft; a legacy body_contains reads as body text. */
-function toRuleDraft(rule: ResponseRule): RuleDraft {
+function toRuleDraft(rule: ResponseRule, index: number, all: ResponseRule[]): RuleDraft {
+  const id = rule.id || randomId();
   return {
-    key: randomId(),
-    id: rule.id || randomId(),
+    // The saved id, so an open rule stays open when a save brings the list back.
+    key: all.findIndex((other) => other.id === rule.id) === index ? id : randomId(),
+    id,
     name: rule.name ?? "",
     enabled: rule.enabled !== false,
     logic: rule.logic === "or" ? "or" : "and",
@@ -270,7 +271,6 @@ function PreviewPanel({
         <label htmlFor={previewId} className="text-sm font-semibold">
           Preview with
         </label>
-        {/* Every Select item needs a value, so the newest request has its own. */}
         <Select
           value={requestId || NEWEST_REQUEST}
           onValueChange={(value) => setRequestId(value === NEWEST_REQUEST ? "" : value)}
@@ -319,7 +319,7 @@ function PreviewPanel({
               .
             </p>
             <CodeBox
-              className="text-xs! leading-[18px] p-3! whitespace-pre-wrap break-all max-h-72 overflow-auto"
+              className="ph-no-capture text-xs! leading-[18px] p-3! whitespace-pre-wrap break-all max-h-72 overflow-auto"
               render={<pre />}
             >
               <span className="font-bold">{statusLine(result.response?.status ?? 200)}</span>
@@ -379,7 +379,6 @@ export function ResponsesSection({ endpoint }: { endpoint: DashboardEndpoint }) 
   const [submitted, setSubmitted] = useState(false);
   const [answering, setAnswering] = useState<number | "fallback" | null>(null);
   const { save, saving, error, saved, setError, setSaved } = useSave(endpoint.slug);
-  const listRef = useRef<HTMLOListElement>(null);
 
   const reset = useCallback(() => {
     setFallback(initial.fallback);
@@ -425,9 +424,10 @@ export function ResponsesSection({ endpoint }: { endpoint: DashboardEndpoint }) 
   // A rule just added opens with its name field focused and in view.
   const focusRule = useRef<string | null>(null);
   const addRule = () => {
+    const id = randomId();
     const rule: RuleDraft = {
-      key: randomId(),
-      id: randomId(),
+      key: id,
+      id,
       name: "",
       enabled: true,
       logic: "and",
@@ -467,13 +467,9 @@ export function ResponsesSection({ endpoint }: { endpoint: DashboardEndpoint }) 
       if (!ok) return;
       setSubmitted(false);
       const before = JSON.parse(savedJson) as { mock: { status?: number; body?: string } | null };
-      trackEndpointSaved(
-        {
-          name: endpoint.name ?? "",
-          mockStatus: String(before.mock?.status ?? 200),
-          mockBody: before.mock?.body ?? "",
-        },
-        { name: endpoint.name ?? "", mockStatus: fallback.status, mockBody: fallback.body }
+      trackMockResponseSaved(
+        { status: String(before.mock?.status ?? 200), body: before.mock?.body ?? "" },
+        fallback
       );
     });
   };
@@ -516,7 +512,6 @@ export function ResponsesSection({ endpoint }: { endpoint: DashboardEndpoint }) 
       }
     >
       <ol
-        ref={listRef}
         aria-label="Responses in the order they are checked"
         className="border rounded-md divide-y divide-border/30 overflow-hidden"
       >
@@ -592,7 +587,6 @@ export function ResponsesSection({ endpoint }: { endpoint: DashboardEndpoint }) 
                   conditions={rule.conditions}
                   logic={rule.logic}
                   use="response"
-                  idPrefix={panelId}
                   showRequired={submitted}
                   onChange={({ conditions, logic }) => updateRule(rule.key, { conditions, logic })}
                 />
@@ -680,7 +674,7 @@ export function ResponsesSection({ endpoint }: { endpoint: DashboardEndpoint }) 
         </Collapsible>
       </ol>
 
-      {rules.length < MAX_RULES && (
+      {rules.length < MAX_RESPONSE_RULES && (
         <Button
           variant="surface"
           className="py-1.5! px-3! text-xs inline-flex items-center gap-1.5"

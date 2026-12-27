@@ -32,17 +32,16 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 const noSubscribe = () => () => {};
 
 /**
- * The choice and the mode it resolves to. Until hydration is done the server's
- * answer holds (System, dark), so the first client render matches the HTML.
+ * The choice. Until hydration is done the server's answer holds (System), so
+ * the first client render matches the HTML.
  * Outside the provider (Next renders some 404s without the root layout) the
  * setter does nothing.
  */
 export function useTheme(): {
   theme: Theme;
   setTheme: (theme: Theme) => void;
-  resolvedTheme: "light" | "dark";
 } {
-  const { theme, setTheme, resolvedTheme } = useNextTheme();
+  const { theme, setTheme } = useNextTheme();
   const hydrated = useSyncExternalStore(
     noSubscribe,
     () => true,
@@ -52,6 +51,5 @@ export function useTheme(): {
   return {
     theme: hydrated ? chosen : "system",
     setTheme,
-    resolvedTheme: hydrated && resolvedTheme === "light" ? "light" : "dark",
   };
 }

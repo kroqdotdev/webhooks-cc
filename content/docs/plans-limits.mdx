@@ -40,7 +40,7 @@ seo:
 | **Teams**         | 100,000 per seat | 1 month  | 31 days   | Endpoints shared to the team | $12/seat/month, from 2 seats     |
 | **Team Business** | 250,000 per seat | 1 month  | 90 days   | Endpoints shared to the team | $35/seat/month or $350/seat/year |
 
-Free has every Pro feature except extra requests (monthly blocks, one-time blocks and overage), which need a Pro or Business account or a subscribed team, and two parts of [sharing localhost](#sharing-localhost): reserved preview names and passwords on previews (Free previews also always show visitors a notice first). Webhook and [email capture](/docs/email-capture), inspection, replay, mock responses and response rules, [forwarding destinations](/docs/forwarding) (Google Sheets included), attachment contents in deliveries, failure alerts, [layouts](/docs/layouts), CLI tunneling, [sharing localhost](#sharing-localhost) (with smaller limits on Free), the TypeScript, Python and Go SDKs, and the MCP server work on every plan. Paid plans raise the volume and the retention, and Business adds attachment parsing at volume, more layouts per endpoint, a [custom inbound domain](#custom-inbound-domains), [file drops](/docs/forwarding#file-drops) to SFTP, FTP and S3, and 90-day retention (see [Email parsing](#email-parsing)).
+Free has every Pro feature except extra requests (monthly blocks, one-time blocks and overage), which need a Pro or Business account or a subscribed team, and two parts of [sharing localhost](#sharing-localhost): reserved preview names (and with them your own domain on a preview) and passwords on previews (Free previews also always show visitors a notice first). Webhook and [email capture](/docs/email-capture), inspection, replay, mock responses and response rules, [forwarding destinations](/docs/forwarding) (Google Sheets included), attachment contents in deliveries, failure alerts, [layouts](/docs/layouts), CLI tunneling, [sharing localhost](#sharing-localhost) (with smaller limits on Free), the TypeScript, Python and Go SDKs, and the MCP server work on every plan. Paid plans raise the volume and the retention, and Business adds attachment parsing at volume, more layouts per endpoint, a [custom inbound domain](#custom-inbound-domains), [file drops](/docs/forwarding#file-drops) to SFTP, FTP and S3, and 90-day retention (see [Email parsing](#email-parsing)).
 
 **Teams** and **Team Business** are a separate, per-team subscription rather than a tier of your personal plan. Any account (Free, Pro or Business) can create a team, and the team's own subscription decides what it can do. See [Teams and shared endpoints](#teams-and-shared-endpoints) below.
 
@@ -207,13 +207,13 @@ When the pool is exhausted, the receiver returns `429 Too Many Requests` with a 
 
 [`whk share`](/docs/share) puts a local port, or a folder or file, at a public link on sharehooks.cc. It comes with every plan:
 
-| Plan          | Shares at once | Reserved names            | Session length | Data a month      | Passwords |
-| ------------- | -------------- | ------------------------- | -------------- | ----------------- | --------- |
-| Free          | 1              | none                      | 2 hours        | 1 GB              | No        |
-| Pro           | 3              | 3                         | No limit       | 25 GB             | Yes       |
-| Business      | 10             | 20                        | No limit       | 150 GB            | Yes       |
-| Teams         | 3 per member   | 3 per seat, for the team  | No limit       | 25 GB per member  | Yes       |
-| Team Business | 10 per member  | 20 per seat, for the team | No limit       | 150 GB per member | Yes       |
+| Plan          | Shares at once | Reserved names            | Session length | Data a month      | Passwords | Own domains  |
+| ------------- | -------------- | ------------------------- | -------------- | ----------------- | --------- | ------------ |
+| Free          | 1              | none                      | 2 hours        | 1 GB              | No        | No           |
+| Pro           | 3              | 3                         | No limit       | 25 GB             | Yes       | One per name |
+| Business      | 10             | 20                        | No limit       | 150 GB            | Yes       | One per name |
+| Teams         | 3 per member   | 3 per seat, for the team  | No limit       | 25 GB per member  | Yes       | One per name |
+| Team Business | 10 per member  | 20 per seat, for the team | No limit       | 150 GB per member | Yes       | One per name |
 
 Data is what passes through your previews both ways (what visitors download and what they upload), counted per calendar month in UTC; past it, previews are paused until the month turns. Free previews get random names ending in `-free`, and Free previews and those of accounts in their first 7 days on a paid plan show visitors a short notice before the page. Your sharing limits are the best of your own plan and any subscribed team you belong to. Names kept inside a team count against the team (its plan's names per seat times its seats); your own names count against your plan.
 

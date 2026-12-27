@@ -1,13 +1,9 @@
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import {
-  createTestUser,
-  deleteTestUser,
-  signInTestUser,
-  admin,
-  type TestUser,
-} from "./helpers/auth";
+import { createTestUser, deleteTestUsers, admin, type TestUser } from "./helpers/auth";
+import { captureRequest, createEndpoint, makePro } from "./helpers/seed";
+import { openEndpoint, openSettings, shown } from "./helpers/dashboard";
 
 /**
  * Forwarding HTTP requests end to end against a local server standing in
@@ -37,23 +33,12 @@ const received: { headers: IncomingHttpHeaders; body: string; url: string }[] = 
 test.beforeAll(async () => {
   owner = await createTestUser();
   member = await createTestUser();
-  await admin
-    .from("users")
-    .update({
-      plan: "pro",
-      request_limit: 10000,
-      requests_used: 0,
-      period_end: new Date(Date.now() + 86400000).toISOString(),
-    })
-    .eq("id", owner.id);
-  const { data, error } = await admin
-    .from("endpoints")
-    .insert({ slug: `e2e-http-fwd-${Date.now()}`, name: "HTTP forwarding E2E", user_id: owner.id })
-    .select("id, slug")
-    .single();
-  if (error) throw error;
-  endpointSlug = data.slug;
-  endpointId = data.id;
+  await makePro(owner.id);
+  ({ id: endpointId, slug: endpointSlug } = await createEndpoint(
+    owner.id,
+    "e2e-http-fwd",
+    "HTTP forwarding E2E"
+  ));
 
   server = createServer((req, res) => {
     let body = "";
@@ -72,40 +57,15 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   server?.closeAllConnections();
   server?.close();
-  if (teamId) await admin.from("teams").delete().eq("id", teamId);
-  if (endpointId) {
-    await admin
-      .from("endpoint_destinations")
-      .update({ enabled: false })
-      .eq("endpoint_id", endpointId);
-    await admin.from("requests").delete().eq("endpoint_id", endpointId);
-    await admin.from("endpoints").delete().eq("id", endpointId);
-  }
-  if (owner) await deleteTestUser(owner.id);
-  if (member) await deleteTestUser(member.id);
+  await deleteTestUsers(owner, member);
 });
 
-/** The dashboard renders the detail for desktop and mobile; only one is shown. */
-function shown(locator: Locator) {
-  return locator.filter({ visible: true });
-}
+const openDashboard = (page: Page, user: TestUser) =>
+  openEndpoint(page, user, endpointSlug, "HTTP forwarding E2E");
 
-async function openDashboard(page: Page, user: TestUser) {
-  await signInTestUser(page, user, `/dashboard?endpoint=${endpointSlug}`);
-  await expect(page.getByRole("heading", { level: 1, name: "HTTP forwarding E2E" })).toBeVisible({
-    timeout: 15000,
-  });
-}
-
-async function openSettings(page: Page) {
+async function openForwarding(page: Page) {
   await openDashboard(page, owner);
-  await page
-    .getByRole("navigation", { name: "Endpoint" })
-    .getByRole("button", { name: "Settings" })
-    .click();
-  const section = page.getByRole("region", { name: "Forwarding" });
-  await expect(section).toBeVisible();
-  return section;
+  return openSettings(page, "Forwarding");
 }
 
 async function saveDestination(section: Locator) {
@@ -118,33 +78,10 @@ async function openDestination(section: Locator) {
   await section.getByRole("button", { name: /^Open 127\.0\.0\.1/ }).click();
 }
 
-/** Captures an HTTP request the way the receiver does, through the stored procedure. */
-async function captureRequest(path: string, body: Record<string, unknown>) {
-  const { data, error } = await admin.rpc("capture_webhook", {
-    p_slug: endpointSlug,
-    p_method: "POST",
-    p_path: path,
-    p_headers: { "content-type": "application/json", "user-agent": "e2e-sender/1.0" },
-    p_body: JSON.stringify(body),
-    p_query_params: {},
-    p_content_type: "application/json",
-    p_ip: "192.0.2.10",
-    p_received_at: new Date().toISOString(),
-    p_body_raw: null,
-    p_kind: "http",
-    p_email: null,
-    p_dedupe_key: null,
-    p_retry: false,
-    p_size: null,
-  });
-  if (error) throw error;
-  return (data as { request_id: string }).request_id;
-}
-
 test("add a destination for a server: format from the URL, a masked header, a test delivery", async ({
   page,
 }) => {
-  const section = await openSettings(page);
+  const section = await openForwarding(page);
 
   // With nothing forwarded yet, the section asks where captures should go.
   await expect(
@@ -220,9 +157,11 @@ test("add a destination for a server: format from the URL, a masked header, a te
 test("a captured request is relayed and its Deliveries tab shows the journey", async ({ page }) => {
   const before = received.length;
   const publishedAt = new Date(Date.now() - 250).toISOString();
-  const requestId = await captureRequest("/orders/events", {
-    event: "order.shipped",
-    publishedAt,
+  const requestId = await captureRequest(endpointSlug, "/orders/events", {
+    body: JSON.stringify({
+      event: "order.shipped",
+      publishedAt,
+    }),
   });
 
   // The dev server's worker relays it within a few seconds, path appended.
@@ -259,7 +198,7 @@ test("a captured request is relayed and its Deliveries tab shows the journey", a
 });
 
 test("the delivery log lists it, with live counts, and opens the request", async ({ page }) => {
-  await openSettings(page);
+  await openForwarding(page);
   const log = page.getByRole("region", { name: "Deliveries" });
   await page
     .getByRole("navigation", { name: "Settings sections" })
@@ -293,7 +232,7 @@ test("the delivery log lists it, with live counts, and opens the request", async
 
 test("a failed delivery is sent again with Redeliver all failed", async ({ page }) => {
   // Retries off, so one 503 marks the delivery failed at once.
-  const section = await openSettings(page);
+  const section = await openForwarding(page);
   await openDestination(section);
   await section.getByText("Advanced", { exact: true }).click();
   await section
@@ -305,7 +244,9 @@ test("a failed delivery is sent again with Redeliver all failed", async ({ page 
 
   answerWith = 503;
   const before = received.length;
-  await captureRequest("/orders/events", { event: "order.cancelled" });
+  await captureRequest(endpointSlug, "/orders/events", {
+    body: JSON.stringify({ event: "order.cancelled" }),
+  });
   await expect.poll(() => received.length, { timeout: 20000 }).toBeGreaterThan(before);
   await expect
     .poll(

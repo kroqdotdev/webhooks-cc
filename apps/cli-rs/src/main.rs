@@ -338,6 +338,9 @@ async fn run(args: Cli) -> Result<()> {
             NamesAction::Password { name, clear } => {
                 cli::share::password(&client, &name, clear, args.json).await?
             }
+            NamesAction::Domain { name, domain, .. } => {
+                cli::share::domain(&client, &name, domain.as_deref(), args.json).await?
+            }
         },
 
         Some(Command::Listen { slug }) => {

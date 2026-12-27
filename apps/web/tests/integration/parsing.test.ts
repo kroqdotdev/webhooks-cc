@@ -1,19 +1,21 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import type { Layout, ParsedEmail } from "@webhooks-cc/sdk/email";
 import { createEndpointForUser, updateEndpointBySlugForUser } from "@/lib/supabase/endpoints";
 import { createDestination } from "@/lib/supabase/destinations";
 import { saveAlertSettings, DEFAULT_ALERT_SETTINGS } from "@/lib/supabase/alerts";
 import { runAlertChecks } from "@/lib/alerts/checker";
 import { NO_LAYOUT } from "@/lib/alerts/state";
-import { runForwardingBatch } from "@/lib/forwarding/worker";
 import { runParseBatch } from "@/lib/parsing/worker";
 import { parserPath } from "@/lib/parsing/parser";
 import { replayRequests } from "@/lib/replay";
 import { isObjectStorageConfigured, putObject } from "@/lib/storage/object-store";
 import { getRequestByIdForUser, listRequestsForEndpointByUser } from "@/lib/supabase/requests";
+import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
+import { captureMail, captureWebhook } from "./helpers/capture";
+import { drainForwarding as drain } from "./helpers/forwarding";
 
 /**
  * Layouts and the parse step (migration 00069) against the local database,
@@ -25,13 +27,7 @@ import { getRequestByIdForUser, listRequestsForEndpointByUser } from "@/lib/supa
  * group: it drives the parse and forwarding workers in this process.
  */
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
-
-const admin = createClient(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 const ready = isObjectStorageConfigured() && parserPath() !== null;
 const ts = Date.now();
@@ -69,17 +65,10 @@ afterAll(async () => {
 
 async function createUser(fields: Record<string, unknown>): Promise<string> {
   counter += 1;
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-parsing-${counter}-${ts}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
+  return createTestAccount(`test-parsing-${counter}-${ts}@webhooks-test.local`, {
+    track: userIds,
+    fields,
   });
-  if (error) throw error;
-  const id = data.user!.id;
-  userIds.push(id);
-  const { error: updateError } = await admin.from("users").update(fields).eq("id", id);
-  if (updateError) throw updateError;
-  return id;
 }
 
 const proUser = () =>
@@ -143,18 +132,9 @@ async function captureEmail(
   for (const [index, attachment] of attachments.entries()) {
     await putObject(`m/${requestId}/a/${index}`, attachment.bytes, attachment.contentType);
   }
-  const { data, error } = await admin.rpc("capture_webhook", {
-    p_slug: slug,
-    p_method: "EMAIL",
-    p_path: `${slug}@mailhooks.cc`,
-    p_headers: { subject },
-    p_body: `Subject: ${subject}\r\n\r\n${text}\r\n`,
-    p_query_params: {},
-    p_content_type: "message/rfc822",
-    p_ip: "192.0.2.10",
-    p_received_at: new Date().toISOString(),
-    p_kind: "email",
-    p_email: {
+  const { request_id } = await captureMail(
+    slug,
+    {
       subject,
       text,
       from: [{ name: null, address: "orders@acme.example" }],
@@ -165,11 +145,9 @@ async function captureEmail(
         size: attachment.bytes.length,
       })),
     },
-    p_request_id: requestId,
-    p_object_prefix: `m/${requestId}/`,
-  });
-  if (error) throw error;
-  return (data as { request_id: string }).request_id;
+    { p_request_id: requestId, p_object_prefix: `m/${requestId}/` }
+  );
+  return request_id;
 }
 
 /** Parses until the email's job is done (the dev server's worker may take it first). */
@@ -196,18 +174,6 @@ async function deliveries(requestId: string) {
     .eq("request_id", requestId);
   if (error) throw error;
   return data ?? [];
-}
-
-async function drain(endpointId: string) {
-  for (let i = 0; i < 20; i++) {
-    await runForwardingBatch(16);
-    const { data } = await admin
-      .from("email_deliveries")
-      .select("id")
-      .eq("endpoint_id", endpointId)
-      .eq("status", "pending");
-    if (!data || data.length === 0) return;
-  }
 }
 
 async function pagesUsed(userId: string): Promise<number> {
@@ -455,15 +421,13 @@ describe.skipIf(!ready)("parse jobs", () => {
   async function job(requestId: string) {
     const { data } = await admin
       .from("request_parses")
-      .select("status, attempts, claim, charged, created_at")
+      .select("status, attempts, charged")
       .eq("request_id", requestId)
       .single();
     return data as {
       status: string;
       attempts: number;
-      claim: string | null;
       charged: Record<string, number>;
-      created_at: string;
     };
   }
 
@@ -569,19 +533,7 @@ describe.skipIf(!ready)("parse jobs", () => {
       email: false,
       http: true,
     });
-    const { data, error } = await admin.rpc("capture_webhook", {
-      p_slug: endpoint.slug,
-      p_method: "POST",
-      p_path: "/hook",
-      p_headers: {},
-      p_body: "{}",
-      p_query_params: {},
-      p_content_type: "application/json",
-      p_ip: "192.0.2.10",
-      p_received_at: new Date().toISOString(),
-    });
-    if (error) throw error;
-    const id = (data as { request_id: string }).request_id;
+    const { request_id: id } = await captureWebhook(endpoint.slug, { p_path: "/hook" });
     expect(await deliveries(id)).toHaveLength(1);
     const { data: parse } = await admin
       .from("request_parses")

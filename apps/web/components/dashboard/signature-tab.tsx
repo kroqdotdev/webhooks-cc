@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useCallback } from "react";
-import { cn } from "@/lib/utils";
 import { ShieldCheck, ShieldAlert, Shield, Copy, Check, Loader2 } from "lucide-react";
 import { useCopyWithFeedback } from "@/hooks/use-copy-with-feedback";
 import {
@@ -11,13 +10,7 @@ import {
   WEB_PROVIDER_CATALOG,
 } from "@/lib/provider-catalog";
 import { WEBHOOK_BASE_URL } from "@/lib/constants";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { ChoiceSelect } from "@/components/ui/choice-select";
 import type { DisplayableRequest } from "./request-detail";
 import { CodeBox } from "@/components/ui/code";
 import { Button } from "@/components/ui/button";
@@ -31,16 +24,22 @@ import { FieldControl } from "@/components/ui/field";
 const URL_BOUND_PROVIDERS = new Set(["twilio", "square", "hubspot"]);
 const METHOD_BOUND_PROVIDERS = new Set(["hubspot"]);
 
+/** The length a stored raw query is cut to (`capture_webhook()`). */
+const QUERY_RAW_MAX = 8192;
+
 /**
- * Reconstruct the capture URL the receiver signs against:
- * `${WEBHOOK_BASE_URL}/w/${slug}${path === "/" ? "" : path}` plus the query
- * string, mirroring the receiver's build_verification_request_url().
+ * The URL a request was sent to, with its query as sent where that is known.
+ * A bare URL's trailing slash and percent-encoding in the path are not stored,
+ * so the receiver, which signs against the raw URL, can see another one. A raw
+ * query that may have been cut gives way to the parsed one, which is whole.
  */
-function buildVerificationUrl(slug: string | undefined, request: DisplayableRequest): string {
-  if (!slug) return "";
+export function capturedUrl(slug: string, request: DisplayableRequest): string {
   const path = request.path === "/" ? "" : request.path;
-  const params = request.queryParams ?? {};
-  const query = new URLSearchParams(params).toString();
+  const raw = request.queryRaw;
+  const query =
+    raw !== undefined && raw.length < QUERY_RAW_MAX
+      ? raw.replace(/^\?/, "")
+      : new URLSearchParams(request.queryParams).toString();
   return `${WEBHOOK_BASE_URL}/w/${slug}${path}${query ? `?${query}` : ""}`;
 }
 
@@ -238,7 +237,9 @@ function ClientSideVerification({
   const detectedProvider = request.detectedProvider ?? null;
   const [provider, setProvider] = useState<string>(detectedProvider ?? "");
   const [secret, setSecret] = useState("");
-  const [url, setUrl] = useState(() => buildVerificationUrl(endpointSlug, request));
+  // Until one is typed, the URL is the request's own.
+  const [typedUrl, setTypedUrl] = useState<string | null>(null);
+  const url = typedUrl ?? (endpointSlug ? capturedUrl(endpointSlug, request) : "");
   const [method, setMethod] = useState(request.method || "POST");
   const [verifying, setVerifying] = useState(false);
   const [result, setResult] = useState<{ verified: boolean; error: string | null } | null>(null);
@@ -350,24 +351,19 @@ function ClientSideVerification({
           <label htmlFor="sig-provider" className="font-bold text-xs">
             Provider
           </label>
-          <Select
+          <ChoiceSelect
+            id="sig-provider"
             value={provider}
-            onValueChange={(value) => {
-              setProvider(value);
-              setResult(null);
-            }}
-          >
-            <SelectTrigger id="sig-provider" field className="w-full text-sm h-auto">
-              <SelectValue placeholder="Select provider..." />
-            </SelectTrigger>
-            <SelectContent className="max-h-80">
-              {Object.entries(WEB_PROVIDER_CATALOG).map(([key, info]) => (
-                <SelectItem key={key} value={key}>
-                  {info.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+            choices={Object.entries(WEB_PROVIDER_CATALOG).map(([value, { label }]) => ({
+              value,
+              label,
+            }))}
+            onChange={setProvider}
+            placeholder="Select provider..."
+            field
+            className="w-full text-sm h-auto"
+            contentClassName="max-h-80"
+          />
         </div>
 
         {provider && getWebProviderInfo(provider)?.verificationMode !== "unsupported" && (
@@ -397,7 +393,7 @@ function ClientSideVerification({
               id="sig-url"
               type="text"
               value={url}
-              onChange={(e) => setUrl(e.target.value)}
+              onChange={(e) => setTypedUrl(e.target.value)}
               placeholder="https://go.webhooks.cc/w/your-slug"
               disabled={verifying}
             />
@@ -508,13 +504,11 @@ export function SignatureVerificationBadge({
   signatureVerified,
   signatureError,
   signingProvider,
-  className,
   onClick,
 }: {
   signatureVerified?: boolean | null;
   signatureError?: string | null;
   signingProvider?: string | null;
-  className?: string;
   onClick?: () => void;
 }) {
   if (signatureVerified === null || signatureVerified === undefined) return null;
@@ -544,7 +538,7 @@ export function SignatureVerificationBadge({
     return (
       <button
         type="button"
-        className={cn("inline-flex items-center gap-0.5 cursor-pointer", className)}
+        className="inline-flex items-center gap-0.5 cursor-pointer"
         title={title}
         onClick={onClick}
         aria-label={title}
@@ -555,10 +549,7 @@ export function SignatureVerificationBadge({
   }
 
   return (
-    <span
-      className={cn("inline-flex items-center gap-0.5 cursor-default", className)}
-      title={title}
-    >
+    <span className="inline-flex items-center gap-0.5 cursor-default" title={title}>
       {icon}
     </span>
   );

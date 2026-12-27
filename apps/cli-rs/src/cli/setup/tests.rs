@@ -654,8 +654,7 @@ fn a_config_file_that_is_not_json_is_left_alone_and_stops_its_agent() {
             Agent::Devin => Some(h.env.devin_config()),
         };
         if let Some(file) = &file {
-            fs::create_dir_all(file.parent().unwrap()).unwrap();
-            fs::write(file, broken).unwrap();
+            write_file(file, broken);
         }
         let before = snapshot(&h);
         let report = run(&mut h, &yes(opts(agent))).unwrap();

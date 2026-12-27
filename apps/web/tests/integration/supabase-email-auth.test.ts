@@ -9,32 +9,14 @@
  * email and fails at the SMTP hop without it.
  */
 import { afterAll, describe, expect, it } from "vitest";
-import { createClient, isAuthSessionMissingError } from "@supabase/supabase-js";
-import { createInvite, createTeam, deleteTeam } from "@/lib/supabase/teams";
+import { isAuthSessionMissingError } from "@supabase/supabase-js";
+import { createInvite } from "@/lib/supabase/teams-invites";
+import { createTeam, deleteTeam } from "@/lib/supabase/teams-crud";
 import type { Database } from "@/lib/supabase/database";
+import { waitForMail } from "./helpers/mail";
+import { adminClient, anonClient } from "./helpers/clients";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-const ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
-
-if (!SERVICE_ROLE_KEY) {
-  throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required for integration tests");
-}
-if (!ANON_KEY) {
-  throw new Error("NEXT_PUBLIC_SUPABASE_ANON_KEY env var required for integration tests");
-}
-
-const admin = createClient<Database>(SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
-
-/** Fresh anon client per call so sessions never leak between steps. */
-function anonClient() {
-  return createClient<Database>(SUPABASE_URL, ANON_KEY, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-}
+const admin = adminClient<Database>();
 
 const ts = Date.now();
 const VALID_PASSWORD = "a-valid-password";
@@ -385,17 +367,4 @@ async function passwordAuditRows(userId: string) {
     .eq("action", "account.password_changed");
   if (error) throw error;
   return data;
-}
-
-/** Polls the dev Inbucket (mailbox = the address's local part) for a matching message. */
-async function waitForMail(mailbox: string, subject: RegExp) {
-  const base = process.env.INBUCKET_URL ?? "http://localhost:9000";
-  for (let attempt = 0; attempt < 20; attempt++) {
-    const res = await fetch(`${base}/api/v1/mailbox/${encodeURIComponent(mailbox)}`);
-    const messages = res.ok ? ((await res.json()) as { from: string; subject: string }[]) : [];
-    const match = messages.find((message) => subject.test(message.subject));
-    if (match) return match;
-    await new Promise((resolve) => setTimeout(resolve, 500));
-  }
-  throw new Error(`No message matching ${subject} in Inbucket mailbox ${mailbox}`);
 }

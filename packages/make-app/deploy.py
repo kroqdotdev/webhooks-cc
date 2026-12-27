@@ -156,12 +156,9 @@ def main():
     print("webhook", hook)
 
     # RPCs and modules belong to an app version: what was created is kept per
-    # version (state from before kept them unversioned, for the saved version).
+    # version.
     versions = state.setdefault("versions", {})
     current = versions.setdefault(str(version), {})
-    for kind in ("rpcs", "modules"):
-        if kind in state:
-            current.setdefault(kind, {}).update(state.pop(kind))
     rpcs = current.setdefault("rpcs", {})
     modules = current.setdefault("modules", {})
     save_state(state)

@@ -45,7 +45,8 @@ export function useAccountProfile({ live = false }: { live?: boolean } = {}) {
       .single<AccountProfile>();
 
     if (error) console.error("Failed to fetch user profile:", error);
-    setProfile(data ?? null);
+    // A failed read keeps what is shown rather than blanking the page.
+    setProfile((shown) => data ?? (shown?.id === authUser.id ? shown : null));
     setLoading(false);
 
     if (live && accessToken) {

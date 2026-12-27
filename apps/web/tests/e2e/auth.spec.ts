@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Browser } from "@playwright/test";
 import {
   admin,
   createTestUser,
@@ -64,6 +64,21 @@ test.describe("Authentication", () => {
   });
 });
 
+/** Signs in through the form in a browser that holds no session. */
+async function signInElsewhere(browser: Browser, email: string, password: string) {
+  const context = await browser.newContext({ baseURL: test.info().project.use.baseURL });
+  const fresh = await context.newPage();
+  try {
+    await fresh.goto("/login");
+    await fresh.getByLabel("Email", { exact: true }).fill(email);
+    await fresh.getByLabel("Password", { exact: true }).fill(password);
+    await fresh.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(fresh).toHaveURL(/\/dashboard/, { timeout: 20000 });
+  } finally {
+    await context.close();
+  }
+}
+
 test.describe("Email/password authentication", () => {
   test("signs in through the form with a wrong password error first", async ({ page }) => {
     await page.goto("/login");
@@ -75,6 +90,20 @@ test.describe("Email/password authentication", () => {
     await page.getByLabel("Password", { exact: true }).fill(testUser.password);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await expect(page).toHaveURL(/\/dashboard/, { timeout: 20000 });
+  });
+
+  test("switching to creating an account keeps the email typed so far", async ({ page }) => {
+    await page.goto("/login");
+    // Even when the server cannot be asked for the page once more.
+    await page.route(
+      (url) => url.pathname === "/login" && url.searchParams.has("mode"),
+      (route) => route.abort()
+    );
+    await page.getByLabel("Email", { exact: true }).fill(testUser.email);
+    await page.getByRole("button", { name: "Create an account" }).click();
+    await expect(page).toHaveURL(/\/login\?mode=sign-up$/);
+    await expect(page.getByRole("button", { name: "Create account" })).toBeVisible();
+    await expect(page.getByLabel("Email", { exact: true })).toHaveValue(testUser.email);
   });
 
   test("sign-up shows the generic check-your-email state", async ({ page }) => {
@@ -127,17 +156,7 @@ test.describe("Email/password authentication", () => {
       await expect(page).toHaveURL(/\/dashboard/, { timeout: 20000 });
 
       // Fresh browser context: the new password signs in through the form.
-      const context = await browser.newContext({ baseURL: test.info().project.use.baseURL });
-      const fresh = await context.newPage();
-      try {
-        await fresh.goto("/login");
-        await fresh.getByLabel("Email", { exact: true }).fill(user.email);
-        await fresh.getByLabel("Password", { exact: true }).fill(newPassword);
-        await fresh.getByRole("button", { name: "Sign in", exact: true }).click();
-        await expect(fresh).toHaveURL(/\/dashboard/, { timeout: 20000 });
-      } finally {
-        await context.close();
-      }
+      await signInElsewhere(browser, user.email, newPassword);
     } finally {
       await deleteTestUser(user.id);
     }
@@ -219,17 +238,7 @@ test.describe("Email/password authentication", () => {
       await panel.getByRole("button", { name: "Change password" }).click();
       await expect(panel.getByRole("status")).toHaveText(/^Password changed\./);
 
-      const context = await browser.newContext({ baseURL: base });
-      const fresh = await context.newPage();
-      try {
-        await fresh.goto("/login");
-        await fresh.getByLabel("Email", { exact: true }).fill(email);
-        await fresh.getByLabel("Password", { exact: true }).fill(newPassword);
-        await fresh.getByRole("button", { name: "Sign in", exact: true }).click();
-        await expect(fresh).toHaveURL(/\/dashboard/, { timeout: 20000 });
-      } finally {
-        await context.close();
-      }
+      await signInElsewhere(browser, email, newPassword);
     } finally {
       await deleteTestUser(userId);
     }

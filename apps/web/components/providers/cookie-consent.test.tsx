@@ -5,6 +5,7 @@ import {
   CONSENT_UNANSWERED_ATTRIBUTE,
   earlyConsentScript,
 } from "@/lib/analytics-consent-early";
+import { memoryStorage } from "@/lib/test-storage";
 
 /** The component's effects, collected instead of run: there is no DOM here to mount it in. */
 const effects = vi.hoisted((): (() => void)[] => []);
@@ -104,17 +105,8 @@ describe("the hand-over from the script to React", () => {
     resetAccountConsentSync();
     optIn.mockReset().mockImplementation(() => inAnotherTab("granted"));
     optOut.mockReset().mockImplementation(() => inAnotherTab("denied"));
-    const session = new Map<string, string>();
-    for (const [name, map] of [
-      ["localStorage", storage],
-      ["sessionStorage", session],
-    ] as const) {
-      vi.stubGlobal(name, {
-        getItem: (key: string) => map.get(key) ?? null,
-        setItem: (key: string, value: unknown) => map.set(key, String(value)),
-        removeItem: (key: string) => map.delete(key),
-      });
-    }
+    vi.stubGlobal("localStorage", memoryStorage(storage));
+    vi.stubGlobal("sessionStorage", memoryStorage());
     vi.stubGlobal("navigator", {});
     vi.stubGlobal("requestAnimationFrame", (frame: () => void) => frame());
     vi.stubGlobal("window", {

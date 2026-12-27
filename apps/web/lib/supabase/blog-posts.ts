@@ -1,7 +1,9 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { createAdminClient } from "./admin";
 import type { Database } from "./database";
+import { parseMillis } from "@/lib/dates";
 import type { BlogPostData } from "@/components/blog/blog-post-shell";
+import type { CreateBlogPostInput, UpdateBlogPostInput } from "@/lib/blog-api-schema";
 
 type BlogPostRow = Database["public"]["Tables"]["blog_posts"]["Row"];
 type BlogPostStatus = BlogPostRow["status"];
@@ -40,45 +42,6 @@ export interface BlogPostRecord extends BlogPostData {
   priority: number;
 }
 
-export interface BlogPostMutationInput {
-  slug: string;
-  title: string;
-  description: string;
-  content: string;
-  category: string;
-  readMinutes: number;
-  tags: string[];
-  status: BlogPostStatus;
-  authorName: string;
-  seoTitle: string;
-  seoDescription: string;
-  canonicalUrl?: string;
-  featured: boolean;
-  keywords: string[];
-  schemaType: BlogPostRecord["schemaType"];
-  changeFrequency: BlogPostRecord["changeFrequency"];
-  priority: number;
-}
-
-export interface BlogPostUpdateInput {
-  title?: string;
-  description?: string;
-  content?: string;
-  category?: string;
-  readMinutes?: number;
-  tags?: string[];
-  status?: BlogPostStatus;
-  authorName?: string;
-  seoTitle?: string;
-  seoDescription?: string;
-  canonicalUrl?: string;
-  featured?: boolean;
-  keywords?: string[];
-  schemaType?: BlogPostRecord["schemaType"];
-  changeFrequency?: BlogPostRecord["changeFrequency"];
-  priority?: number;
-}
-
 const BASE_SELECT =
   "id, slug, title, description, category, read_minutes, tags, status, published_at, updated_at, author_name, seo_title, seo_description, canonical_url, featured, keywords, schema_type, change_frequency, priority";
 const FULL_SELECT = `${BASE_SELECT}, content`;
@@ -110,37 +73,6 @@ function createPublicClient(): SupabaseClient<Database> | null {
   return _public;
 }
 
-function parseMillis(value: string | null): number | undefined {
-  if (!value) return undefined;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) ? parsed : undefined;
-}
-
-function normalizeBlogPost(row: SelectedBlogPostRow): BlogPostRecord {
-  return {
-    id: row.id,
-    slug: row.slug,
-    title: row.title,
-    description: row.description,
-    content: row.content,
-    category: row.category,
-    readMinutes: row.read_minutes,
-    publishedAt: parseMillis(row.published_at),
-    updatedAt: parseMillis(row.updated_at) ?? Date.now(),
-    tags: row.tags,
-    seoTitle: row.seo_title,
-    seoDescription: row.seo_description,
-    keywords: row.keywords,
-    schemaType: row.schema_type,
-    authorName: row.author_name,
-    canonicalUrl: row.canonical_url ?? undefined,
-    featured: row.featured,
-    status: row.status,
-    changeFrequency: row.change_frequency,
-    priority: row.priority,
-  };
-}
-
 function normalizeBlogPreview(row: BlogPostPreview): Omit<BlogPostRecord, "content"> {
   return {
     id: row.id,
@@ -163,6 +95,10 @@ function normalizeBlogPreview(row: BlogPostPreview): Omit<BlogPostRecord, "conte
     changeFrequency: row.change_frequency,
     priority: row.priority,
   };
+}
+
+function normalizeBlogPost(row: SelectedBlogPostRow): BlogPostRecord {
+  return { ...normalizeBlogPreview(row), content: row.content };
 }
 
 export async function listPublishedBlogPosts(): Promise<Array<Omit<BlogPostRecord, "content">>> {
@@ -266,7 +202,7 @@ export async function getAnyBlogPostBySlug(slug: string): Promise<BlogPostRecord
 }
 
 export async function createBlogPost(
-  input: BlogPostMutationInput
+  input: CreateBlogPostInput
 ): Promise<{ id: string; slug: string }> {
   const admin = createAdminClient();
 
@@ -321,7 +257,7 @@ export async function createBlogPost(
 
 export async function updateBlogPostBySlug(
   slug: string,
-  updates: BlogPostUpdateInput
+  updates: UpdateBlogPostInput
 ): Promise<{ slug: string; updated: true }> {
   const admin = createAdminClient();
 

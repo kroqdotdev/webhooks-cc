@@ -1,10 +1,11 @@
-import { createHash, randomBytes } from "node:crypto";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { GET as listRoute, POST as createRoute } from "@/app/api/endpoints/route";
 import { PATCH as updateRoute } from "@/app/api/endpoints/[slug]/route";
 import { POST as guestRoute } from "@/app/api/go/endpoint/route";
+import { adminClient, anonClient } from "./helpers/clients";
+import { createApiKey, createTestAccount } from "./helpers/accounts";
+import { activateTeam, createTestTeam, shareEndpoint } from "./helpers/teams";
 
 /**
  * Where an endpoint is listed (migration 00078, lib/site.ts): the API keeps
@@ -13,15 +14,7 @@ import { POST as guestRoute } from "@/app/api/go/endpoint/route";
  * GoTrue behaviour the header's site switch relies on (lib/site-switch.ts).
  */
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
-const ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? process.env.SUPABASE_ANON_KEY;
-if (!ANON_KEY) throw new Error("NEXT_PUBLIC_SUPABASE_ANON_KEY env var required");
-
-const admin = createClient(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 const userIds: string[] = [];
 const teamIds: string[] = [];
 const guestSlugs: string[] = [];
@@ -36,23 +29,8 @@ afterAll(async () => {
 
 async function account(): Promise<{ userId: string; email: string; apiKey: string }> {
   const email = `test-endpoint-site-${Date.now()}-${userIds.length}@webhooks-test.local`;
-  const { data, error } = await admin.auth.admin.createUser({
-    email,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  const userId = data.user!.id;
-  userIds.push(userId);
-  const apiKey = `whcc_${randomBytes(24).toString("hex")}`;
-  const { error: keyError } = await admin.from("api_keys").insert({
-    user_id: userId,
-    key_hash: createHash("sha256").update(apiKey).digest("hex"),
-    key_prefix: apiKey.slice(0, 12),
-    name: "Endpoint site test",
-  });
-  if (keyError) throw keyError;
-  return { userId, email, apiKey };
+  const userId = await createTestAccount(email, { track: userIds });
+  return { userId, email, apiKey: (await createApiKey(userId)).raw };
 }
 
 function create(apiKey: string, body: Record<string, unknown>) {
@@ -112,31 +90,12 @@ describe("endpoint site", () => {
     expect(((await moved.json()) as { site: string }).site).toBe("webhooks");
     expect((await update(owner.apiKey, endpoint.slug, { site: "all" })).status).toBe(400);
 
-    const { data: team, error: teamError } = await admin
-      .from("teams")
-      .insert({
-        name: `Site team ${Date.now()}`,
-        created_by: owner.userId,
-        subscription_status: "active",
-        seats: 2,
-        request_limit: 200_000,
-        requests_used: 0,
-        period_start: new Date().toISOString(),
-        period_end: new Date(Date.now() + 30 * 86_400_000).toISOString(),
-      })
-      .select("id")
-      .single();
-    if (teamError) throw teamError;
-    teamIds.push(team.id);
-    const { error: membersError } = await admin.from("team_members").insert([
-      { team_id: team.id, user_id: owner.userId, role: "owner" },
-      { team_id: team.id, user_id: member.userId, role: "member" },
-    ]);
-    if (membersError) throw membersError;
-    const { error: shareError } = await admin
-      .from("team_endpoints")
-      .insert({ team_id: team.id, endpoint_id: endpoint.id, shared_by: owner.userId });
-    if (shareError) throw shareError;
+    const teamId = await createTestTeam(owner.userId, {
+      members: [member.userId],
+      track: teamIds,
+    });
+    await activateTeam(teamId, 2);
+    await shareEndpoint(teamId, endpoint.id, owner.userId);
 
     // The member may rename it, not move it.
     expect((await update(member.apiKey, endpoint.slug, { name: "Renamed" })).status).toBe(200);
@@ -173,11 +132,6 @@ describe("endpoint site", () => {
 });
 
 describe("site switch sign-in tokens", () => {
-  const client = () =>
-    createClient(process.env.SUPABASE_URL!, ANON_KEY, {
-      auth: { autoRefreshToken: false, persistSession: false },
-    });
-
   it("signs the same account in once, and only with the newest token", async () => {
     const { userId, email } = await account();
     const older = await admin.auth.admin.generateLink({ type: "magiclink", email });
@@ -185,15 +139,18 @@ describe("site switch sign-in tokens", () => {
     const olderHash = older.data.properties!.hashed_token;
     const newerHash = newer.data.properties!.hashed_token;
 
-    const stale = await client().auth.verifyOtp({ type: "magiclink", token_hash: olderHash });
+    const stale = await anonClient().auth.verifyOtp({ type: "magiclink", token_hash: olderHash });
     expect(stale.error).not.toBeNull();
 
-    const signedIn = await client().auth.verifyOtp({ type: "magiclink", token_hash: newerHash });
+    const signedIn = await anonClient().auth.verifyOtp({
+      type: "magiclink",
+      token_hash: newerHash,
+    });
     expect(signedIn.error).toBeNull();
     expect(signedIn.data.user?.id).toBe(userId);
     expect(signedIn.data.session?.access_token).toBeTruthy();
 
-    const replay = await client().auth.verifyOtp({ type: "magiclink", token_hash: newerHash });
+    const replay = await anonClient().auth.verifyOtp({ type: "magiclink", token_hash: newerHash });
     expect(replay.error).not.toBeNull();
   });
 });

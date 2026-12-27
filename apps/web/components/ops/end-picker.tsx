@@ -1,13 +1,7 @@
 "use client";
 
 import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { ChoiceSelect } from "@/components/ui/choice-select";
 
 /**
  * When something staff set ends: a few durations, no end, or a date and
@@ -72,21 +66,14 @@ export function EndPicker({
   const dateMissing = value.preset === "date" && resolveEnd(value) === undefined;
   return (
     <div className="space-y-2">
-      <Select
+      <ChoiceSelect
+        id={id}
         value={value.preset}
-        onValueChange={(preset) => onChange({ ...value, preset: preset as EndPreset })}
-      >
-        <SelectTrigger id={id} field className="w-full">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {PRESETS.map((entry) => (
-            <SelectItem key={entry.value} value={entry.value}>
-              {entry.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+        choices={PRESETS}
+        onChange={(preset) => onChange({ ...value, preset })}
+        field
+        className="w-full"
+      />
       {value.preset === "date" && (
         <>
           <Input

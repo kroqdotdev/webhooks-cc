@@ -47,7 +47,6 @@ jobs:
       - name: Run tests
         run: pnpm --filter @webhooks-cc/sdk test
 
-      # Packed with pnpm, which turns workspace:* into real versions.
       - name: Pack SDK
         run: pnpm --filter @webhooks-cc/sdk pack --pack-destination "$RUNNER_TEMP"
 

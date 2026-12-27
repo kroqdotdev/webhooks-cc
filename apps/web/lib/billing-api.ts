@@ -1,28 +1,6 @@
 "use client";
 
-function withAuthHeaders(accessToken: string, init?: RequestInit): RequestInit {
-  const headers = new Headers(init?.headers);
-  headers.set("Authorization", `Bearer ${accessToken}`);
-  return {
-    ...init,
-    headers,
-  };
-}
-
-async function readJson<T>(response: Response): Promise<T> {
-  const data = (await response.json().catch(() => null)) as
-    (T & { error?: string }) | { error?: string } | null;
-
-  if (!response.ok) {
-    const message =
-      data && typeof data === "object" && "error" in data && typeof data.error === "string"
-        ? data.error
-        : `Request failed (${response.status})`;
-    throw new Error(message);
-  }
-
-  return data as T;
-}
+import { readJson, withAuthHeaders } from "@/lib/api-client";
 
 export type PaidPlan = "pro" | "business";
 export type BillingInterval = "month" | "year";
@@ -68,13 +46,6 @@ export async function keepBillingPlan(accessToken: string): Promise<void> {
     withAuthHeaders(accessToken, { method: "DELETE" })
   );
   await readJson<{ ok: true }>(response);
-}
-
-/** What each paid plan costs, for display (Polar holds the charged prices). */
-export { PLAN_PRICES } from "@/lib/plan-prices";
-
-export function planName(plan: string): string {
-  return plan === "business" ? "Business" : plan === "pro" ? "Pro" : "Free";
 }
 
 export async function cancelBillingSubscription(accessToken: string): Promise<void> {

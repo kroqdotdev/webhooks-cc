@@ -1,13 +1,15 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { listEndpointsForUser } from "@/lib/supabase/endpoints";
 import {
   getSharedEndpointsForUser,
   getShareMetadataForOwnedEndpoints,
   listTeamEndpoints,
-} from "@/lib/supabase/teams";
+} from "@/lib/supabase/teams-endpoints";
 import { replayRequests } from "@/lib/replay";
 import type { Database } from "@/lib/supabase/database";
+import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
+import { activateTeam, createTestTeam } from "./helpers/teams";
 
 /*
  * Accounts and teams with more endpoints than one `.in()` filter carries: the
@@ -20,11 +22,7 @@ const COUNT = 1100;
 /** PostgREST's cap on one answer (max rows). */
 const MAX_ROWS = 1000;
 
-const admin = createClient<Database>(
-  process.env.SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!,
-  { auth: { autoRefreshToken: false, persistSession: false } }
-);
+const admin = adminClient<Database>();
 
 const ts = Date.now();
 let ownerId: string;
@@ -36,36 +34,19 @@ let lapsedTeamId: string;
 let endpoints: { id: string; slug: string }[];
 
 async function createUser(name: string): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-many-endpoints-${name}-${ts}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  return data.user!.id;
-}
-
-async function createTeam(name: string, status: "active" | null): Promise<string> {
-  const { data, error } = await admin
-    .from("teams")
-    .insert({ name, created_by: ownerId, subscription_status: status, seats: status ? 2 : 0 })
-    .select("id")
-    .single();
-  if (error) throw error;
-  const { error: memberError } = await admin.from("team_members").insert([
-    { team_id: data.id, user_id: ownerId, role: "owner" },
-    { team_id: data.id, user_id: memberId, role: "member" },
-  ]);
-  if (memberError) throw memberError;
-  return data.id;
+  return createTestAccount(`test-many-endpoints-${name}-${ts}@webhooks-test.local`);
 }
 
 beforeAll(async () => {
   [ownerId, memberId, outsiderId] = await Promise.all(
     ["owner", "member", "outsider"].map(createUser)
   );
-  teamId = await createTeam("Many Endpoints", "active");
-  lapsedTeamId = await createTeam("Many Endpoints Lapsed", null);
+  teamId = await createTestTeam(ownerId, { name: "Many Endpoints", members: [memberId] });
+  await activateTeam(teamId, 2);
+  lapsedTeamId = await createTestTeam(ownerId, {
+    name: "Many Endpoints Lapsed",
+    members: [memberId],
+  });
 
   endpoints = [];
   for (let from = 0; from < COUNT; from += 550) {

@@ -8,11 +8,11 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { ChoiceSelect } from "@/components/ui/choice-select";
 import {
   Select,
   SelectContent,
@@ -22,7 +22,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Send } from "lucide-react";
 import { useAuth } from "@/components/providers/supabase-auth-provider";
 import { WEBHOOK_BASE_URL } from "@/lib/constants";
 import { trackTestWebhookSent } from "@/lib/analytics";
@@ -44,9 +43,8 @@ const GROUP_LABEL = "pl-2 text-xs font-semibold text-muted-foreground";
 
 interface SendWebhookDialogProps {
   slug: string;
-  /** Controlled open state, for opening from a menu; uses its own button otherwise. */
-  open?: boolean;
-  onOpenChange?: (open: boolean) => void;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
 }
 
 type TemplateSelectionByProvider = Record<TemplateProvider, string>;
@@ -57,27 +55,8 @@ function defaultTemplateSelection(): TemplateSelectionByProvider {
   ) as TemplateSelectionByProvider;
 }
 
-/**
- * The catalog labels each template "<Provider> template", with "(signed)" or
- * "(token)" when the request carries a signature or a secret token. The mode
- * list groups by that instead of repeating it on every option.
- */
-function templateOptionGroups() {
-  const signed: { id: TemplateProvider; label: string }[] = [];
-  const unsigned: { id: TemplateProvider; label: string }[] = [];
-  for (const option of WEB_TEMPLATE_PROVIDER_OPTIONS) {
-    const match = / template(?: \((signed|token)\))?$/.exec(option.label);
-    const name = match ? option.label.slice(0, match.index) : option.label;
-    if (match?.[1] === "signed") signed.push({ id: option.id, label: name });
-    else if (match?.[1] === "token")
-      signed.push({ id: option.id, label: `${name} (secret token)` });
-    else unsigned.push({ id: option.id, label: name });
-  }
-  return { signed, unsigned };
-}
-
-const { signed: SIGNED_TEMPLATE_OPTIONS, unsigned: UNSIGNED_TEMPLATE_OPTIONS } =
-  templateOptionGroups();
+const SIGNED_TEMPLATE_OPTIONS = WEB_TEMPLATE_PROVIDER_OPTIONS.filter((option) => option.signed);
+const UNSIGNED_TEMPLATE_OPTIONS = WEB_TEMPLATE_PROVIDER_OPTIONS.filter((option) => !option.signed);
 
 function parseHeaders(raw: string): Record<string, string> {
   const out: Record<string, string> = {};
@@ -91,26 +70,14 @@ function parseHeaders(raw: string): Record<string, string> {
     if (separator <= 0) continue;
     const key = line.slice(0, separator).trim();
     const value = line.slice(separator + 1).trim();
-    if (!key) continue;
     out[key] = value;
   }
 
   return out;
 }
 
-export function SendWebhookDialog({
-  slug,
-  open: controlledOpen,
-  onOpenChange,
-}: SendWebhookDialogProps) {
+export function SendWebhookDialog({ slug, open, onOpenChange }: SendWebhookDialogProps) {
   const { session } = useAuth();
-  const [internalOpen, setInternalOpen] = useState(false);
-  const controlled = controlledOpen !== undefined;
-  const open = controlled ? controlledOpen : internalOpen;
-  const setOpen = (next: boolean) => {
-    if (!controlled) setInternalOpen(next);
-    onOpenChange?.(next);
-  };
   const [mode, setMode] = useState<SendMode>("manual");
   const [templates, setTemplates] = useState<TemplateSelectionByProvider>(defaultTemplateSelection);
   const [method, setMethod] = useState<HttpMethod>("POST");
@@ -135,12 +102,6 @@ export function SendWebhookDialog({
     setStatus("idle");
     setStatusText("");
     setTemplateEventOverride("");
-    if (nextMode !== "manual") {
-      setTemplates((prev) => ({
-        ...prev,
-        [nextMode]: prev[nextMode] || getDefaultTemplateId(nextMode),
-      }));
-    }
   };
 
   const handleTemplateChange = (provider: TemplateProvider, templateId: string) => {
@@ -245,7 +206,7 @@ export function SendWebhookDialog({
   };
 
   const resetAndClose = (nextOpen: boolean) => {
-    setOpen(nextOpen);
+    onOpenChange(nextOpen);
     if (!nextOpen) {
       setStatus("idle");
       setStatusText("");
@@ -254,16 +215,6 @@ export function SendWebhookDialog({
 
   return (
     <Dialog open={open} onOpenChange={resetAndClose}>
-      {!controlled && (
-        <DialogTrigger
-          render={
-            <Button variant="surface" className="py-1.5! px-3! text-xs flex items-center gap-1.5" />
-          }
-        >
-          <Send className="h-3.5 w-3.5" />
-          Send
-        </DialogTrigger>
-      )}
       <DialogContent className="border shadow-float max-w-xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="font-bold tracking-normal">Send a test request</DialogTitle>
@@ -311,21 +262,14 @@ export function SendWebhookDialog({
                 <label htmlFor="send-template" className="block text-xs font-bold mb-2">
                   Template preset
                 </label>
-                <Select
+                <ChoiceSelect
+                  id="send-template"
                   value={selectedTemplateId}
-                  onValueChange={(value) => handleTemplateChange(mode, value)}
-                >
-                  <SelectTrigger id="send-template" field className="text-sm w-full h-auto">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {providerPresets.map((preset) => (
-                      <SelectItem key={preset.id} value={preset.id}>
-                        {preset.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  choices={providerPresets.map(({ id, label }) => ({ value: id, label }))}
+                  onChange={(value) => handleTemplateChange(mode, value)}
+                  field
+                  className="text-sm w-full h-auto"
+                />
               </div>
             )}
           </div>
@@ -393,22 +337,15 @@ export function SendWebhookDialog({
               <label htmlFor="send-method" className="block text-xs font-bold mb-2">
                 Method
               </label>
-              <Select
+              <ChoiceSelect
+                id="send-method"
                 value={method}
-                onValueChange={(value) => setMethod(value as HttpMethod)}
+                choices={["GET", "POST", "PUT", "PATCH", "DELETE"] as const}
+                onChange={setMethod}
                 disabled={isTemplateMode}
-              >
-                <SelectTrigger id="send-method" field className="text-sm w-full h-auto">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {(["GET", "POST", "PUT", "PATCH", "DELETE"] as const).map((m) => (
-                    <SelectItem key={m} value={m}>
-                      {m}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                field
+                className="text-sm w-full h-auto"
+              />
             </div>
             <div className="md:col-span-2">
               <label htmlFor="send-path" className="block text-xs font-bold mb-2">

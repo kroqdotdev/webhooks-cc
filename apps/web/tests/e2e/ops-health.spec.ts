@@ -1,12 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
-import { createClient } from "@supabase/supabase-js";
-import { admin, createTestUser, deleteTestUser, type TestUser } from "./helpers/auth";
 import {
-  createStaffUser,
-  deleteStaffUser,
-  signInStaff,
-  type StaffUser,
-} from "./helpers/staff-session";
+  admin,
+  createTestUser,
+  deleteTestUsers,
+  passwordSession,
+  type TestUser,
+} from "./helpers/auth";
+import { createStaffUser, signInStaff, type StaffUser } from "./helpers/staff-session";
 
 /**
  * The operations center's billing exceptions, system health and staff audit
@@ -55,18 +55,8 @@ test.afterAll(async () => {
     await admin.from("billing_exceptions").delete().eq("target_id", id);
     await admin.from("audit_events").delete().eq("target_id", id);
   }
-  // Each fixture on its own: one that setup never made, or whose cleanup
-  // fails, must not keep the other.
-  await Promise.allSettled([
-    customer ? deleteTestUser(customer.id) : Promise.resolve(),
-    other ? deleteTestUser(other.id) : Promise.resolve(),
-    staff
-      ? (async () => {
-          await admin.from("audit_events").delete().eq("actor_user_id", staff.id);
-          await deleteStaffUser(staff);
-        })()
-      : Promise.resolve(),
-  ]);
+  if (staff) await admin.from("audit_events").delete().eq("actor_user_id", staff.id);
+  await deleteTestUsers(customer, other, staff);
 });
 
 test("the overview shows what needs attention", async ({ page }) => {
@@ -279,18 +269,9 @@ test("system health shows the queues, failed deliveries, jobs and checks", async
 });
 
 test("a signed-in account that is not staff gets the missing page", async ({ page }) => {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL ?? process.env.SUPABASE_URL!;
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? process.env.SUPABASE_ANON_KEY!;
-  const client = createClient(supabaseUrl, anonKey, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-  const { data, error } = await client.auth.signInWithPassword({
-    email: customer.email,
-    password: customer.password,
-  });
-  if (error || !data.session) throw new Error(`Signing the customer in failed: ${error?.message}`);
+  const { access_token } = await passwordSession(customer);
   const response = await page.request.get("/api/ops/health", {
-    headers: { Authorization: `Bearer ${data.session.access_token}` },
+    headers: { Authorization: `Bearer ${access_token}` },
   });
   expect(response.status()).toBe(404);
 });

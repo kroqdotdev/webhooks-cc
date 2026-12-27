@@ -1,8 +1,12 @@
+import { LIVE_RESPONSE_OUTCOMES, type LiveResponse } from "@/lib/live-response";
 import { withStatus } from "@/lib/transient-errors";
 import { createAdminClient } from "./admin";
+import { byteaToBuffer } from "./destinations";
+import { ownedEndpointId } from "./endpoints";
 import { inChunks } from "./in-chunks";
 import type { Database, Json } from "./database";
-import { resolveEndpointAccess } from "./teams";
+import { resolveEndpointAccess } from "./teams-endpoints";
+import { asStringRecord } from "@/lib/string-record";
 import { deriveWebhookDetection } from "@/lib/webhook-detection";
 import { toEmailCapture, type EmailCapture } from "@/lib/email-capture";
 import {
@@ -23,6 +27,7 @@ import {
   type RequestHead,
 } from "@/lib/recent-requests";
 import { fromMicros, toMicros, type Arrival } from "@/lib/waits/cursor";
+import { isUuid } from "@/lib/uuid";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_LIST_LIMIT = 1000;
@@ -54,7 +59,6 @@ type SelectedRequestRow = Pick<
   /** What the app answered a live capture (column from migration 00091, written by 00092's record_live_response()). */
   live_response?: Json | null;
 };
-type OwnedEndpointRow = Pick<Database["public"]["Tables"]["endpoints"]["Row"], "id" | "slug">;
 /** Present when the select asked for it (the forwarding worker does). */
 type SelectedRequestRowWithQuery = SelectedRequestRow & {
   query_raw?: string | null;
@@ -92,7 +96,7 @@ export interface RequestRecord {
   /** True in a list read with `bodies=false`: the body was left out, not empty. */
   bodyOmitted?: true;
   queryParams: Record<string, string>;
-  /** The query string exactly as sent (since migration 00058; only where loaded for forwarding). */
+  /** The query string exactly as sent (since migration 00058), on reads that load it. */
   queryRaw?: string;
   contentType?: string;
   ip: string;
@@ -109,7 +113,7 @@ export interface RequestRecord {
   /** The response rule that chose the answer, by name or "Rule N"; null when no rule did. */
   responseRule?: string | null;
   /** What the local app answered, for a live capture (`whk tunnel --live`; column from migration 00091, written by 00092's record_live_response()). */
-  liveResponse?: LiveResponseRecord | Omit<LiveResponseRecord, "body"> | null;
+  liveResponse?: LiveResponse | Omit<LiveResponse, "body"> | null;
   detectedProvider?: string | null;
   detectedEvent?: string | null;
   /** "email" for captured emails (`email` is set), "http" for everything else. */
@@ -145,85 +149,16 @@ function parseMillis(timestamp: string): number {
   return Date.parse(timestamp);
 }
 
-function asStringRecord(value: Json): Record<string, string> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    return {};
-  }
-
-  return Object.fromEntries(
-    Object.entries(value).filter(([, item]) => typeof item === "string")
-  ) as Record<string, string>;
-}
-
-/**
- * Convert Postgres bytea to base64.
- *
- * PostgREST returns hex with prefix: "\\x808182"
- * Supabase Realtime (via wal2json) can return hex without prefix: "808182"
- * or a double-encoded bytea text representation: "\\x383038313832"
- *
- * Both are normalized to base64.
- */
+/** Convert Postgres bytea to base64. */
 export function byteaToBase64(value: string): string {
-  const hex = value.startsWith("\\x") ? value.slice(2) : value;
-  const bytes = Buffer.from(hex, "hex");
-
-  // Realtime can serialize bytea as the text representation of the hex value,
-  // then encode that string as bytea again. Since body_raw is only stored for
-  // non-UTF-8 payloads, an all-hex ASCII first decode is safe to unwrap.
-  if (bytes.length > 0 && bytes.length % 2 === 0 && isAsciiHex(bytes)) {
-    return Buffer.from(bytes.toString("ascii"), "hex").toString("base64");
-  }
-
-  return bytes.toString("base64");
+  return byteaToBuffer(value).toString("base64");
 }
-
-function isAsciiHex(bytes: Buffer): boolean {
-  return bytes.every(
-    (byte) =>
-      (byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 70) || (byte >= 97 && byte <= 102)
-  );
-}
-
-/**
- * The API's `liveResponse` on a request: what the local app answered a live
- * capture (`whk tunnel --live`; the column is from migration 00091, written
- * by 00092's record_live_response()), or what stood in for an answer.
- * `outcome` is "answered" when the app answered, else, each a 503 (502 or
- * 504 in rows from before November 2026): "offline" (no live session),
- * "timeout" (no answer within 25 s), "unreachable" (nothing on the port, or
- * the edge out of reach), "busy" or "refused": 400 for a path that would
- * have left the endpoint, 503 for an
- * answer not passed back (a download, a script or another non-API type, a
- * stated size over 1 MB), or the app's own status when the answer streamed
- * past 1 MB and was cut off.
- * `status` is what the sender got; `body` holds the first 64 KB as UTF-8
- * text or base64.
- */
-export interface LiveResponseRecord {
-  status: number | null;
-  headers: Record<string, string>;
-  body: string;
-  bodyTruncated: boolean;
-  bodyEncoding: "utf8" | "base64";
-  ms: number | null;
-  outcome: "answered" | "offline" | "timeout" | "unreachable" | "busy" | "refused";
-}
-
-const LIVE_OUTCOMES = new Set<LiveResponseRecord["outcome"]>([
-  "answered",
-  "offline",
-  "timeout",
-  "unreachable",
-  "busy",
-  "refused",
-]);
 
 /** `requests.live_response` as the API returns it; null when there is none. */
-export function toLiveResponse(value: Json | null | undefined): LiveResponseRecord | null {
+export function toLiveResponse(value: Json | null | undefined): LiveResponse | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const raw = value as Record<string, Json | undefined>;
-  const outcome = raw.outcome as LiveResponseRecord["outcome"];
+  const outcome = raw.outcome as LiveResponse["outcome"];
   return {
     status: typeof raw.status === "number" ? raw.status : null,
     headers: asStringRecord(raw.headers ?? null),
@@ -231,37 +166,56 @@ export function toLiveResponse(value: Json | null | undefined): LiveResponseReco
     bodyTruncated: raw.bodyTruncated === true,
     bodyEncoding: raw.bodyEncoding === "base64" ? "base64" : "utf8",
     ms: typeof raw.ms === "number" ? raw.ms : null,
-    outcome: LIVE_OUTCOMES.has(outcome) ? outcome : "answered",
+    outcome: LIVE_RESPONSE_OUTCOMES.has(outcome) ? outcome : "answered",
   };
 }
 
-function normalizeRequest(row: SelectedRequestRowWithQuery): RequestRecord {
+/** The captured columns as the API returns them, the same in a list and a search. */
+export function capturedFields(
+  row: Pick<
+    SelectedRequestRow,
+    | "id"
+    | "method"
+    | "path"
+    | "headers"
+    | "body"
+    | "body_raw"
+    | "query_params"
+    | "content_type"
+    | "ip"
+    | "size"
+    | "email"
+  > & { kind: string }
+) {
   const headers = asStringRecord(row.headers);
   const body = row.body ?? undefined;
-  const kind = row.kind === "email" ? "email" : "http";
-  // Provider detection reads webhook headers and payloads; emails have neither.
-  const detection =
-    kind === "email"
-      ? { detectedProvider: null, detectedEvent: null }
-      : deriveWebhookDetection({
-          headers,
-          body,
-          contentType: row.content_type ?? undefined,
-        });
-
+  const contentType = row.content_type ?? undefined;
+  const isEmail = row.kind === "email";
   return {
     id: row.id,
-    endpointId: row.endpoint_id,
     method: row.method,
     path: row.path,
     headers,
     body,
     bodyRaw: row.body_raw ? byteaToBase64(row.body_raw) : undefined,
     queryParams: asStringRecord(row.query_params),
-    ...(row.query_raw ? { queryRaw: row.query_raw } : {}),
-    contentType: row.content_type ?? undefined,
+    contentType,
     ip: row.ip,
     size: row.size,
+    // Provider detection reads webhook headers and payloads; emails have neither.
+    ...(isEmail
+      ? { detectedProvider: null, detectedEvent: null }
+      : deriveWebhookDetection({ headers, body, contentType })),
+    kind: isEmail ? ("email" as const) : ("http" as const),
+    email: isEmail ? toEmailCapture(row.email) : null,
+  };
+}
+
+function normalizeRequest(row: SelectedRequestRowWithQuery): RequestRecord {
+  return {
+    ...capturedFields(row),
+    endpointId: row.endpoint_id,
+    ...(row.query_raw ? { queryRaw: row.query_raw } : {}),
     receivedAt: parseMillis(row.received_at),
     signatureVerified: row.signature_verified ?? null,
     signatureError: redactSignatureError(row.signature_error),
@@ -269,11 +223,7 @@ function normalizeRequest(row: SelectedRequestRowWithQuery): RequestRecord {
     responseStatus: row.response_status ?? null,
     responseRule: row.response_rule ?? null,
     liveResponse: toLiveResponse(row.live_response),
-    detectedProvider: detection.detectedProvider,
-    detectedEvent: detection.detectedEvent,
-    kind,
-    email: kind === "email" ? toEmailCapture(row.email) : null,
-    ...(kind === "email" && row.request_parses ? { parsed: parsedOf(row.request_parses) } : {}),
+    ...(row.kind === "email" && row.request_parses ? { parsed: parsedOf(row.request_parses) } : {}),
   };
 }
 
@@ -392,12 +342,9 @@ function clampLimit(limit: number | undefined, fallback: number): number {
  * A page cursor: the last row's position in (received_at, id) order and the
  * retention cutoff pinned for the walk. The next page reads strictly after
  * that row, so requests arriving or deleted while someone pages through
- * never shift a page: none is skipped, none comes twice. Cursors written
- * before this hold an offset instead and are still read, the old way.
+ * never shift a page: none is skipped, none comes twice.
  */
-type PageCursor =
-  | { at: string; id: string; cutoff: number; offset?: undefined }
-  | { offset: number; cutoff: number; at?: undefined; id?: undefined };
+type PageCursor = { at: string; id: string; cutoff: number };
 
 function encodeCursor(at: string, id: string, cutoff: number): string {
   return Buffer.from(JSON.stringify({ at, id, cutoff }), "utf8").toString("base64url");
@@ -410,14 +357,12 @@ const CURSOR_PIN_MS = DAY_MS;
 // filter, so only a plain timestamp and a uuid are accepted.
 const CURSOR_TIMESTAMP =
   /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}(:?\d{2})?)?$/;
-const CURSOR_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function decodeCursor(cursor: string | undefined): PageCursor | null {
   if (!cursor) return null;
 
   try {
     const parsed = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")) as {
-      offset?: unknown;
       at?: unknown;
       id?: unknown;
       cutoff?: unknown;
@@ -438,18 +383,9 @@ function decodeCursor(cursor: string | undefined): PageCursor | null {
       typeof parsed.id === "string" &&
       CURSOR_TIMESTAMP.test(parsed.at) &&
       Number.isFinite(Date.parse(parsed.at)) &&
-      CURSOR_ID.test(parsed.id)
+      isUuid(parsed.id)
     ) {
       return { at: parsed.at, id: parsed.id, cutoff: parsed.cutoff };
-    }
-
-    if (
-      parsed.at === undefined &&
-      typeof parsed.offset === "number" &&
-      Number.isInteger(parsed.offset) &&
-      parsed.offset >= 0
-    ) {
-      return { offset: parsed.offset, cutoff: parsed.cutoff };
     }
 
     return null;
@@ -458,27 +394,9 @@ function decodeCursor(cursor: string | undefined): PageCursor | null {
   }
 }
 
-async function getOwnedEndpoint(userId: string, slug: string): Promise<OwnedEndpointRow | null> {
-  const admin = createAdminClient();
-  const { data, error } = await admin
-    .from("endpoints")
-    .select("id, slug")
-    .eq("user_id", userId)
-    .eq("slug", slug.toLowerCase())
-    .returns<OwnedEndpointRow>()
-    .maybeSingle();
-
-  if (error) {
-    throw error;
-  }
-
-  return data;
-}
-
 /**
- * Like getOwnedEndpoint, but also allows access if the user is a team member
- * with shared access to the endpoint. Returns the endpoint info plus the owner's
- * userId for retention lookups.
+ * An endpoint the user owns, or has through a team that shares it, with the
+ * owner's userId for retention lookups.
  */
 async function getAccessibleEndpoint(
   userId: string,
@@ -522,12 +440,6 @@ function applyEndpointCutoff<Q extends { gte: (column: string, value: string) =>
 interface Retention {
   /** Rows received before this instant are outside the owner's window. */
   cutoff: number;
-  /**
-   * A request billed to a team's pooled quota keeps the team's retention, not
-   * the owner's (cleanup_expired_requests() deletes it by the team's), so the
-   * owner's window never hides it. Always true since migration 00067.
-   */
-  exemptTeamBilled: boolean;
 }
 
 async function getUserRetention(userId: string): Promise<Retention> {
@@ -546,20 +458,19 @@ async function getUserRetention(userId: string): Promise<Retention> {
     throw error;
   }
 
-  // The hourly cleanup deletes what is older; this hides what it has not
-  // reached yet.
+  // The cleanup, every 10 minutes, deletes what is older; this hides what it
+  // has not reached yet.
   const days = retentionDays(user?.plan, {
     days: user?.retention_floor_days ?? null,
     until: user?.retention_floor_until ?? null,
   });
-  return {
-    cutoff: Date.now() - days * DAY_MS,
-    exemptTeamBilled: true,
-  };
+  return { cutoff: Date.now() - days * DAY_MS };
 }
 
 /**
- * PostgREST `or()` filter that keeps team-billed rows past the cutoff. It stays
+ * PostgREST `or()` filter that keeps team-billed rows past the cutoff: they
+ * keep the team's retention, not the owner's (cleanup_expired_requests()
+ * deletes them by the team's). It stays
  * a separate conjunct from any caller-supplied `since`/`after` bound, which must
  * keep applying to team-billed rows too.
  */
@@ -567,10 +478,6 @@ function retentionOrFilter(cutoff: number): string {
   return `team_id.not.is.null,received_at.gte.${new Date(cutoff).toISOString()}`;
 }
 
-/**
- * Requests by id with no access check, for server work that already knows
- * which rows it may read (the email forwarding worker claims them).
- */
 /**
  * Hides rows past retention on a query of one endpoint's requests, as the
  * readers do: the owner's plan window (team-billed rows keep the team's)
@@ -602,9 +509,7 @@ export async function getRetainedRequestsByIds(
   if (ids.length === 0) return [];
   const query = createAdminClient()
     .from("requests")
-    .select(
-      "id, endpoint_id, method, path, headers, body, body_raw, query_params, query_raw, content_type, ip, size, received_at, team_id, signature_verified, signature_error, signing_provider, response_status, response_rule, live_response, kind, email, request_parses(status, result)"
-    )
+    .select(FULL_REQUEST_COLUMNS)
     .eq("endpoint_id", endpointId)
     .in("id", ids);
   await applyRequestRetention(query, endpointId);
@@ -615,7 +520,7 @@ export async function getRetainedRequestsByIds(
 
 /** The columns the live stream sends (see toStreamRequest in app/api/stream). */
 const STREAM_REQUEST_COLUMNS =
-  "id, endpoint_id, method, path, headers, body, body_raw, query_params, content_type, ip, size, received_at, team_id, signature_verified, signature_error, signing_provider, response_status, response_rule, live_response, kind, email";
+  "id, endpoint_id, method, path, headers, body, body_raw, query_params, query_raw, content_type, ip, size, received_at, team_id, signature_verified, signature_error, signing_provider, response_status, response_rule, live_response, kind, email";
 
 /** An endpoint's retained requests among `ids`, with only what the live stream sends. */
 export async function getStreamRequestsByIds(
@@ -629,7 +534,7 @@ export async function getStreamRequestsByIds(
     .eq("endpoint_id", endpointId)
     .in("id", ids);
   await applyRequestRetention(query, endpointId);
-  const { data, error } = await query.returns<SelectedRequestRow[]>();
+  const { data, error } = await query.returns<SelectedRequestRowWithQuery[]>();
   if (error) throw error;
   return (data ?? []).map(normalizeRequest);
 }
@@ -690,14 +595,16 @@ export async function getNewestRetainedRequestId(
   return data?.id ?? null;
 }
 
+/**
+ * Requests by id with no access check, for server work that already knows
+ * which rows it may read (the forwarding and parse workers claim them).
+ */
 export async function getRequestsByIds(ids: string[]): Promise<RequestRecord[]> {
   if (ids.length === 0) return [];
   const admin = createAdminClient();
   const { data, error, status } = await admin
     .from("requests")
-    .select(
-      "id, endpoint_id, method, path, headers, body, body_raw, query_params, query_raw, content_type, ip, size, received_at, team_id, signature_verified, signature_error, signing_provider, response_status, response_rule, live_response, kind, email, request_parses(status, result)"
-    )
+    .select(FULL_REQUEST_COLUMNS)
     .in("id", ids)
     .returns<SelectedRequestRowWithQuery[]>();
   if (error) throw withStatus(error, status);
@@ -765,9 +672,7 @@ export async function getRequestByIdForUser(
   // Fetch request without user_id filter — we check access via endpoint ownership or team membership
   const { data, error } = await admin
     .from("requests")
-    .select(
-      "id, endpoint_id, method, path, headers, body, body_raw, query_params, content_type, ip, size, received_at, team_id, signature_verified, signature_error, signing_provider, response_status, response_rule, live_response, kind, email, request_parses(status, result)"
-    )
+    .select(FULL_REQUEST_COLUMNS)
     .eq("id", requestId)
     .returns<SelectedRequestRow>()
     .maybeSingle();
@@ -786,19 +691,15 @@ export async function getRequestByIdForUser(
     .eq("id", row.endpoint_id)
     .maybeSingle();
 
+  if (endpointData.error) throw endpointData.error;
   if (!endpointData.data || !endpointData.data.user_id) return null;
 
   const access = await resolveEndpointAccess(userId, endpointData.data.slug);
   if (!access) return null;
 
   const retention = await getUserRetention(access.ownerId);
-  const teamBilled = row.team_id !== null;
-  if (
-    !(retention.exemptTeamBilled && teamBilled) &&
-    parseMillis(row.received_at) < retention.cutoff
-  ) {
-    return null;
-  }
+  // Team-billed rows keep the team's retention (see retentionOrFilter).
+  if (row.team_id === null && parseMillis(row.received_at) < retention.cutoff) return null;
   const ownCutoff = endpointCutoff(access.retentionDays);
   if (ownCutoff !== null && parseMillis(row.received_at) < ownCutoff) return null;
 
@@ -818,17 +719,18 @@ export async function requestScope(userId: string, slug: string): Promise<Reques
   return { endpoint, retention: await getUserRetention(endpoint.ownerId) };
 }
 
+/** One request in full, with its parse's result. */
+const FULL_REQUEST_COLUMNS =
+  "id, endpoint_id, method, path, headers, body, body_raw, query_params, query_raw, content_type, ip, size, received_at, team_id, signature_verified, signature_error, signing_provider, response_status, response_rule, live_response, kind, email, request_parses(status, result)";
+
 const LIST_REQUEST_COLUMNS =
-  "id, endpoint_id, method, path, headers, body, body_raw, query_params, content_type, ip, size, received_at, team_id, signature_verified, signature_error, signing_provider, response_status, response_rule, live_response, kind, email, request_parses(status, summary)";
+  "id, endpoint_id, method, path, headers, body, body_raw, query_params, query_raw, content_type, ip, size, received_at, team_id, signature_verified, signature_error, signing_provider, response_status, response_rule, live_response, kind, email, request_parses(status, summary)";
 
 /** The same without what was sent and what a local app answered: most of a page's weight. */
 const LIST_COLUMNS_WITHOUT_BODIES =
-  "id, endpoint_id, method, path, headers, query_params, content_type, ip, size, received_at, team_id, signature_verified, signature_error, signing_provider, response_status, response_rule, live_status:live_response->status, live_headers:live_response->headers, live_truncated:live_response->bodyTruncated, live_encoding:live_response->bodyEncoding, live_ms:live_response->ms, live_outcome:live_response->outcome, kind, email, request_parses(status, summary)";
+  "id, endpoint_id, method, path, headers, query_params, query_raw, content_type, ip, size, received_at, team_id, signature_verified, signature_error, signing_provider, response_status, response_rule, live_status:live_response->status, live_headers:live_response->headers, live_truncated:live_response->bodyTruncated, live_encoding:live_response->bodyEncoding, live_ms:live_response->ms, live_outcome:live_response->outcome, kind, email, request_parses(status, summary)";
 
-type RowWithoutBody = Omit<
-  SelectedRequestRowWithQuery,
-  "body" | "body_raw" | "live_response" | "query_raw"
-> &
+type RowWithoutBody = Omit<SelectedRequestRowWithQuery, "body" | "body_raw" | "live_response"> &
   Record<
     | "live_status"
     | "live_headers"
@@ -876,9 +778,9 @@ function normalizeWithoutBody(row: RowWithoutBody): RequestRecord {
     bodyOmitted: true,
   };
   if (liveResponse) {
-    const answer: Partial<LiveResponseRecord> = { ...liveResponse };
+    const answer: Partial<LiveResponse> = { ...liveResponse };
     delete answer.body;
-    record.liveResponse = answer as Omit<LiveResponseRecord, "body">;
+    record.liveResponse = answer as Omit<LiveResponse, "body">;
   }
   if (record.kind === "http") {
     delete record.detectedEvent;
@@ -930,15 +832,9 @@ async function newestRequests<Row>(
 ): Promise<Row[]> {
   const query = createAdminClient().from("requests").select(columns).eq("endpoint_id", endpoint.id);
 
-  if (retention.exemptTeamBilled) {
-    query.or(retentionOrFilter(retention.cutoff));
-    if (input.since !== undefined) {
-      query.gte("received_at", new Date(input.since).toISOString());
-    }
-  } else {
-    const floor =
-      input.since === undefined ? retention.cutoff : Math.max(input.since, retention.cutoff);
-    query.gte("received_at", new Date(floor).toISOString());
+  query.or(retentionOrFilter(retention.cutoff));
+  if (input.since !== undefined) {
+    query.gte("received_at", new Date(input.since).toISOString());
   }
   applyEndpointCutoff(query, endpoint.retentionDays);
   if (input.kind) {
@@ -977,7 +873,7 @@ export async function listRequestsForEndpointByUser(
 
 function toRequestHead(row: HeadRow): RequestHead {
   const signatureError = redactSignatureError(row.signature_error);
-  const live = row.live_outcome as LiveResponseRecord["outcome"] | null;
+  const live = row.live_outcome as LiveResponse["outcome"] | null;
   return {
     id: row.id,
     receivedAt: parseMillis(row.received_at),
@@ -986,9 +882,17 @@ function toRequestHead(row: HeadRow): RequestHead {
     ...(row.signing_provider != null ? { signingProvider: row.signing_provider } : {}),
     ...(row.response_status != null ? { responseStatus: row.response_status } : {}),
     ...(row.response_rule != null ? { responseRule: row.response_rule } : {}),
-    ...(live !== null ? { liveOutcome: LIVE_OUTCOMES.has(live) ? live : "answered" } : {}),
+    ...(live !== null ? { liveOutcome: LIVE_RESPONSE_OUTCOMES.has(live) ? live : "answered" } : {}),
     ...(row.kind === "email" && row.request_parses ? { parsed: parsedOf(row.request_parses) } : {}),
   };
+}
+
+/** The heads of these requests by id. The caller has checked who may see them. */
+export async function readRequestHeads(ids: string[]): Promise<Map<string, RequestHead>> {
+  const rows = await inChunks(ids, (chunk) =>
+    createAdminClient().from("requests").select(HEAD_COLUMNS).in("id", chunk).returns<HeadRow[]>()
+  );
+  return new Map(rows.map((row) => [row.id, toRequestHead(row)]));
 }
 
 /**
@@ -1118,16 +1022,6 @@ export async function readArrivals(
   return normalizeListed(rows, bodies);
 }
 
-export async function listNewRequestsForEndpointByUser(input: {
-  userId: string;
-  slug: string;
-  after: number;
-  limit?: number;
-}): Promise<RequestRecord[] | null> {
-  const page = await listRequestsAfterCursorForEndpointByUser(input);
-  return page && page.records;
-}
-
 /** Position of a request in (received_at, id) order, at full database precision. */
 export interface RequestCursor {
   receivedAt: string;
@@ -1155,12 +1049,7 @@ export async function listRequestsAfterCursorForEndpointByUser(input: {
 
   const retention = await getUserRetention(endpoint.ownerId);
 
-  const query = admin
-    .from("requests")
-    .select(
-      "id, endpoint_id, method, path, headers, body, body_raw, query_params, content_type, ip, size, received_at, team_id, signature_verified, signature_error, signing_provider, response_status, response_rule, live_response, kind, email, request_parses(status, summary)"
-    )
-    .eq("endpoint_id", endpoint.id);
+  const query = admin.from("requests").select(LIST_REQUEST_COLUMNS).eq("endpoint_id", endpoint.id);
 
   if (input.cursor) {
     const at = `"${input.cursor.receivedAt}"`;
@@ -1172,11 +1061,7 @@ export async function listRequestsAfterCursorForEndpointByUser(input: {
     query.gt("received_at", new Date(input.after).toISOString());
   }
 
-  if (retention.exemptTeamBilled) {
-    query.or(retentionOrFilter(retention.cutoff));
-  } else {
-    query.gte("received_at", new Date(retention.cutoff).toISOString());
-  }
+  query.or(retentionOrFilter(retention.cutoff));
   applyEndpointCutoff(query, endpoint.retentionDays);
 
   const { data, error } = await query
@@ -1224,23 +1109,18 @@ export async function listPaginatedRequestsForEndpointByUser(input: {
   // while someone pages through, but by a day at most: a cursor is the
   // client's to forge, and an earlier cutoff would show rows past retention.
   const cutoff = Math.max(decoded?.cutoff ?? retention.cutoff, retention.cutoff - CURSOR_PIN_MS);
-  const offset = decoded?.offset ?? 0;
 
   const query = admin
     .from("requests")
     .select(listColumns(input.bodies))
     .eq("endpoint_id", endpoint.id);
 
-  if (retention.exemptTeamBilled) {
-    query.or(retentionOrFilter(cutoff));
-  } else {
-    query.gte("received_at", new Date(cutoff).toISOString());
-  }
+  query.or(retentionOrFilter(cutoff));
   applyEndpointCutoff(query, endpoint.retentionDays);
   if (input.kind) {
     query.eq("kind", input.kind);
   }
-  if (decoded?.at !== undefined) {
+  if (decoded) {
     const at = `"${decoded.at}"`;
     query.or(`received_at.lt.${at},and(received_at.eq.${at},id.lt.${decoded.id})`);
     // Implied by the filter above; a plain range lets the index scan start
@@ -1252,7 +1132,7 @@ export async function listPaginatedRequestsForEndpointByUser(input: {
   const { data, error } = await query
     .order("received_at", { ascending: false })
     .order("id", { ascending: false })
-    .range(offset, offset + limit)
+    .limit(limit + 1)
     .returns<(SelectedRequestRow | RowWithoutBody)[]>();
 
   if (error) {
@@ -1277,15 +1157,15 @@ export async function clearRequestsForEndpointByUser(input: {
   before?: number;
 }): Promise<ClearRequestsResult | null> {
   const admin = createAdminClient();
-  const endpoint = await getOwnedEndpoint(input.userId, input.slug);
-  if (!endpoint) {
+  const endpointId = await ownedEndpointId(input.userId, input.slug);
+  if (!endpointId) {
     return null;
   }
 
   const countQuery = admin
     .from("requests")
     .select("id", { count: "exact", head: true })
-    .eq("endpoint_id", endpoint.id);
+    .eq("endpoint_id", endpointId);
 
   if (input.before !== undefined) {
     countQuery.lt("received_at", new Date(input.before).toISOString());
@@ -1296,7 +1176,7 @@ export async function clearRequestsForEndpointByUser(input: {
     throw countError;
   }
 
-  const deleteQuery = admin.from("requests").delete().eq("endpoint_id", endpoint.id);
+  const deleteQuery = admin.from("requests").delete().eq("endpoint_id", endpointId);
   if (input.before !== undefined) {
     deleteQuery.lt("received_at", new Date(input.before).toISOString());
   }
@@ -1323,12 +1203,7 @@ export async function listRequestsForSandboxEndpoint(
   input: { since?: number; limit?: number; maxLimit: number }
 ): Promise<RequestRecord[]> {
   const admin = createAdminClient();
-  const query = admin
-    .from("requests")
-    .select(
-      "id, endpoint_id, method, path, headers, body, body_raw, query_params, content_type, ip, size, received_at, team_id, signature_verified, signature_error, signing_provider, response_status, response_rule, live_response, kind, email, request_parses(status, summary)"
-    )
-    .eq("endpoint_id", endpointId);
+  const query = admin.from("requests").select(LIST_REQUEST_COLUMNS).eq("endpoint_id", endpointId);
   if (input.since !== undefined) {
     query.gte("received_at", new Date(input.since).toISOString());
   }
@@ -1348,9 +1223,7 @@ export async function getSandboxRequest(
   const admin = createAdminClient();
   const { data, error } = await admin
     .from("requests")
-    .select(
-      "id, endpoint_id, method, path, headers, body, body_raw, query_params, content_type, ip, size, received_at, team_id, signature_verified, signature_error, signing_provider, response_status, response_rule, live_response, kind, email, request_parses(status, result)"
-    )
+    .select(FULL_REQUEST_COLUMNS)
     .eq("id", requestId)
     .returns<SelectedRequestRow>()
     .maybeSingle();

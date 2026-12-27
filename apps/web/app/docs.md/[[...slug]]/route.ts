@@ -16,17 +16,12 @@ export async function generateStaticParams() {
 /**
  * A docs page as markdown, for agents: at /docs.md for the docs root and at
  * /docs/<slug>.md, or at the page's own URL for an Accept header that
- * prefers text/markdown (proxy.ts rewrites both here).
+ * prefers text/markdown (next.config.ts rewrites both here).
  */
 export async function GET(_request: Request, { params }: { params: Promise<{ slug?: string[] }> }) {
   const { slug } = await params;
   const doc = await getDocBySlug(slug?.join("/") ?? "");
-  if (!doc) {
-    return new Response("Not Found", {
-      status: 404,
-      headers: { "Content-Type": "text/plain; charset=utf-8" },
-    });
-  }
+  if (!doc) return new Response("Not Found", { status: 404 });
   return new Response(buildDocMarkdown(doc, publicEnv().NEXT_PUBLIC_APP_URL), {
     headers: MARKDOWN_RESPONSE_HEADERS,
   });

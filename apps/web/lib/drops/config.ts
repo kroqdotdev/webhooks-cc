@@ -174,12 +174,14 @@ export function parseFileDropConfig(
   const username = text(config.username, 128);
   // eslint-disable-next-line no-control-regex
   if (!username || /[\r\n\u0000]/.test(username)) return "config.username is the login name.";
-  const hostKey =
-    protocol === "sftp" &&
-    typeof config.hostKey === "string" &&
-    /^SHA256:[A-Za-z0-9+/]{43}$/.test(config.hostKey)
-      ? config.hostKey
-      : null;
+  // Refused rather than dropped: without a pin the first key the server shows is trusted.
+  let hostKey: string | null = null;
+  if (protocol === "sftp" && config.hostKey) {
+    hostKey = String(config.hostKey).trim().replace(/=$/, "");
+    if (!/^SHA256:[A-Za-z0-9+/]{43}$/.test(hostKey)) {
+      return "config.hostKey is a host key's SHA-256 fingerprint as ssh-keygen -l prints it (SHA256:...).";
+    }
+  }
   return {
     ...common,
     protocol,

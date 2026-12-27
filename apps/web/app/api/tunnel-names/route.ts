@@ -1,7 +1,7 @@
 import { auditUserAction } from "@/lib/audit";
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
 import { reportError } from "@/lib/observability";
-import { applyRateLimitHeaders } from "@/lib/rate-limit";
+import { applyRateLimitHeaders, rateLimitedJson } from "@/lib/rate-limit";
 import { checkAccountRateLimit } from "@/lib/rate-limit-overrides";
 import { SUSPENDED, sharingSuspended } from "@/lib/tunnels/accounts";
 import { sharingOff, tunnelConfig } from "@/lib/tunnels/config";
@@ -90,6 +90,7 @@ export async function POST(request: Request) {
     RESERVE_WINDOW_MS
   );
   if (rateLimit.response) return rateLimit.response;
+  const reply = rateLimitedJson(rateLimit);
 
   const parsed = await parseJsonBodyWith(request, reserveBody, { message: "Invalid JSON body" });
   if ("error" in parsed) return parsed.error;
@@ -104,8 +105,7 @@ export async function POST(request: Request) {
   const teamId = typeof body.team === "string" && body.team ? body.team : null;
 
   try {
-    if (await sharingSuspended(auth.userId))
-      return applyRateLimitHeaders(Response.json({ error: SUSPENDED }, { status: 403 }), rateLimit);
+    if (await sharingSuspended(auth.userId)) return reply({ error: SUSPENDED }, 403);
     const plan = await tunnelPlanOf(auth.userId);
     if (!plan) return Response.json({ error: "Account not found" }, { status: 404 });
     const result = await reserveName(auth.userId, plan, body.name, teamId);
@@ -117,10 +117,7 @@ export async function POST(request: Request) {
         teamId,
         metadata: { name: body.name.slice(0, 40) },
       });
-      return applyRateLimitHeaders(
-        Response.json({ error: result.error }, { status: result.status }),
-        rateLimit
-      );
+      return reply({ error: result.error }, result.status);
     }
     if (result.reserved)
       await auditUserAction(request, auth.userId, {
@@ -132,10 +129,7 @@ export async function POST(request: Request) {
     const [shown] = await apiNames(
       (await namesView(auth.userId, plan)).names.filter((n) => n.name === result.name)
     );
-    return applyRateLimitHeaders(
-      Response.json({ name: shown }, { status: result.reserved ? 201 : 200 }),
-      rateLimit
-    );
+    return reply({ name: shown }, result.reserved ? 201 : 200);
   } catch (error) {
     reportError("Failed to reserve a tunnel name", error);
     return Response.json({ error: "Internal server error" }, { status: 500 });

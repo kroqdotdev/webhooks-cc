@@ -1,4 +1,5 @@
 import { isChatUrl, resolveFormat } from "@/lib/forwarding/format";
+import { isUuid } from "@/lib/uuid";
 
 /**
  * Fix prompts: a failed delivery handed to a coding agent in one click. The
@@ -101,8 +102,6 @@ export function fixPromptFormat(
   return null;
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 function httpStatus(status: number | null | undefined): number | null {
   return typeof status === "number" && Number.isInteger(status) && status >= 100 && status <= 599
     ? status
@@ -121,7 +120,7 @@ export function buildFixPrompt(
 ): string | null {
   const id = String(delivery.id ?? "").toLowerCase();
   const requestId = String(delivery.requestId ?? "").toLowerCase();
-  if (!UUID.test(id) || !UUID.test(requestId)) return null;
+  if (!isUuid(id) || !isUuid(requestId)) return null;
   const status = httpStatus(delivery.lastStatus);
   const failure =
     status !== null ? `status ${status}` : ERROR_KIND_WORDS[deliveryErrorKind(delivery.lastError)];

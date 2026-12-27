@@ -2,11 +2,13 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { NextConfig } from "next";
 import { CLI_MINIMUM_HEADER, CLI_MINIMUM_VERSION } from "./lib/cli-minimum-version";
+import { MARKDOWN_TWIN_HEADER } from "./lib/markdown-negotiation";
 import {
   MALFORMED_ROUTER_STATE,
   ROUTER_STATE_HEADER,
   ROUTER_STATE_REFUSED_PATH,
 } from "./lib/router-state-header";
+import { MAILHOOKS_MISSING_HEADER, MAILHOOKS_PAGES, mailhooksOrigin } from "./lib/site";
 
 // auth.md discovery URL. Mirrors lib/agent/metadata.ts buildAuthMdUrl(), but
 // resolved here from raw env because next.config runs outside the app's lazy
@@ -38,9 +40,8 @@ const markdownTwin = (pathname: string) =>
 // This reaches the markdown responses; Next replaces Vary on the pages it
 // renders, so the HTML variant only gets it from the edge.
 const varyAccept = { key: "Vary", value: "Accept" };
-// Set by proxy.ts on a request that prefers markdown; the name is
-// MARKDOWN_TWIN_HEADER in lib/markdown-negotiation.ts.
-const prefersMarkdown = [{ type: "header" as const, key: "x-markdown-twin", value: "1" }];
+// Set by proxy.ts on a request that prefers markdown.
+const prefersMarkdown = [{ type: "header" as const, key: MARKDOWN_TWIN_HEADER, value: "1" }];
 
 // The router's own fetches of a page (RSC payloads) must never come from the
 // browser's HTTP cache. Next marks a prerendered page "s-maxage=...,
@@ -58,27 +59,20 @@ const noStore = {
 
 // mailhooks.cc (lib/site.ts): its own pages live in app/mailhooks and are
 // served at its root by host. A host match ignores the port.
-function hostnameOf(value: string | undefined): string | null {
-  try {
-    return value ? new URL(value).hostname : null;
-  } catch {
-    return null;
-  }
-}
-const mailhooksHost = hostnameOf(process.env.NEXT_PUBLIC_MAILHOOKS_URL);
+const mailhooks = mailhooksOrigin();
+const mailhooksHost = mailhooks && new URL(mailhooks).hostname;
 // The value is a regular expression: every special character is escaped
 // (a hostname has dots), so it matches the host exactly.
 const onMailhooks = mailhooksHost
   ? [{ type: "host" as const, value: mailhooksHost.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") }]
   : [];
-// A mailhooks.cc path neither site serves, marked by proxy.ts
-// (MAILHOOKS_MISSING_HEADER in lib/site.ts), gets mailhooks.cc's own 404.
+// A mailhooks.cc path neither site serves, marked by proxy.ts, gets mailhooks.cc's own 404.
 // Only on the mail host, and only on paths proxy.ts runs for (the lookahead
 // is its matcher's): there the proxy has dropped any marker a client sent,
 // so nobody can ask for the 404 page in place of a script or an icon.
 const missingOnMailhooks = [
   ...onMailhooks,
-  { type: "header" as const, key: "x-whk-missing", value: "1" },
+  { type: "header" as const, key: MAILHOOKS_MISSING_HEADER, value: "1" },
 ];
 const proxiedPaths =
   "/:path((?!_next/static|_next/image|favicon\\.ico|robots\\.txt|sitemap\\.(?:xml|txt|rss)).*)";
@@ -94,14 +88,12 @@ const mailhooksRewrites = mailhooksHost
   ? [
       { source: proxiedPaths, has: missingOnMailhooks, destination: "/mailhooks/missing" },
       { source: "/", has: onMailhooks, destination: "/mailhooks" },
-      { source: "/pricing", has: onMailhooks, destination: "/mailhooks/pricing" },
-      { source: "/parse", has: onMailhooks, destination: "/mailhooks/parse" },
-      { source: "/guides", has: onMailhooks, destination: "/mailhooks/guides" },
+      ...MAILHOOKS_PAGES.map((source) => ({
+        source,
+        has: onMailhooks,
+        destination: `/mailhooks${source}`,
+      })),
       { source: "/parse/:path*", has: onMailhooks, destination: "/mailhooks/parse/:path*" },
-      // The feature pages (lib/mailhooks-features.ts).
-      ...["/google-sheets", "/file-drops", "/custom-domains", "/ai-setup", "/integrations"].map(
-        (source) => ({ source, has: onMailhooks, destination: `/mailhooks${source}` })
-      ),
       { source: "/robots.txt", has: onMailhooks, destination: "/mailhooks/robots.txt" },
       // The same sitemap as XML, plain text and RSS (lib/sitemap.ts).
       ...["/sitemap.xml", "/sitemap.txt", "/sitemap.rss"].map((source) => ({
@@ -207,12 +199,6 @@ const nextConfig: NextConfig = {
         // The auth.md v0.1 routes are retired and answer 410. `:path*` matches the bare /api/agent/auth too.
         source: "/api/agent/auth/:path*",
         headers: [{ key: "Link", value: linkHeader(`<${appUrl}/auth.md>; rel="deprecation"`) }],
-      },
-      {
-        // Explicit X-Robots-Tag header at the Next.js router layer in addition
-        // to proxy.ts and layout metadata so crawlers always see noindex.
-        source: "/dashboard/:path*",
-        headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
       },
       {
         // GoTrue fetches its email templates from here, through Cloudflare.
@@ -384,8 +370,7 @@ const nextConfig: NextConfig = {
       },
       {
         // Written before whk share and live tunnels, and aimed at the same
-        // search as /compare/ngrok, which is the page kept up to date. Its
-        // row is unpublished when this ships, like the two above.
+        // search as /compare/ngrok, which is the page kept up to date.
         source: "/blog/ngrok-alternative-webhook-testing-2026",
         destination: "/compare/ngrok",
         permanent: true,

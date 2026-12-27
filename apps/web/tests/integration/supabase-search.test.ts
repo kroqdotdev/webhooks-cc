@@ -1,39 +1,13 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
-import { countSearchRequestsForUser, searchRequestsForUser } from "@/lib/supabase/search";
+import { countRequests, searchRequests } from "./helpers/search";
+import { adminClient, anonClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-const ANON_KEY = process.env.SUPABASE_ANON_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
-
-if (!SERVICE_ROLE_KEY) {
-  throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required for integration tests");
-}
-
-if (!ANON_KEY) {
-  throw new Error("SUPABASE_ANON_KEY env var required for integration tests");
-}
-
-const admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
-const anon = createClient(SUPABASE_URL, ANON_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
-
-async function callAnonRpc(functionName: string, args: Record<string, unknown>) {
-  const rpc = anon.rpc.bind(anon) as unknown as (
-    name: string,
-    params: Record<string, unknown>
-  ) => Promise<{ data: unknown; error: { message: string; code?: string } | null }>;
-
-  return rpc(functionName, args);
-}
+const admin = adminClient();
+const anon = anonClient();
 
 const TEST_EMAIL = `test-search-${Date.now()}@webhooks-test.local`;
-const TEST_PASSWORD = "TestPassword123!";
 
 let testUserId: string;
 let primaryEndpointId: string;
@@ -70,20 +44,7 @@ async function insertRequest(input: {
 
 describe("Supabase Search Integration", () => {
   beforeAll(async () => {
-    const { data, error } = await admin.auth.admin.createUser({
-      email: TEST_EMAIL,
-      password: TEST_PASSWORD,
-      email_confirm: true,
-      user_metadata: {
-        full_name: "Search Test User",
-      },
-    });
-
-    if (error) {
-      throw error;
-    }
-
-    testUserId = data.user!.id;
+    testUserId = await createTestAccount(TEST_EMAIL, { name: "Search Test User" });
 
     const primary = await createEndpointForUser({
       userId: testUserId,
@@ -142,7 +103,7 @@ describe("Supabase Search Integration", () => {
       receivedAt: now - 8 * 24 * 60 * 60 * 1000,
     });
 
-    const freeResults = await searchRequestsForUser({
+    const freeResults = await searchRequests({
       userId: testUserId,
       plan: "free",
       q: "stripe",
@@ -154,7 +115,7 @@ describe("Supabase Search Integration", () => {
     expect(freeResults[0]?.slug).toBe(secondaryEndpointSlug);
     expect(freeResults[1]?.slug).toBe(primaryEndpointSlug);
 
-    const bodyResults = await searchRequestsForUser({
+    const bodyResults = await searchRequests({
       userId: testUserId,
       plan: "free",
       slug: primaryEndpointSlug,
@@ -166,7 +127,7 @@ describe("Supabase Search Integration", () => {
     expect(bodyResults[0]?.detectedProvider).toBe("github");
     expect(bodyResults[0]?.detectedEvent).toBe("push");
 
-    const headerResults = await searchRequestsForUser({
+    const headerResults = await searchRequests({
       userId: testUserId,
       plan: "free",
       slug: primaryEndpointSlug,
@@ -175,7 +136,7 @@ describe("Supabase Search Integration", () => {
 
     expect(headerResults).toHaveLength(2);
 
-    const proResults = await searchRequestsForUser({
+    const proResults = await searchRequests({
       userId: testUserId,
       plan: "pro",
       slug: primaryEndpointSlug,
@@ -220,7 +181,14 @@ describe("Supabase Search Integration", () => {
       receivedAt: now - 500,
     });
 
-    const page = await searchRequestsForUser({
+    const { error: answerError } = await admin
+      .from("requests")
+      .update({ response_status: 201, signature_verified: true })
+      .eq("endpoint_id", primaryEndpointId)
+      .eq("path", "/second");
+    expect(answerError).toBeNull();
+
+    const page = await searchRequests({
       userId: testUserId,
       plan: "free",
       slug: primaryEndpointSlug,
@@ -232,8 +200,9 @@ describe("Supabase Search Integration", () => {
 
     expect(page).toHaveLength(2);
     expect(page.map((request) => request.path)).toEqual(["/second", "/first"]);
+    expect(page[0]).toMatchObject({ responseStatus: 201, signatureVerified: true });
 
-    const count = await countSearchRequestsForUser({
+    const count = await countRequests({
       userId: testUserId,
       plan: "free",
       slug: primaryEndpointSlug,
@@ -244,7 +213,7 @@ describe("Supabase Search Integration", () => {
   });
 
   it("does not allow anonymous clients to invoke the search rpc", async () => {
-    const { data, error } = await callAnonRpc("search_requests_page", {
+    const { data, error } = await anon.rpc("search_requests_page", {
       p_user_id: testUserId,
       p_plan: "pro",
     });
@@ -255,7 +224,7 @@ describe("Supabase Search Integration", () => {
   });
 
   it("does not allow anonymous clients to cancel a search", async () => {
-    const { error } = await callAnonRpc("cancel_request_search", {
+    const { error } = await anon.rpc("cancel_request_search", {
       p_token: "00000000-0000-4000-8000-000000000000",
     });
 

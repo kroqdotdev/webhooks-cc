@@ -26,6 +26,23 @@ export function homeOrigin(homeSite: string | null | undefined): string {
 }
 
 /**
+ * An account's address and the site its emails link to (homeOrigin()), or
+ * null when it has none. A failed read throws: a notice whose owner could
+ * not be read is tried again, never dropped as having nobody to go to.
+ */
+export async function accountContact(
+  userId: string
+): Promise<{ email: string; homeSite: string | null } | null> {
+  const { data, error } = await createAdminClient()
+    .from("users")
+    .select("email, home_site")
+    .eq("id", userId)
+    .maybeSingle();
+  if (error) throw error;
+  return data?.email ? { email: data.email, homeSite: data.home_site ?? null } : null;
+}
+
+/**
  * The origin of the site an account last signed in on (users.home_site), for
  * a browser sent back outside a request of theirs, such as the page Polar
  * returns a checkout link's payer to. A missing account reads as webhooks.cc.

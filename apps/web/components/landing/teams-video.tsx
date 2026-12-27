@@ -1,19 +1,12 @@
 "use client";
 
 import { useRef, useEffect, useState } from "react";
+import { useMediaQuery } from "@/hooks/use-media-query";
 
 export function TeamsVideo() {
   const ref = useRef<HTMLVideoElement>(null);
   const [visible, setVisible] = useState(false);
-  const [reducedMotion, setReducedMotion] = useState(false);
-
-  useEffect(() => {
-    const mql = window.matchMedia("(prefers-reduced-motion: reduce)");
-    setReducedMotion(mql.matches);
-    const handler = (e: MediaQueryListEvent) => setReducedMotion(e.matches);
-    mql.addEventListener("change", handler);
-    return () => mql.removeEventListener("change", handler);
-  }, []);
+  const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)") ?? false;
 
   useEffect(() => {
     const el = ref.current;

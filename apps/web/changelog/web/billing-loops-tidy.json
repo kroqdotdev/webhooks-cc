@@ -1,0 +1,6 @@
+{
+  "title": "Tidier background jobs",
+  "items": [
+    "The code behind billing, quota emails and the other background jobs was tidied; it works as before"
+  ]
+}

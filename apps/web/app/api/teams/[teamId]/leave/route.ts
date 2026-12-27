@@ -1,6 +1,6 @@
 import { auditUserAction } from "@/lib/audit";
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
-import { leaveTeam } from "@/lib/supabase/teams";
+import { leaveTeam } from "@/lib/supabase/teams-members";
 import { reportError } from "@/lib/observability";
 
 export async function POST(request: Request, { params }: { params: Promise<{ teamId: string }> }) {

@@ -24,8 +24,10 @@ export function explainSenderAnswer(answer: SenderAnswer): AnswerExplanation {
     return {
       outcome: "ok",
       title: `${status}: the URL accepted the request`,
-      detail:
-        "A webhook provider would count this as delivered. What the handler did with it is in the body below, if it said.",
+      // Cut short by its size, or because it broke off or never ended.
+      detail: answer.truncated
+        ? "Only the first part of the answer was read: it was too long, broke off or did not end. A webhook provider counts the request as delivered only if the whole answer arrives in time."
+        : "A webhook provider would count this as delivered. What the handler did with it is in the body below, if it said.",
     };
   }
   if (status >= 300 && status < 400) {
@@ -111,6 +113,14 @@ export function explainNoAnswer(result: SenderNoAnswer): AnswerExplanation {
         "The request was sent, but the server did not answer in time, so whether it handled it is unknown. Webhook providers wait only seconds for an answer, so a handler should answer first and do slow work afterwards.",
     };
   }
+  // The connection opened and then broke, so the request may have arrived.
+  if (/^The connection (was reset|failed)\.$/.test(result.error)) {
+    return {
+      outcome: "unreadable",
+      title: "The connection broke before an answer",
+      detail: `${result.error} The server may have got the request, so check its logs before you send it again.`,
+    };
+  }
   return {
     outcome: "failed",
     title: "The URL could not be reached",
@@ -118,12 +128,10 @@ export function explainNoAnswer(result: SenderNoAnswer): AnswerExplanation {
   };
 }
 
-/** The ids Zapier's catch hooks answer with, when the body has them. */
+/** What Zapier's catch hooks answer with, when the body has it. */
 export interface ZapierReceipt {
   status: string;
-  id: string | null;
   requestId: string | null;
-  attempt: string | null;
 }
 
 export function zapierReceipt(body: string): ZapierReceipt | null {
@@ -132,13 +140,8 @@ export function zapierReceipt(body: string): ZapierReceipt | null {
     if (typeof data !== "object" || data === null || Array.isArray(data)) return null;
     const record = data as Record<string, unknown>;
     if (typeof record.status !== "string") return null;
-    const text = (value: unknown) => (typeof value === "string" ? value : null);
-    return {
-      status: record.status,
-      id: text(record.id),
-      requestId: text(record.request_id),
-      attempt: text(record.attempt),
-    };
+    const requestId = typeof record.request_id === "string" ? record.request_id : null;
+    return { status: record.status, requestId };
   } catch {
     return null;
   }
@@ -164,7 +167,7 @@ export function explainZapierAnswer(answer: SenderAnswer): AnswerExplanation {
         warning: ZAPIER_200_CAVEAT,
       };
     }
-    if (answer.body.trim() === "") {
+    if (answer.body.trim() === "" && !answer.truncated) {
       return {
         outcome: "ok",
         title: `${status}: Zapier accepted the request, silently`,

@@ -1,0 +1,9 @@
+{
+  "title": "Pages keep their state when the connection drops",
+  "items": [
+    "When the connection drops for a moment, the welcome after an upgrade and the New team dialog opened from a link no longer close, and the sign-in page keeps the email you typed when you switch between signing in and creating an account",
+    "Saving a new \"Listed on\" choice for an endpoint no longer reloads the page when the connection drops, so the save goes through and unsaved changes in its other settings are kept",
+    "A team's page no longer loads a second time when the connection drops after you come back from checkout",
+    "After you connect a Google account for an agent, the approval page keeps showing the result if the connection drops. Before, it could load again and say the code had expired or was already answered, although the account was connected"
+  ]
+}

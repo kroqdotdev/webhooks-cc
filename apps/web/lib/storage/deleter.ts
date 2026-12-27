@@ -1,4 +1,5 @@
 import { createAdminClient } from "@/lib/supabase/admin";
+import { startLoop } from "@/lib/background-loop";
 import { reportError } from "@/lib/observability";
 import { deletePrefix, isObjectStorageConfigured } from "./object-store";
 
@@ -22,10 +23,6 @@ const LEASE_SECONDS = 300;
  * failures are log lines.
  */
 export const REPORT_AFTER_ATTEMPTS = 3;
-
-const globalForDeleter = globalThis as unknown as {
-  __storageDeleter?: ReturnType<typeof setInterval>;
-};
 
 /** One pass: returns how many prefixes were deleted. */
 export async function deleteQueuedObjects(limit = BATCH): Promise<number> {
@@ -90,11 +87,8 @@ function describeError(error: unknown): string {
 }
 
 export function startStorageDeleter(): void {
-  if (globalForDeleter.__storageDeleter || !isObjectStorageConfigured()) return;
-  let running = false;
-  const tick = async () => {
-    if (running) return;
-    running = true;
+  if (!isObjectStorageConfigured()) return;
+  startLoop("storage-deleter", POLL_MS, async () => {
     try {
       // Drain what is due, a batch at a time, then wait for the next poll.
       while ((await deleteQueuedObjects()) === BATCH) {
@@ -102,11 +96,6 @@ export function startStorageDeleter(): void {
       }
     } catch (error) {
       reportError("[storage] deletion pass failed", error);
-    } finally {
-      running = false;
     }
-  };
-  globalForDeleter.__storageDeleter = setInterval(() => void tick(), POLL_MS);
-  globalForDeleter.__storageDeleter.unref();
-  void tick();
+  });
 }

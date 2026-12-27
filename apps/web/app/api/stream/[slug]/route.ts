@@ -1,6 +1,8 @@
+import { accountActive } from "@/lib/account-status";
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
+import { withinLookupTime } from "@/lib/auth-unavailable";
 import { serverEnv } from "@/lib/env";
-import { resolveEndpointAccess } from "@/lib/supabase/teams";
+import { resolveEndpointAccess } from "@/lib/supabase/teams-endpoints";
 import type { Database } from "@/lib/supabase/database";
 import {
   getStreamRequestsByIds,
@@ -43,6 +45,7 @@ function toStreamRequest(record: RequestRecord) {
     body: record.body,
     bodyRaw: record.bodyRaw,
     queryParams: record.queryParams,
+    queryRaw: record.queryRaw,
     contentType: record.contentType,
     ip: record.ip,
     size: record.size,
@@ -94,6 +97,9 @@ export async function GET(request: Request, { params }: { params: Promise<{ slug
   if (!access) {
     return Response.json({ error: "Endpoint not found" }, { status: 404 });
   }
+  // The client left while access was checked: "abort" has already fired, so
+  // nothing would ever close a stream opened now.
+  if (request.signal.aborted) return new Response(null, { status: 499 });
   const endpoint = { id: access.endpointId, slug };
 
   const encoder = new TextEncoder();
@@ -188,6 +194,19 @@ export async function GET(request: Request, { params }: { params: Promise<{ slug
         recheckIntervalMs: LOOKBACK_INTERVAL_MS,
       });
 
+      // The stream outlives the check it was opened with, so the account is
+      // asked again with every keepalive. A suspended one is cut off, and
+      // reconnecting gets it a 401. A lookup that fails says nothing about
+      // the account: the next one asks again.
+      const checkAccount = () => {
+        withinLookupTime(() => accountActive(auth.userId)).then(
+          (active) => {
+            if (!active) closeStream();
+          },
+          () => {}
+        );
+      };
+
       abortSignal.addEventListener("abort", closeStream);
 
       // The keepalive keeps proxies from closing an idle stream; the
@@ -200,6 +219,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ slug
           closeStream();
           return;
         }
+        checkAccount();
       }, KEEPALIVE_INTERVAL_MS);
       lookbackTimer = setInterval(() => {
         if (closed || abortSignal.aborted) return;

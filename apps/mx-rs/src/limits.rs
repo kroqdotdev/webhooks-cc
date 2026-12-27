@@ -398,7 +398,7 @@ mod tests {
         // Another client goes on unchecked rather than waiting.
         let other = "198.51.100.1".parse().unwrap();
         assert!(matches!(limiter.start_lookup(other), Lookup::Unchecked));
-        // A client over its own cap is still refused, as before.
+        // A client over its own cap is still refused.
         assert!(matches!(limiter.start_lookup(busy), Lookup::Refused));
         drop(first);
         let _fourth = started(limiter.start_lookup(other));

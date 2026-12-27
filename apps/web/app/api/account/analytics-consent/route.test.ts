@@ -16,6 +16,10 @@ vi.mock("@/lib/api-auth", () => ({
 vi.mock("@/lib/rate-limit", () => ({
   checkRateLimitByKeyWithInfo: mocks.checkRateLimitByKeyWithInfo,
   applyRateLimitHeaders: (response: Response) => response,
+  rateLimitedJson:
+    () =>
+    (body: unknown, status = 200) =>
+      Response.json(body, { status }),
 }));
 
 vi.mock("@/lib/audit", () => ({ auditUserAction: mocks.auditUserAction }));

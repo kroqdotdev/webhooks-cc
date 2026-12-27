@@ -46,18 +46,6 @@ export function setNote(requestId: string, note: string): void {
   saveAll(notes);
 }
 
-export function deleteNote(requestId: string): void {
-  const notes = loadAll();
-  delete notes[requestId];
-  saveAll(notes);
-}
-
-export function hasNote(requestId: string): boolean {
-  return getNote(requestId) !== null;
-}
-
 export function getAllNotes(): NotesMap {
   return loadAll();
 }
-
-export { MAX_NOTE_LENGTH };

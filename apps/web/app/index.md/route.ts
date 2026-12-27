@@ -7,7 +7,7 @@ export const dynamic = "force-static";
 
 /**
  * The home page as markdown, for agents: at /index.md, and at / for an
- * Accept header that prefers text/markdown (proxy.ts rewrites it here).
+ * Accept header that prefers text/markdown (next.config.ts rewrites it here).
  */
 export function GET() {
   return new Response(buildHomeMarkdown(publicEnv().NEXT_PUBLIC_APP_URL), {

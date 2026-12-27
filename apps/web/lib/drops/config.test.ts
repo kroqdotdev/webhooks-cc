@@ -41,6 +41,30 @@ describe("parseFileDropConfig, S3", () => {
   });
 });
 
+describe("parseFileDropConfig, SFTP", () => {
+  const hostKey = (value: unknown) =>
+    parseFileDropConfig(
+      {
+        protocol: "sftp",
+        file: "json",
+        host: "sftp.acme.example",
+        username: "acme",
+        hostKey: value,
+      },
+      kinds
+    );
+
+  it("takes a host key as ssh-keygen prints it and refuses any other form", () => {
+    const pin = `SHA256:${"a".repeat(43)}`;
+    expect(hostKey(pin)).toMatchObject({ hostKey: pin });
+    expect(hostKey(`${pin}=`)).toMatchObject({ hostKey: pin });
+    expect(hostKey(null)).toMatchObject({ hostKey: null });
+    for (const other of ["MD5:aa:bb", "ab".repeat(32), 7]) {
+      expect(hostKey(other)).toMatch(/config\.hostKey/);
+    }
+  });
+});
+
 describe("parseDropSecret, SFTP keys", () => {
   // Throwaway keys made for each run, never real ones.
   // ssh2 writes a malformed OpenSSH key about once in 300 tries: try again.

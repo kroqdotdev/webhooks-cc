@@ -1,5 +1,5 @@
-import { readdirSync, statSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { readdirSync } from "node:fs";
+import { basename, dirname, join, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   API_ID_ROUTES,
@@ -13,28 +13,13 @@ const API_DIR = join(__dirname, "..", "app", "api");
 const UUID = "0b9f6a52-3f43-4c47-9a83-2f7d8a1c5e10";
 
 /** Every directory under app/api that holds a route.ts, as /api/... paths. */
-function routeDirs(dir = API_DIR): string[] {
-  const out: string[] = [];
-  for (const name of readdirSync(dir)) {
-    const full = join(dir, name);
-    if (!statSync(full).isDirectory()) continue;
-    try {
-      if (statSync(join(full, "route.ts")).isFile()) {
-        out.push(`/api/${relative(API_DIR, full).split(sep).join("/")}`);
-      }
-    } catch {
-      // no route here
-    }
-    out.push(...routeDirs(full));
-  }
-  return out;
-}
+const ROUTES = readdirSync(API_DIR, { recursive: true, encoding: "utf8" })
+  .filter((file) => basename(file) === "route.ts")
+  .map((file) => `/api/${dirname(file).split(sep).join("/")}`);
 
 function dynamicSegments(route: string): string[] {
   return [...route.matchAll(/\[(?:\.\.\.)?(\w+)\]/g)].map((m) => m[1]);
 }
-
-const ROUTES = routeDirs();
 
 describe("API path ids", () => {
   it("classifies every dynamic segment under app/api", () => {

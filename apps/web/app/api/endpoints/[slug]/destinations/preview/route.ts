@@ -7,14 +7,14 @@ import {
 } from "@/lib/forwarding/destination-delivery";
 import { parseDestinationInput, templateProblem } from "@/lib/forwarding/destination-input";
 import { jsonObject, ownedEndpoint } from "@/lib/forwarding/destination-routes";
-import { applyRateLimitHeaders, checkRateLimitWithInfo } from "@/lib/rate-limit";
+import { applyRateLimitHeaders, checkRateLimitWithInfo, rateLimitedJson } from "@/lib/rate-limit";
 import {
   getDestination,
   getDestinationMailgunKey,
   getDestinationSecret,
 } from "@/lib/supabase/destinations";
 import { reportError } from "@/lib/observability";
-import { isUuid } from "@/lib/uuid";
+import { isOptionalUuid } from "@/lib/uuid";
 import { forAccount } from "@/lib/thread";
 
 /**
@@ -33,21 +33,14 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
 
   const rateLimit = await checkRateLimitWithInfo(request, "destination-preview", 120);
   if (rateLimit.response) return rateLimit.response;
-  const reply = (body: unknown, status = 200) =>
-    applyRateLimitHeaders(Response.json(body, { status }), rateLimit);
+  const reply = rateLimitedJson(rateLimit);
 
   const body = await jsonObject(request);
   if (body instanceof Response) return applyRateLimitHeaders(body, rateLimit);
-  if (
-    body.requestId !== undefined &&
-    (typeof body.requestId !== "string" || !isUuid(body.requestId))
-  ) {
+  if (!isOptionalUuid(body.requestId)) {
     return reply({ error: "requestId must be a request id." }, 400);
   }
-  if (
-    body.destinationId !== undefined &&
-    (typeof body.destinationId !== "string" || !isUuid(body.destinationId))
-  ) {
+  if (!isOptionalUuid(body.destinationId)) {
     return reply({ error: "destinationId must be a destination id." }, 400);
   }
   const draft = body.destination ?? {};

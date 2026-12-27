@@ -152,7 +152,7 @@ export function ConnectedAgents({ accessToken }: { accessToken: string | null })
                       <AlertDialogCancel>Keep connected</AlertDialogCancel>
                       <AlertDialogAction
                         onClick={() => void disconnect(agent, name)}
-                        className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                        variant="destructive"
                       >
                         Disconnect
                       </AlertDialogAction>

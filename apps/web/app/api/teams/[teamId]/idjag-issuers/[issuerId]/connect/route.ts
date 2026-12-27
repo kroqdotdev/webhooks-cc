@@ -4,6 +4,7 @@ import { disconnectMember, openConnectWindow, orgIssuersEnabled } from "@/lib/ag
 import { reportError } from "@/lib/observability";
 import { closeRunsWithoutAccess } from "@/lib/tunnels/access";
 import { checkRateLimitByKeyWithInfo } from "@/lib/rate-limit";
+import { isUuid } from "@/lib/uuid";
 
 /**
  * A member's pre-approval for one trusted issuer (migration 00105).
@@ -20,8 +21,6 @@ import { checkRateLimitByKeyWithInfo } from "@/lib/rate-limit";
  * every session route. 404 while the feature is off.
  */
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 type Ctx = { params: Promise<{ teamId: string; issuerId: string }> };
 
 function notFound(): Response {
@@ -34,7 +33,7 @@ export async function POST(request: Request, { params }: Ctx) {
   if (!auth.success) return auth.response;
 
   const { teamId, issuerId } = await params;
-  if (!UUID.test(teamId) || !UUID.test(issuerId)) return notFound();
+  if (!isUuid(teamId) || !isUuid(issuerId)) return notFound();
 
   const limit = await checkRateLimitByKeyWithInfo(`team-idjag-connect:${auth.userId}`, 10, 60_000);
   if (limit.response) return limit.response;
@@ -76,7 +75,7 @@ export async function DELETE(request: Request, { params }: Ctx) {
   if (!auth.success) return auth.response;
 
   const { teamId, issuerId } = await params;
-  if (!UUID.test(teamId) || !UUID.test(issuerId)) return notFound();
+  if (!isUuid(teamId) || !isUuid(issuerId)) return notFound();
 
   try {
     const result = await disconnectMember({ teamId, userId: auth.userId, issuerId });

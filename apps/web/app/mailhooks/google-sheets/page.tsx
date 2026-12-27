@@ -1,16 +1,11 @@
-import Link from "next/link";
+import { TextLink } from "@/components/ui/text-link";
 import { FeaturePage, FeatureTable } from "@/components/mailhooks/feature-page";
 import { mailhooksFeature } from "@/lib/mailhooks-features";
 import { mailhooksMetadata } from "@/lib/mailhooks-seo";
 
 const feature = mailhooksFeature("/google-sheets");
 
-export const metadata = mailhooksMetadata({
-  title: feature.title,
-  description: feature.description,
-  path: feature.path,
-  keywords: feature.keywords,
-});
+export const metadata = mailhooksMetadata(feature);
 
 export default function GoogleSheetsPage() {
   return (
@@ -50,11 +45,9 @@ export default function GoogleSheetsPage() {
         />
         <p className="text-sm text-muted-foreground mt-4">
           An email without line items still adds one row. Start from a{" "}
-          <Link href="/parse" className="text-primary font-bold hover:underline">
-            ready-made layout
-          </Link>{" "}
-          for Shopify, WooCommerce or Etsy orders, which reads their line items, then check it on
-          one of your own emails in the preview.
+          <TextLink href="/parse">ready-made layout</TextLink> for Shopify, WooCommerce or Etsy
+          orders, which reads their line items, then check it on one of your own emails in the
+          preview.
         </p>
       </section>
     </FeaturePage>

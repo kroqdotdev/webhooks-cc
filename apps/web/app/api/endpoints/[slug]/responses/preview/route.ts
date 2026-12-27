@@ -1,16 +1,16 @@
 import type { MockResponse, ResponseRule } from "@webhooks-cc/sdk";
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
+import { jsonObject } from "@/lib/forwarding/destination-routes";
 import { sampleHttpRequest } from "@/lib/forwarding/sample";
-import { applyRateLimitHeaders, checkRateLimitWithInfo } from "@/lib/rate-limit";
+import { applyRateLimitHeaders, checkRateLimitWithInfo, rateLimitedJson } from "@/lib/rate-limit";
 import { validateMockResponseField, validateResponseRules } from "@/lib/request-validation";
 import { previewResponse } from "@/lib/response-preview";
 import { getEndpointBySlugForUser } from "@/lib/supabase/endpoints";
 import { getNewestRetainedRequestId, getRetainedRequestsByIds } from "@/lib/supabase/requests";
 import { resolveEndpointAccess } from "@/lib/supabase/teams-endpoints";
 import { reportError } from "@/lib/observability";
+import { isOptionalUuid } from "@/lib/uuid";
 import { forAccount } from "@/lib/thread";
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * What a sender would get back: runs the endpoint's response rules against a
@@ -27,28 +27,14 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
 
   const rateLimit = await checkRateLimitWithInfo(request, "response-preview", 120);
   if (rateLimit.response) return rateLimit.response;
-  const reply = (body: unknown, status = 200) =>
-    applyRateLimitHeaders(Response.json(body, { status }), rateLimit);
+  const reply = rateLimitedJson(rateLimit);
 
   const access = await resolveEndpointAccess(auth.userId, slug);
   if (!access) return reply({ error: "Endpoint not found" }, 404);
 
-  let body: Record<string, unknown>;
-  try {
-    const text = await request.text();
-    if (text.length > 64 * 1024) return reply({ error: "Request body too large" }, 413);
-    const parsed: unknown = text ? JSON.parse(text) : {};
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return reply({ error: "Send a JSON object." }, 400);
-    }
-    body = parsed as Record<string, unknown>;
-  } catch {
-    return reply({ error: "Send a JSON object." }, 400);
-  }
-  if (
-    body.requestId !== undefined &&
-    (typeof body.requestId !== "string" || !UUID.test(body.requestId))
-  ) {
+  const body = await jsonObject(request, 64 * 1024);
+  if (body instanceof Response) return applyRateLimitHeaders(body, rateLimit);
+  if (!isOptionalUuid(body.requestId)) {
     return reply({ error: "requestId must be a request id." }, 400);
   }
   const mockCheck = validateMockResponseField(body.mockResponse);

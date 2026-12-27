@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { ChoiceSelect } from "@/components/ui/choice-select";
 import {
   Select,
   SelectContent,
@@ -278,23 +279,17 @@ export function AccountRateLimitsPanel({ userId }: { userId: string }) {
                   <div className="grid gap-4 sm:grid-cols-2">
                     <div className="space-y-2">
                       <Label htmlFor="limit-multiplier">Multiply by</Label>
-                      <Select
+                      <ChoiceSelect
+                        id="limit-multiplier"
                         value={editing.multiplier}
-                        onValueChange={(multiplier) =>
-                          setEditing({ ...editing, multiplier: multiplier as string })
-                        }
-                      >
-                        <SelectTrigger id="limit-multiplier" field className="w-full">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {multiplierChoices(Number(editing.multiplier)).map((preset) => (
-                            <SelectItem key={preset.multiplier} value={String(preset.multiplier)}>
-                              {preset.label}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
+                        choices={multiplierChoices(Number(editing.multiplier)).map((preset) => ({
+                          value: String(preset.multiplier),
+                          label: preset.label,
+                        }))}
+                        onChange={(multiplier) => setEditing({ ...editing, multiplier })}
+                        field
+                        className="w-full"
+                      />
                     </div>
                     <div className="space-y-2">
                       <Label htmlFor="limit-end">Ends</Label>

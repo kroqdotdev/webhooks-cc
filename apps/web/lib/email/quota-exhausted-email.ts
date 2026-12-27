@@ -6,19 +6,8 @@ import {
 } from "@/lib/capacity";
 import type { QuotaRejections } from "@/lib/supabase/quota-rejections";
 import type { EmailMessage } from "./mailer";
-
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
-function plural(count: number, one: string, many: string): string {
-  return `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`;
-}
+import { escapeHtml } from "@/lib/escape-html";
+import { plural } from "@/lib/plural";
 
 /** `$3` for whole dollars, `$0.16` otherwise. */
 function dollars(cents: number): string {
@@ -41,12 +30,12 @@ function rejectionLines(rejections: QuotaRejections | null | undefined): {
   return {
     headline:
       `So far in this period ${plural(rejections.total, "webhook was", "webhooks were")} ` +
-      `rejected across ${plural(rejections.endpointCount, "endpoint", "endpoints")}:`,
+      `rejected across ${plural(rejections.endpointCount, "endpoint")}:`,
     endpoints: rejections.endpoints.map((endpoint) => ({
       slug: endpoint.slug,
-      rejected: plural(endpoint.rejected, "rejected webhook", "rejected webhooks"),
+      rejected: plural(endpoint.rejected, "rejected webhook"),
     })),
-    more: remaining > 0 ? `and ${plural(remaining, "more endpoint", "more endpoints")}` : null,
+    more: remaining > 0 ? `and ${plural(remaining, "more endpoint")}` : null,
   };
 }
 

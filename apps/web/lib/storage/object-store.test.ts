@@ -74,6 +74,12 @@ describe("object storage", () => {
     );
   });
 
+  it("shortens a long name by whole characters and keeps its extension", () => {
+    const encoded = contentDisposition(`a${"\u8acb".repeat(80)}.pdf`).split("UTF-8''")[1];
+    expect(encoded.length).toBeLessThanOrEqual(600);
+    expect(decodeURIComponent(encoded)).toMatch(/^a\u8acb{60,}\.pdf$/);
+  });
+
   it("lists across pages and unescapes keys", async () => {
     const pages = [
       `<ListBucketResult><Contents><Key>m/x/raw.eml</Key></Contents><IsTruncated>true</IsTruncated><NextContinuationToken>t&amp;1</NextContinuationToken></ListBucketResult>`,

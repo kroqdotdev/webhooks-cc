@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import Link from "next/link";
+import { TextLink } from "@/components/ui/text-link";
 import { useRouter } from "next/navigation";
 import { CircleCheck } from "lucide-react";
 import { useAuth } from "@/components/providers/supabase-auth-provider";
@@ -318,13 +319,7 @@ function Connected({
         {test.kind === "failed" && (
           <p role="alert" className="text-sm text-destructive-ink">
             The test message was not posted: {test.problem} Check the channel&apos;s webhook under{" "}
-            <Link
-              href={forwardingSettingsHref(endpoint.slug)}
-              className="font-bold text-primary hover:underline"
-            >
-              Settings, Forwarding
-            </Link>
-            .
+            <TextLink href={forwardingSettingsHref(endpoint.slug)}>Settings, Forwarding</TextLink>.
           </p>
         )}
       </div>
@@ -355,9 +350,7 @@ function NothingToConnect() {
           </li>
         ))}
         <li>
-          <Link href="/dashboard" className="font-bold text-primary hover:underline">
-            Add a channel to an endpoint in the dashboard
-          </Link>
+          <TextLink href="/dashboard">Add a channel to an endpoint in the dashboard</TextLink>
         </li>
       </ul>
     </Shell>

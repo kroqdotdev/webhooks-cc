@@ -219,7 +219,7 @@ export function fieldsFor(use: ConditionUse): ConditionField[] {
     "size",
   ];
   if (use === "response") return response;
-  return [...response, "kind", "email", "spam_score", "email_auth", "signature"];
+  return [...response, "kind", "email", "email_field", "spam_score", "email_auth", "signature"];
 }
 
 /** Whether the operator needs a value. */
@@ -278,8 +278,6 @@ export function describeCondition(condition: Condition): string {
     subject = `email ${(part?.label ?? condition.name ?? "?").toLowerCase()}`;
   } else if (condition.field === "email_auth") {
     subject = (condition.name ?? "check").toUpperCase();
-  } else if (condition.field === "method") {
-    subject = "method";
   }
   const op = OP_LABELS[condition.op] ?? condition.op;
   return takesValue(condition.op)

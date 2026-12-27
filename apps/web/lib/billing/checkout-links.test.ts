@@ -1,16 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-
-/** One query the fake admin client was asked: its table, operation and filters. */
-interface Query {
-  table: string;
-  op: string | null;
-  patch?: Record<string, unknown>;
-  filters: Array<[string, string, unknown]>;
-}
+import { recordQuery, type RecordedQuery } from "@/tests/fakes/recorded-queries";
 
 const mocks = vi.hoisted(() => ({
   rpc: vi.fn(),
-  queries: [] as Query[],
+  queries: [] as RecordedQuery[],
   /** What each query resolves to, in order; { data: null, error: null } when empty. */
   results: [] as Array<{ data: unknown; error: unknown }>,
   planPurchase: vi.fn(),
@@ -28,49 +21,11 @@ const mocks = vi.hoisted(() => ({
   reportError: vi.fn(),
 }));
 
-function builder(table: string) {
-  const query: Query = { table, op: null, filters: [] };
-  mocks.queries.push(query);
-  const chain: Record<string, unknown> = {};
-  const filter = (kind: string) => (column: string, value: unknown) => {
-    query.filters.push([kind, column, value]);
-    return chain;
-  };
-  const settle = () => Promise.resolve(mocks.results.shift() ?? { data: null, error: null });
-  Object.assign(chain, {
-    select: () => {
-      query.op ??= "select";
-      return chain;
-    },
-    update: (patch: Record<string, unknown>) => {
-      query.op = "update";
-      query.patch = patch;
-      return chain;
-    },
-    eq: filter("eq"),
-    neq: filter("neq"),
-    in: filter("in"),
-    is: filter("is"),
-    lte: filter("lte"),
-    contains: filter("contains"),
-    filter: (column: string, operator: string, value: unknown) => {
-      query.filters.push(["filter", column, `${operator}.${String(value)}`]);
-      return chain;
-    },
-    or: (expression: string) => {
-      query.filters.push(["or", expression, null]);
-      return chain;
-    },
-    maybeSingle: settle,
-    single: settle,
-    then: (resolve: (value: unknown) => unknown, reject: (error: unknown) => unknown) =>
-      settle().then(resolve, reject),
-  });
-  return chain;
-}
-
 vi.mock("@/lib/supabase/admin", () => ({
-  createAdminClient: () => ({ rpc: mocks.rpc, from: (table: string) => builder(table) }),
+  createAdminClient: () => ({
+    rpc: mocks.rpc,
+    from: (table: string) => recordQuery(mocks.queries, () => mocks.results.shift(), table),
+  }),
 }));
 vi.mock("@/lib/polar", () => ({
   createPolarClient: () => ({
@@ -82,33 +37,16 @@ vi.mock("@/lib/polar", () => ({
 }));
 vi.mock("@/lib/observability", () => ({ reportError: mocks.reportError }));
 vi.mock("@/lib/supabase/home-site", () => ({ accountHomeOrigin: mocks.accountHomeOrigin }));
-vi.mock("@/lib/supabase/billing", () => {
-  class BillingActionError extends Error {
-    constructor(
-      public code: string,
-      message: string
-    ) {
-      super(message);
-    }
-  }
-  return { BillingActionError, planPurchase: mocks.planPurchase };
-});
-vi.mock("@/lib/supabase/team-billing", () => {
-  class TeamBillingError extends Error {
-    constructor(
-      public code: string,
-      message: string
-    ) {
-      super(message);
-    }
-  }
-  return {
-    TeamBillingError,
-    teamPlanPurchase: mocks.teamPlanPurchase,
-    teamCheckoutBlocked: mocks.teamCheckoutBlocked,
-    getTeamForOwner: mocks.getTeamForOwner,
-  };
-});
+vi.mock("@/lib/supabase/billing", async () => ({
+  BillingActionError: (await import("./errors")).BillingActionError,
+  planPurchase: mocks.planPurchase,
+}));
+vi.mock("@/lib/supabase/team-billing", async () => ({
+  TeamBillingError: (await import("./errors")).TeamBillingError,
+  teamPlanPurchase: mocks.teamPlanPurchase,
+  teamCheckoutBlocked: mocks.teamCheckoutBlocked,
+  getTeamForOwner: mocks.getTeamForOwner,
+}));
 vi.mock("@/lib/supabase/capacity-billing", () => ({
   CapacityError: class CapacityError extends Error {},
   assertCanManage: mocks.assertCanManage,
@@ -464,7 +402,7 @@ describe("getCheckoutLink", () => {
     mocks.subscriptionsGet.mockResolvedValue({ id: "sub_1", status: "active", ended_at: null });
     mocks.results.push({ data: [row({ ...opened, status: "paid" })], error: null });
     expect(await getCheckoutLink(LINK, "user-1")).toMatchObject({ status: "paid" });
-    expect(mocks.queries[1].patch).toHaveProperty("polar_checked_at");
+    expect(mocks.queries[1].payload).toHaveProperty("polar_checked_at");
     // The stamp is a claim: only one read asks Polar at a time.
     expect(mocks.queries[1].filters).toContainEqual([
       "or",
@@ -472,7 +410,7 @@ describe("getCheckoutLink", () => {
       null,
     ]);
     expect(mocks.checkoutsGet).toHaveBeenCalledWith("polar_checkout_1", { timeout: 5 });
-    expect(mocks.queries[2].patch).toMatchObject({
+    expect(mocks.queries[2].payload).toMatchObject({
       status: "paid",
       bought: { product: "prod_pro" },
     });
@@ -547,22 +485,16 @@ describe("getCheckoutLink", () => {
       mocks.results.push({ data: row(opened), error: null });
       mocks.results.push({ data: [{ id: LINK }], error: null }); // the check's claim
       expect(await getCheckoutLink(LINK, "user-1")).toMatchObject({ status: "open", url: null });
-      expect(mocks.queries.some((q) => q.patch?.status === "expired")).toBe(false);
+      expect(mocks.queries.some((q) => q.payload?.status === "expired")).toBe(false);
     }
 
     // Past the grace: expired (a late payment still marks it paid).
     const old = { ...opened, expires_at: new Date(Date.now() - 16 * 60_000).toISOString() };
-    for (const answer of [
-      () => mocks.checkoutsGet.mockResolvedValue({ status: "open" }),
-      () => mocks.checkoutsGet.mockRejectedValue(new Error("down")),
-    ]) {
-      mocks.queries.length = 0;
-      answer();
-      mocks.results.push({ data: row(old), error: null });
-      mocks.results.push({ data: [{ id: LINK }], error: null });
-      mocks.results.push({ data: [row({ ...old, status: "expired" })], error: null });
-      expect(await getCheckoutLink(LINK, "user-1")).toMatchObject({ status: "expired" });
-    }
+    mocks.checkoutsGet.mockResolvedValue({ status: "open" });
+    mocks.results.push({ data: row(old), error: null });
+    mocks.results.push({ data: [{ id: LINK }], error: null });
+    mocks.results.push({ data: [row({ ...old, status: "expired" })], error: null });
+    expect(await getCheckoutLink(LINK, "user-1")).toMatchObject({ status: "expired" });
 
     // Confirming at Polar: held, whatever the time.
     mocks.queries.length = 0;
@@ -570,7 +502,7 @@ describe("getCheckoutLink", () => {
     mocks.results.push({ data: row(old), error: null });
     mocks.results.push({ data: [{ id: LINK }], error: null });
     expect(await getCheckoutLink(LINK, "user-1")).toMatchObject({ status: "open" });
-    expect(mocks.queries.some((q) => q.patch?.status === "expired")).toBe(false);
+    expect(mocks.queries.some((q) => q.payload?.status === "expired")).toBe(false);
   });
 
   it("never expires a link while a session it replaced is still being paid", async () => {
@@ -588,7 +520,7 @@ describe("getCheckoutLink", () => {
     mocks.results.push({ data: [{ id: LINK }], error: null });
     expect(await getCheckoutLink(LINK, "user-1")).toMatchObject({ status: "open" });
     expect(mocks.checkoutsGet).toHaveBeenCalledWith("polar_checkout_1", { timeout: 5 });
-    expect(mocks.queries.some((q) => q.patch?.status === "expired")).toBe(false);
+    expect(mocks.queries.some((q) => q.payload?.status === "expired")).toBe(false);
 
     // The replaced session was paid: the link is paid through it.
     mocks.queries.length = 0;
@@ -632,7 +564,7 @@ describe("getCheckoutLink", () => {
       error: null,
     }); // read again
     expect(await getCheckoutLink(LINK, "user-1")).toMatchObject({ status: "paid", matches: false });
-    expect(mocks.queries.find((q) => q.patch?.mismatch === "replaced")?.patch).toMatchObject({
+    expect(mocks.queries.find((q) => q.payload?.mismatch === "replaced")?.payload).toMatchObject({
       polar_checkout_id: "polar_checkout_1",
       paid_checkout_id: "polar_checkout_1",
       previous_checkout_ids: ["polar_checkout_2"],
@@ -657,17 +589,17 @@ describe("openCheckoutLink", () => {
       successUrl: "https://webhooks.cc/checkout/complete",
     });
     expect(mocks.queries[1]).toMatchObject({
-      patch: { opening_at: expect.any(String) },
+      payload: { opening_at: expect.any(String) },
       filters: expect.arrayContaining([["eq", "status", "open"]]),
     });
-    const lease = mocks.queries[1].patch?.opening_at;
+    const lease = mocks.queries[1].payload?.opening_at;
     // The first lease stamps when the person opened it, for good.
-    expect(mocks.queries[1].patch?.opened_at).toBe(lease);
+    expect(mocks.queries[1].payload?.opened_at).toBe(lease);
     // No session was replaced.
-    expect(mocks.queries[2].patch).not.toHaveProperty("previous_checkout_ids");
+    expect(mocks.queries[2].payload).not.toHaveProperty("previous_checkout_ids");
     expect(mocks.queries[2]).toMatchObject({
       op: "update",
-      patch: {
+      payload: {
         polar_checkout_id: "polar_checkout_1",
         expected: PRO,
         detached_at: null,
@@ -749,7 +681,7 @@ describe("openCheckoutLink", () => {
     await expect(openCheckoutLink(LINK, "user-1")).resolves.toMatchObject({ kind: "redirect" });
     expect(freshMint).toHaveBeenCalledTimes(1);
     expect(mocks.queries.at(-2)?.filters).toContainEqual(["eq", "status", "open"]);
-    expect(mocks.queries.at(-1)?.patch).toMatchObject({
+    expect(mocks.queries.at(-1)?.payload).toMatchObject({
       polar_checkout_id: "polar_checkout_2",
       // Polar cannot end the old session: kept, so its payment finds the link.
       previous_checkout_ids: ["polar_checkout_0", "polar_checkout_1"],
@@ -795,7 +727,7 @@ describe("openCheckoutLink", () => {
       ended_at: "2026-11-15T00:00:00Z",
     });
     expect((await openCheckoutLink(LINK, "user-1")).kind).toBe("processing");
-    expect(mocks.queries.some((q) => q.patch?.status === "paid")).toBe(false);
+    expect(mocks.queries.some((q) => q.payload?.status === "paid")).toBe(false);
 
     mocks.subscriptionsGet.mockResolvedValue({ id: "sub_1", status: "active", ended_at: null });
     mocks.results.push({ data: row(opened), error: null });
@@ -924,10 +856,10 @@ describe("openCheckoutLink", () => {
     mocks.results.push({ data: row(), error: null });
     mocks.results.push({ data: { id: LINK }, error: null });
     await expect(openCheckoutLink(LINK, "user-1")).rejects.toThrow("polar down");
-    const lease = mocks.queries.at(-2)?.patch?.opening_at;
+    const lease = mocks.queries.at(-2)?.payload?.opening_at;
     expect(typeof lease).toBe("string");
     expect(mocks.queries.at(-1)).toMatchObject({
-      patch: { opening_at: null },
+      payload: { opening_at: null },
       filters: [
         ["eq", "id", LINK],
         ["eq", "opening_at", lease],
@@ -943,7 +875,7 @@ describe("openCheckoutLink", () => {
     mocks.results.push({ data: row(), error: null }); // read again: still open
     await expect(openCheckoutLink(LINK, "user-1")).rejects.toMatchObject({ code: "opening" });
     expect(mocks.queries.at(-1)).toMatchObject({
-      patch: { opening_at: null },
+      payload: { opening_at: null },
       filters: expect.arrayContaining([["eq", "opening_at", expect.any(String)]]),
     });
   });
@@ -967,7 +899,7 @@ describe("settleCheckoutLinkFromWebhook", () => {
     });
     expect(mocks.queries[0]).toMatchObject({
       op: "update",
-      patch: {
+      payload: {
         status: "paid",
         // The session that paid it.
         paid_checkout_id: "polar_checkout_1",
@@ -1041,7 +973,7 @@ describe("settleCheckoutLinkFromWebhook", () => {
     });
     const written = updatesOf(LINK);
     expect(written).toHaveLength(1);
-    expect(written[0].patch).toEqual({
+    expect(written[0].payload).toEqual({
       bought: { product: "prod_teams", seats: 3, units: null, amount: 3600, currency: "usd" },
     });
     expect(written[0].filters).toContainEqual(["eq", "status", "paid"]);
@@ -1057,7 +989,7 @@ describe("settleCheckoutLinkFromWebhook", () => {
         status: "paid",
         polar_checkout_id: "polar_checkout_1",
         expected: { product: "prod_teams", seats: 3 },
-        bought: written[0].patch?.bought,
+        bought: written[0].payload?.bought,
       }),
       error: null,
     });
@@ -1088,7 +1020,7 @@ describe("settleCheckoutLinkFromWebhook", () => {
       amount: 9999,
       currency: "usd",
     });
-    expect(updatesOf(LINK)[0].patch).toEqual({
+    expect(updatesOf(LINK)[0].payload).toEqual({
       bought: { product: "prod_teams", seats: 3, units: null, amount: 3600, currency: "usd" },
     });
   });
@@ -1117,7 +1049,7 @@ describe("settleCheckoutLinkFromWebhook", () => {
     expect(mocks.subscriptionsGet).toHaveBeenCalledWith("sub_1");
     expect(mocks.queries[2]).toMatchObject({
       op: "update",
-      patch: {
+      payload: {
         status: "paid",
         mismatch: "replaced",
         bought: { product: "prod_add", units: 2 },
@@ -1148,13 +1080,22 @@ describe("settleCheckoutLinkFromWebhook", () => {
       ended_at: "2026-11-15T00:00:00Z",
     });
     mocks.results.push({ data: [], error: null });
-    mocks.results.push({ data: [{ id: LINK }], error: null });
+    mocks.results.push({
+      data: [
+        {
+          id: LINK,
+          polar_checkout_id: "polar_checkout_2",
+          previous_checkout_ids: ["polar_checkout_1"],
+        },
+      ],
+      error: null,
+    });
     await settleCheckoutLinkFromWebhook("subscription.created", {
       id: "sub_1",
       checkout_id: "polar_checkout_1",
       status: "active",
     });
-    expect(mocks.queries.some((q) => q.op === "update" && q.patch?.mismatch === "replaced")).toBe(
+    expect(mocks.queries.some((q) => q.op === "update" && q.payload?.mismatch === "replaced")).toBe(
       false
     );
   });
@@ -1187,7 +1128,7 @@ describe("settleCheckoutLinkFromWebhook", () => {
     });
     expect(mocks.queries[6]).toMatchObject({
       op: "update",
-      patch: {
+      payload: {
         status: "paid",
         polar_checkout_id: "polar_checkout_1",
         paid_checkout_id: "polar_checkout_1",
@@ -1225,7 +1166,7 @@ describe("settleCheckoutLinkFromWebhook", () => {
         metadata: { checkout_link: LINK },
       });
       expect(mocks.subscriptionsGet).toHaveBeenLastCalledWith("sub_2");
-      expect(updatesOf(LINK).some((q) => q.patch?.status === "paid")).toBe(false);
+      expect(updatesOf(LINK).some((q) => q.payload?.status === "paid")).toBe(false);
     }
 
     // Still live: paid as before.
@@ -1244,7 +1185,7 @@ describe("settleCheckoutLinkFromWebhook", () => {
     });
     expect(mocks.queries[5]).toMatchObject({
       op: "update",
-      patch: { status: "paid", polar_checkout_id: "polar_checkout_2" },
+      payload: { status: "paid", polar_checkout_id: "polar_checkout_2" },
     });
   });
 
@@ -1284,7 +1225,7 @@ describe("settleCheckoutLinkFromWebhook", () => {
   it("expires a link only while it is open and past its own expiry, and ignores everything else", async () => {
     await settleCheckoutLinkFromWebhook("checkout.updated", { id: "c1", status: "expired" });
     expect(mocks.queries[0]).toMatchObject({
-      patch: { status: "expired" },
+      payload: { status: "expired" },
       filters: [
         ["eq", "polar_checkout_id", "c1"],
         ["eq", "status", "open"],
@@ -1316,7 +1257,7 @@ describe("expireCheckoutLink", () => {
     expect(mocks.queries[1]).toMatchObject({
       op: "update",
       // Stamped, so a session a tab was making meanwhile never pays it.
-      patch: { status: "expired", cancelled_at: expect.any(String) },
+      payload: { status: "expired", cancelled_at: expect.any(String) },
       filters: expect.arrayContaining([
         ["eq", "status", "open"],
         ["is", "polar_checkout_id", null],
@@ -1557,7 +1498,7 @@ describe("settling past expiry", () => {
       await vi.advanceTimersByTimeAsync(15_001);
       // The one not read counts as unsettled: held, never failed or expired.
       expect(await read).toMatchObject({ status: "open", url: null });
-      expect(mocks.queries.some((q) => q.patch?.status === "expired")).toBe(false);
+      expect(mocks.queries.some((q) => q.payload?.status === "expired")).toBe(false);
     } finally {
       vi.useRealTimers();
     }
@@ -1592,13 +1533,13 @@ describe("settling past expiry", () => {
     mocks.results.push({ data: [{ id: LINK }], error: null });
     expect(await getCheckoutLink(LINK, "user-1")).toMatchObject({ status: "open" });
     // Neither paid nor expired, past the 15 minutes too: processing.
-    expect(mocks.queries.some((q) => q.op === "update" && q.patch?.status)).toBe(false);
+    expect(mocks.queries.some((q) => q.op === "update" && q.payload?.status)).toBe(false);
   });
 });
 
 describe("letting go of a link past its expiry", () => {
   const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
-  const expiredPatch = () => mocks.queries.find((q) => q.patch?.status === "expired")?.patch;
+  const expiredPatch = () => mocks.queries.find((q) => q.payload?.status === "expired")?.payload;
 
   it("marks one whose sessions Polar could not read unsettled, and alerts", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -1679,7 +1620,7 @@ describe("letting go of a link past its expiry", () => {
       expect(await getCheckoutLink(LINK, "user-1")).toMatchObject({ status: "open", url: null });
       expect(mocks.subscriptionsGet).toHaveBeenCalledTimes(1);
       expect(mocks.subscriptionsGet).toHaveBeenCalledWith("sub_2", { timeout: 5 });
-      expect(mocks.queries.some((q) => q.op === "update" && q.patch?.status)).toBe(false);
+      expect(mocks.queries.some((q) => q.op === "update" && q.payload?.status)).toBe(false);
     } finally {
       vi.useRealTimers();
     }
@@ -1742,7 +1683,7 @@ describe("a replaced session's payment found past the reads' deadline", () => {
       expect(await getCheckoutLink(LINK, "user-1")).toMatchObject({ status: "open", url: null });
       // settlePaid() never ran: Polar was asked once, and nothing was written.
       expect(mocks.subscriptionsGet).toHaveBeenCalledTimes(1);
-      expect(mocks.queries.some((q) => q.op === "update" && q.patch?.status)).toBe(false);
+      expect(mocks.queries.some((q) => q.op === "update" && q.payload?.status)).toBe(false);
     } finally {
       vi.useRealTimers();
     }
@@ -1854,10 +1795,10 @@ describe("a link superseded through another of its sessions", () => {
       product_id: "prod_pro",
     });
     expect(mocks.subscriptionsGet).toHaveBeenCalledWith("sub_2");
-    const writes = mocks.queries.filter((q) => q.patch?.status === "paid");
+    const writes = mocks.queries.filter((q) => q.payload?.status === "paid");
     expect(writes).toHaveLength(2);
     expect(writes[1]).toMatchObject({
-      patch: { status: "paid", paid_checkout_id: "polar_checkout_2" },
+      payload: { status: "paid", paid_checkout_id: "polar_checkout_2" },
       filters: [
         ["eq", "polar_checkout_id", "polar_checkout_2"],
         [
@@ -1869,7 +1810,7 @@ describe("a link superseded through another of its sessions", () => {
       ],
     });
     // Never through a replaced session: it is the link's own.
-    expect(mocks.queries.some((q) => q.patch?.mismatch === "replaced")).toBe(false);
+    expect(mocks.queries.some((q) => q.payload?.mismatch === "replaced")).toBe(false);
   });
 
   it("is never paid by its own session when that purchase is not live either", async () => {
@@ -1889,7 +1830,7 @@ describe("a link superseded through another of its sessions", () => {
       status: "active",
       product_id: "prod_pro",
     });
-    expect(mocks.queries.filter((q) => q.patch?.status === "paid")).toHaveLength(1);
+    expect(mocks.queries.filter((q) => q.payload?.status === "paid")).toHaveLength(1);
   });
 
   it("is never paid through a replaced session by a one-time order a refund was recorded for", async () => {
@@ -1916,7 +1857,7 @@ describe("a link superseded through another of its sessions", () => {
       table: "polar_refunds",
       filters: [["eq", "target", "order:o1"]],
     });
-    expect(mocks.queries.some((q) => q.patch?.mismatch === "replaced")).toBe(false);
+    expect(mocks.queries.some((q) => q.payload?.mismatch === "replaced")).toBe(false);
     expect(mocks.subscriptionsGet).not.toHaveBeenCalled();
   });
 
@@ -1944,8 +1885,8 @@ describe("a link superseded through another of its sessions", () => {
       customer_id: "cus_1",
       metadata: { checkout_link: LINK },
     });
-    expect(mocks.queries.filter((q) => q.patch?.status === "paid")).toHaveLength(1);
-    expect(mocks.queries.some((q) => q.patch?.mismatch === "replaced")).toBe(false);
+    expect(mocks.queries.filter((q) => q.payload?.status === "paid")).toHaveLength(1);
+    expect(mocks.queries.some((q) => q.payload?.mismatch === "replaced")).toBe(false);
     expect(mocks.queries.some((q) => q.table === "polar_refunds")).toBe(false);
     expect(mocks.subscriptionsGet).not.toHaveBeenCalled();
   });

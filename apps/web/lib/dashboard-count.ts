@@ -3,7 +3,6 @@ import { isEmailItem, type KindFilter } from "@/types/request";
 export function buildRetainedCountParams(
   slug: string,
   methodFilter: string,
-  searchQuery: string,
   toMs?: number,
   kindFilter: KindFilter = "all"
 ): Record<string, string> {
@@ -13,9 +12,6 @@ export function buildRetainedCountParams(
   }
   if (kindFilter !== "all") {
     params.kind = kindFilter;
-  }
-  if (searchQuery) {
-    params.q = searchQuery;
   }
   if (toMs !== undefined) {
     params.to = String(toMs);

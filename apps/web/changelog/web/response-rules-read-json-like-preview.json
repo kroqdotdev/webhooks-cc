@@ -1,0 +1,7 @@
+{
+  "title": "Response rules read JSON bodies as the preview does",
+  "items": [
+    "Response rules and mock response placeholders read a JSON body whose text is cut in the middle of an emoji, as the preview already did, instead of treating it as no JSON at all",
+    "A rule that compares a whole object puts keys such as \"2\" and \"10\" first, in number order, as the preview does, so it answers the way its preview shows"
+  ]
+}

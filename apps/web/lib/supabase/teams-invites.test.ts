@@ -31,80 +31,8 @@ vi.mock("@/lib/env", () => ({
   publicEnv: () => ({ NEXT_PUBLIC_APP_URL: "https://app.test" }),
 }));
 
+import { createFakeAdmin, recorded, type QueryResult } from "@/tests/fakes/recorded-queries";
 import { acceptInvite, createInvite, revokeInvite } from "./teams-invites";
-
-// ---------------------------------------------------------------------------
-// Minimal supabase-js query-builder double (same shape as teams-crud.test.ts,
-// plus `count` for head-only counting selects).
-// Responses are queued per `${table}:${operation}` and consumed in call order.
-// ---------------------------------------------------------------------------
-
-interface QueryResult {
-  data?: unknown;
-  error?: unknown;
-  count?: number;
-}
-
-interface RecordedCall {
-  table: string;
-  op: string;
-  payload?: unknown;
-  filters: [string, string, unknown][];
-}
-
-let recorded: RecordedCall[] = [];
-
-function createFakeAdmin(responses: Record<string, QueryResult[]>, rpcResult?: unknown) {
-  return {
-    rpc: vi.fn().mockResolvedValue({ data: rpcResult, error: null }),
-    from(table: string) {
-      let op = "select";
-      let payload: unknown;
-      const filters: [string, string, unknown][] = [];
-
-      const take = (): QueryResult => {
-        const queue = responses[`${table}:${op}`];
-        return { data: null, error: null, ...queue?.shift() };
-      };
-
-      const builder: Record<string, unknown> = {};
-      const chain = () => builder;
-
-      for (const method of ["not", "order", "limit", "select"] as const) {
-        builder[method] = chain;
-      }
-
-      for (const method of ["eq", "is", "in"] as const) {
-        builder[method] = (column: string, value: unknown) => {
-          filters.push([method, column, value]);
-          return builder;
-        };
-      }
-
-      for (const method of ["insert", "update", "delete"] as const) {
-        builder[method] = (value?: unknown) => {
-          op = method;
-          payload = value;
-          return builder;
-        };
-      }
-
-      const settle = () => {
-        recorded.push({ table, op, payload, filters });
-        return Promise.resolve(take());
-      };
-
-      builder.maybeSingle = settle;
-      builder.single = settle;
-      builder.then = (
-        onFulfilled?: (value: QueryResult) => unknown,
-        onRejected?: (reason: unknown) => unknown
-      ) => settle().then(onFulfilled, onRejected);
-
-      return builder;
-    },
-  };
-}
 
 const NO_SEATS = "Team has no available seats. Ask the owner to add seats";
 const INACTIVE = "This team needs an active Teams subscription";
@@ -114,7 +42,7 @@ const PENDING_INVITE: QueryResult = {
 };
 
 beforeEach(() => {
-  recorded = [];
+  recorded.length = 0;
   vi.clearAllMocks();
   mockFns.requireActiveTeam.mockResolvedValue(null);
   mockFns.assignTeamSeat.mockResolvedValue(null);
@@ -196,7 +124,11 @@ describe("acceptInvite", () => {
     await expect(acceptInvite("user_1", "invite_1")).rejects.toThrow("polar down");
   });
 
-  test("releases the seat it just assigned when the team turns out to be full", async () => {
+  test.each([
+    ["the team turns out to be full", "full", { error: NO_SEATS }],
+    ["the team is inactive", "inactive", { error: INACTIVE }],
+    ["the invite is claimed out from under the accept", "not_found", {}],
+  ])("releases the seat it just assigned when %s", async (_, status, refusal) => {
     mockFns.assignTeamSeat.mockResolvedValue("seat_1");
     mockFns.createAdminClient.mockReturnValue(
       createFakeAdmin(
@@ -204,55 +136,16 @@ describe("acceptInvite", () => {
           "team_invites:select": [PENDING_INVITE],
           "team_members:select": [{ data: null }],
         },
-        { status: "full" }
+        { status }
       )
     );
 
     await expect(acceptInvite("user_1", "invite_1")).resolves.toEqual({
       accepted: false,
-      error: NO_SEATS,
       teamId: "team_1",
+      ...refusal,
     });
     expect(mockFns.revokeTeamSeat).toHaveBeenCalledWith("team_1", "seat_1", "member@example.com");
-  });
-
-  test("releases the seat and reports the subscription error when the team is inactive", async () => {
-    mockFns.assignTeamSeat.mockResolvedValue("seat_2");
-    mockFns.createAdminClient.mockReturnValue(
-      createFakeAdmin(
-        {
-          "team_invites:select": [PENDING_INVITE],
-          "team_members:select": [{ data: null }],
-        },
-        { status: "inactive" }
-      )
-    );
-
-    await expect(acceptInvite("user_1", "invite_1")).resolves.toEqual({
-      accepted: false,
-      error: INACTIVE,
-      teamId: "team_1",
-    });
-    expect(mockFns.revokeTeamSeat).toHaveBeenCalledWith("team_1", "seat_2", "member@example.com");
-  });
-
-  test("releases the seat when the invite is claimed out from under the accept", async () => {
-    mockFns.assignTeamSeat.mockResolvedValue("seat_3");
-    mockFns.createAdminClient.mockReturnValue(
-      createFakeAdmin(
-        {
-          "team_invites:select": [PENDING_INVITE],
-          "team_members:select": [{ data: null }],
-        },
-        { status: "not_found" }
-      )
-    );
-
-    await expect(acceptInvite("user_1", "invite_1")).resolves.toEqual({
-      accepted: false,
-      teamId: "team_1",
-    });
-    expect(mockFns.revokeTeamSeat).toHaveBeenCalledWith("team_1", "seat_3", "member@example.com");
   });
 
   test("releases the seat and rethrows when the accept RPC throws", async () => {
@@ -342,7 +235,7 @@ describe("acceptInvite", () => {
     const admin = createFakeAdmin(
       {
         "team_invites:select": [PENDING_INVITE],
-        "team_members:select": [{ data: { id: "member_1" } }],
+        "team_members:select": [{ data: { role: "member" } }],
       },
       { status: "accepted" }
     );
@@ -443,6 +336,17 @@ describe("acceptInvite", () => {
 
 describe("createInvite", () => {
   const OWNER: QueryResult = { data: { role: "owner" } };
+
+  test("a member who is not the owner cannot invite", async () => {
+    mockFns.createAdminClient.mockReturnValue(
+      createFakeAdmin({ "team_members:select": [{ data: { role: "member" } }] })
+    );
+
+    await expect(createInvite("user_2", "team_1", "new@example.com")).resolves.toEqual({
+      error: "Not authorized",
+    });
+    expect(recorded.map((call) => call.table)).toEqual(["team_members"]);
+  });
 
   test("refuses to invite into a team with no subscription", async () => {
     mockFns.requireActiveTeam.mockResolvedValue(INACTIVE);
@@ -657,7 +561,7 @@ describe("revokeInvite", () => {
   test("the owner deletes a pending invite of the team", async () => {
     mockFns.createAdminClient.mockReturnValue(
       createFakeAdmin({
-        "team_members:select": [{ data: { id: "member_1" } }],
+        "team_members:select": [{ data: { role: "owner" } }],
         "team_invites:delete": [{ data: { id: INVITE } }],
       })
     );
@@ -669,7 +573,6 @@ describe("revokeInvite", () => {
       expect.arrayContaining([
         ["eq", "team_id", TEAM],
         ["eq", "user_id", "user_1"],
-        ["eq", "role", "owner"],
       ])
     );
     const deletion = recorded.find((c) => c.table === "team_invites");
@@ -687,9 +590,10 @@ describe("revokeInvite", () => {
 
   test("a non-owner gets false and nothing is deleted", async () => {
     mockFns.createAdminClient.mockReturnValue(
-      createFakeAdmin({ "team_members:select": [{ data: null }] })
+      createFakeAdmin({ "team_members:select": [{ data: null }, { data: { role: "member" } }] })
     );
 
+    await expect(revokeInvite("user_2", TEAM, INVITE)).resolves.toBe(false);
     await expect(revokeInvite("user_2", TEAM, INVITE)).resolves.toBe(false);
     expect(recorded.some((c) => c.table === "team_invites")).toBe(false);
   });
@@ -697,7 +601,7 @@ describe("revokeInvite", () => {
   test("a missing, settled or foreign invite gets false", async () => {
     mockFns.createAdminClient.mockReturnValue(
       createFakeAdmin({
-        "team_members:select": [{ data: { id: "member_1" } }],
+        "team_members:select": [{ data: { role: "owner" } }],
         "team_invites:delete": [{ data: null }],
       })
     );
@@ -717,7 +621,7 @@ describe("revokeInvite", () => {
     const dbError = { code: "57014", message: "canceling statement" };
     mockFns.createAdminClient.mockReturnValue(
       createFakeAdmin({
-        "team_members:select": [{ data: { id: "member_1" } }],
+        "team_members:select": [{ data: { role: "owner" } }],
         "team_invites:delete": [{ error: dbError }],
       })
     );

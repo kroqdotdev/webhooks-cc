@@ -12,22 +12,22 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import {
-  adminClient,
   APP,
   bearer,
   configureAgentEnv,
   formPost,
   jsonPost,
   nextIp,
+  sha256Hex,
 } from "./agent-helpers";
+import { adminClient } from "./helpers/clients";
+import { createTestAccount, signIn } from "./helpers/accounts";
 
 configureAgentEnv();
 
 const admin = adminClient();
 const RUN = Date.now();
-const PASSWORD = "TestPassword123!";
 const REDIRECT = "http://127.0.0.1/callback";
 
 type Handler = (request: Request) => Promise<Response>;
@@ -159,22 +159,8 @@ beforeAll(async () => {
   mcp = mcpRoute.POST;
 
   const email = `oauth-mcp-${RUN}@webhooks-test.local`;
-  const { data, error } = await admin.auth.admin.createUser({
-    email,
-    password: PASSWORD,
-    email_confirm: true,
-  });
-  if (error) throw error;
-  userId = data.user!.id;
-  const anon = createClient(process.env.SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-  const { data: signIn, error: signInError } = await anon.auth.signInWithPassword({
-    email,
-    password: PASSWORD,
-  });
-  if (signInError) throw signInError;
-  session = signIn.session!.access_token;
+  userId = await createTestAccount(email);
+  session = await signIn(email);
 });
 
 afterAll(async () => {
@@ -342,10 +328,7 @@ describe("OAuth for remote MCP clients", () => {
       await admin
         .from("agent_registrations")
         .update({ oauth_refreshed_at: new Date(Date.now() - 120_000).toISOString() })
-        .eq(
-          "oauth_previous_refresh_hash",
-          createHash("sha256").update(own.refresh_token).digest("hex")
-        );
+        .eq("oauth_previous_refresh_hash", sha256Hex(own.refresh_token));
       expect((await refresh(own.refresh_token)).body.error).toBe("invalid_grant");
       expect((await refresh(rotated.body.refresh_token)).body.error).toBe("invalid_grant");
     });
@@ -635,7 +618,7 @@ describe("OAuth for an MCP address with tool settings", () => {
     const { data } = await admin
       .from("oauth_authorization_codes")
       .select("resource")
-      .eq("code_hash", createHash("sha256").update(grant.code).digest("hex"))
+      .eq("code_hash", sha256Hex(grant.code))
       .single();
     expect(data?.resource).toBe(`${APP}/mcp`);
 

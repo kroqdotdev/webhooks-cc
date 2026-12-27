@@ -138,14 +138,20 @@ export async function listUserShares(userId: string): Promise<UserShare[]> {
   if (error) throw error;
   const rows = data ?? [];
   const endpointIds = [...new Set(rows.map((row) => row.endpoint_id))];
+  const requestIds = rows.flatMap((row) => row.request_id ?? []);
   const slugs = new Map<string, string>();
-  if (endpointIds.length > 0) {
-    const { data: endpoints, error: endpointsError } = await admin
-      .from("endpoints")
-      .select("id, slug")
-      .in("id", endpointIds);
-    if (endpointsError) throw endpointsError;
-    for (const endpoint of endpoints ?? []) slugs.set(endpoint.id, endpoint.slug);
+  const kept = new Set<string>();
+  if (rows.length > 0) {
+    const [endpoints, requests] = await Promise.all([
+      admin.from("endpoints").select("id, slug").in("id", endpointIds),
+      // A deleted request leaves its id on the link (00062): only the ones
+      // still there are answered.
+      admin.from("requests").select("id").in("id", requestIds),
+    ]);
+    if (endpoints.error) throw endpoints.error;
+    if (requests.error) throw requests.error;
+    for (const endpoint of endpoints.data) slugs.set(endpoint.id, endpoint.slug);
+    for (const request of requests.data) kept.add(request.id);
   }
   return rows.map((row) => {
     const snapshot = parseShareSnapshot(row.snapshot);
@@ -155,7 +161,7 @@ export async function listUserShares(userId: string): Promise<UserShare[]> {
       path: snapshot?.path ?? "",
       detectedProvider: snapshot?.detectedProvider ?? null,
       detectedEvent: snapshot?.detectedEvent ?? null,
-      requestId: row.request_id,
+      requestId: row.request_id && kept.has(row.request_id) ? row.request_id : null,
       endpointSlug: slugs.get(row.endpoint_id) ?? null,
     };
   });

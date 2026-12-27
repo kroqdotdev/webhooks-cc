@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
-  Copy,
   ExternalLink,
   FileDown,
   ImageOff,
@@ -37,6 +36,8 @@ import {
   replayRequest,
 } from "@/lib/dashboard-api";
 import { buildPreviewDocument, countImageReferences } from "@/lib/email-preview";
+import { requestBodyBytes } from "@/lib/body-bytes";
+import { downloadFile } from "@/lib/export";
 import { highlightBody, isTooLongToHighlight } from "@/lib/highlight";
 import {
   deliverabilityReport,
@@ -47,14 +48,15 @@ import {
   iprevUnchecked,
 } from "@/lib/deliverability";
 import { JsonTree } from "./json-tree";
-import { NoColorNote, NoteBar, type DisplayableRequest } from "./request-detail";
+import { NameValueTable, NoColorNote, NoteBar, type DisplayableRequest } from "./request-detail";
 import { SectionTabList } from "./section-tabs";
+import { Segmented, VIEW_SWITCH } from "./settings-primitives";
 import { DeliveriesPane, type DeliveryEndpoint } from "./delivery-pane";
 import { ParsedResult } from "./layouts-section";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { CodeBox } from "@/components/ui/code";
-import { Radio, RadioGroup } from "@/components/ui/radio-group";
+import { CopyIcon } from "@/components/ui/copy-button";
 
 type EmailTab =
   | "parsed"
@@ -118,14 +120,11 @@ const RAW_DISPLAY_BYTES = 1024 * 1024;
 function rawMessage(
   request: DisplayableRequest
 ): { text: string; bytes: Uint8Array<ArrayBuffer> } | null {
-  if (request.bodyRaw) {
-    const binary = atob(request.bodyRaw);
-    const bytes = new Uint8Array(new ArrayBuffer(binary.length));
-    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-    return { text: new TextDecoder("utf-8", { fatal: false }).decode(bytes), bytes };
-  }
-  if (request.body) return { text: request.body, bytes: new TextEncoder().encode(request.body) };
-  return null;
+  const bytes = requestBodyBytes(request);
+  if (!bytes) return null;
+  // Text is given as captured: decoding its bytes would drop a leading byte order mark.
+  const text = request.bodyRaw ? new TextDecoder().decode(bytes) : (request.body ?? "");
+  return { text, bytes };
 }
 
 /** The address with its +tag picked out, as people read it. */
@@ -188,10 +187,40 @@ function verdictOf(result: string | null | undefined): Verdict {
   return "none";
 }
 
-function dkimVerdict(auth: EmailAuth): Verdict {
-  if (auth.dkim.some((signature) => signature.result === "pass")) return "pass";
-  if (auth.dkim.some((signature) => signature.result === "fail")) return "fail";
-  return "none";
+/**
+ * All of an email's DKIM signatures as one result: one that passes is enough.
+ * A body changed on the way and an expired signature are "neutral", a missing
+ * key "permerror": the signature does not hold.
+ */
+function dkimResult(auth: EmailAuth): string | undefined {
+  const results = auth.dkim.map((signature) => signature.result);
+  if (results.includes("pass")) return "pass";
+  if (results.some((r) => r === "fail" || r === "neutral" || r === "permerror")) return "fail";
+  return results[0];
+}
+
+function resultLabel(result: string | null | undefined): string {
+  const verdict = verdictOf(result);
+  if (verdict !== "none") return verdict === "pass" ? "Passed" : "Failed";
+  if (!result || result === "none") return "None";
+  return result === "neutral" ? "Neutral" : "Not checked";
+}
+
+/** A check's chip: "SPF", "SPF failed", "No SPF", or "SPF not checked" when it did not finish. */
+function CheckBadge({ name, result }: { name: string; result: string | null | undefined }) {
+  const label = resultLabel(result);
+  return (
+    <VerdictBadge
+      verdict={verdictOf(result)}
+      label={
+        label === "Passed"
+          ? name
+          : label === "None"
+            ? `No ${name}`
+            : `${name} ${label.toLowerCase()}`
+      }
+    />
+  );
 }
 
 function tlsLabel(smtp: EmailSmtp | null): string | null {
@@ -240,9 +269,6 @@ function Verdicts({
       </div>
     );
   }
-  const spf = verdictOf(auth.spf?.result);
-  const dkim = dkimVerdict(auth);
-  const dmarc = verdictOf(auth.dmarc?.result);
   const tls = tlsLabel(email.smtp);
   return (
     <button
@@ -251,18 +277,9 @@ function Verdicts({
       className="flex flex-wrap items-center gap-x-3 gap-y-1.5 cursor-pointer text-left"
       title="Show the authentication details"
     >
-      <VerdictBadge
-        verdict={spf}
-        label={spf === "pass" ? "SPF" : spf === "fail" ? "SPF failed" : "No SPF"}
-      />
-      <VerdictBadge
-        verdict={dkim}
-        label={dkim === "pass" ? "DKIM" : dkim === "fail" ? "DKIM failed" : "No DKIM"}
-      />
-      <VerdictBadge
-        verdict={dmarc}
-        label={dmarc === "pass" ? "DMARC" : dmarc === "fail" ? "DMARC failed" : "No DMARC"}
-      />
+      <CheckBadge name="SPF" result={auth.spf?.result} />
+      <CheckBadge name="DKIM" result={dkimResult(auth)} />
+      <CheckBadge name="DMARC" result={auth.dmarc?.result} />
       <VerdictBadge verdict={tls ? "pass" : "none"} label={tls ?? "No TLS"} />
       {spam && <VerdictBadge verdict={spam.verdict} label={spam.label} />}
       {issues && <VerdictBadge verdict={issues.verdict} label={issues.label} />}
@@ -512,11 +529,7 @@ function FoundInEmail({
             exactLabel
             actions={
               <PickButton label={`Copy ${name}`} onClick={() => onCopy(value, `field:${name}`)}>
-                {copied === `field:${name}` ? (
-                  <Check className="h-3.5 w-3.5" />
-                ) : (
-                  <Copy className="h-3.5 w-3.5" />
-                )}
+                <CopyIcon copied={copied === `field:${name}`} className="h-3.5 w-3.5" />
               </PickButton>
             }
           >
@@ -530,11 +543,7 @@ function FoundInEmail({
             label="Code"
             actions={
               <PickButton label="Copy code" onClick={() => onCopy(code, "code")}>
-                {copied === "code" ? (
-                  <Check className="h-3.5 w-3.5" />
-                ) : (
-                  <Copy className="h-3.5 w-3.5" />
-                )}
+                <CopyIcon copied={copied === "code"} className="h-3.5 w-3.5" />
               </PickButton>
             }
           >
@@ -548,11 +557,7 @@ function FoundInEmail({
             actions={
               <>
                 <PickButton label="Copy link" onClick={() => onCopy(link.url, "link")}>
-                  {copied === "link" ? (
-                    <Check className="h-3.5 w-3.5" />
-                  ) : (
-                    <Copy className="h-3.5 w-3.5" />
-                  )}
+                  <CopyIcon copied={copied === "link"} className="h-3.5 w-3.5" />
                 </PickButton>
                 <PickButton label="Open link in a new tab" href={link.url}>
                   <ExternalLink className="h-3.5 w-3.5" />
@@ -747,8 +752,6 @@ function AuthenticationPane({
   const dmarc = auth?.dmarc;
   const iprev = auth?.iprev;
   const tls = tlsLabel(smtp);
-  const resultLabel = (verdict: Verdict) =>
-    verdict === "pass" ? "Passed" : verdict === "fail" ? "Failed" : "None";
 
   return (
     <div className="grid gap-4 max-w-[860px]">
@@ -765,11 +768,7 @@ function AuthenticationPane({
           </p>
         ) : (
           <>
-            <CheckRow
-              name="SPF"
-              verdict={verdictOf(spf?.result)}
-              label={resultLabel(verdictOf(spf?.result))}
-            >
+            <CheckRow name="SPF" verdict={verdictOf(spf?.result)} label={resultLabel(spf?.result)}>
               {!spf || spf.result === "none"
                 ? `${spf?.domain ?? "The sender's domain"} publishes no SPF record that covers ${clientIp}.`
                 : spf.result === "pass"
@@ -778,12 +777,14 @@ function AuthenticationPane({
                     ? `${spf.domain} does not list ${clientIp} as a server allowed to send its mail.`
                     : spf.result === "softfail"
                       ? `${spf.domain} says ${clientIp} is probably not allowed to send its mail.`
-                      : `The SPF record of ${spf.domain ?? "the sender's domain"} could not be checked (${spf.result}).`}
+                      : spf.result === "neutral"
+                        ? `${spf.domain} does not say whether ${clientIp} may send its mail.`
+                        : `The SPF record of ${spf.domain ?? "the sender's domain"} could not be checked (${spf.result}).`}
             </CheckRow>
             <CheckRow
               name="DKIM"
-              verdict={dkimVerdict(auth)}
-              label={resultLabel(dkimVerdict(auth))}
+              verdict={verdictOf(dkimResult(auth))}
+              label={resultLabel(dkimResult(auth))}
             >
               {auth.dkim.length === 0
                 ? "The email carries no DKIM signature, so nothing could be checked."
@@ -791,14 +792,16 @@ function AuthenticationPane({
                     .map((signature) =>
                       signature.result === "pass"
                         ? `Signed by ${signature.domain}${signature.selector ? ` (selector ${signature.selector})` : ""} and the signature matches.`
-                        : `Signed by ${signature.domain ?? "an unknown domain"}, but the signature does not check out (${signature.result}).`
+                        : signature.result === "temperror"
+                          ? `Signed by ${signature.domain ?? "an unknown domain"}, but the signature could not be checked when the email arrived (temperror).`
+                          : `Signed by ${signature.domain ?? "an unknown domain"}, but the signature does not check out (${signature.result}).`
                     )
                     .join(" ")}
             </CheckRow>
             <CheckRow
               name="DMARC"
               verdict={verdictOf(dmarc?.result)}
-              label={resultLabel(verdictOf(dmarc?.result))}
+              label={resultLabel(dmarc?.result)}
             >
               {!dmarc || dmarc.result === "none"
                 ? `${dmarc?.domain ?? "The sender's domain"} publishes no DMARC policy, so nothing was enforced.`
@@ -814,12 +817,8 @@ function AuthenticationPane({
             </CheckRow>
             <CheckRow
               name="Reverse DNS"
-              verdict={iprevUnchecked(iprev?.result) ? "none" : verdictOf(iprev?.result)}
-              label={
-                iprevUnchecked(iprev?.result)
-                  ? "Not checked"
-                  : resultLabel(verdictOf(iprev?.result))
-              }
+              verdict={verdictOf(iprev?.result)}
+              label={resultLabel(iprev?.result)}
             >
               {iprev?.result === "pass" && iprev.ptr
                 ? `${clientIp} resolves to ${iprev.ptr} and back.`
@@ -828,11 +827,7 @@ function AuthenticationPane({
                   : `${clientIp} has no reverse DNS name that resolves back to it.`}
             </CheckRow>
             {arc && (arc.sets > 0 || arc.result === "skipped") && (
-              <CheckRow
-                name="ARC"
-                verdict={verdictOf(arc.result)}
-                label={resultLabel(verdictOf(arc.result))}
-              >
+              <CheckRow name="ARC" verdict={verdictOf(arc.result)} label={resultLabel(arc.result)}>
                 {arc.result === "pass"
                   ? `Forwarded by ${arc.sealers.join(", ") || `${arc.sets} ${arc.sets === 1 ? "server" : "servers"}`}; every hop sealed what it received.`
                   : arc.result === "skipped"
@@ -972,37 +967,24 @@ function EmailJsonPane({
         )}
       </p>
       <div className="flex items-center gap-2">
-        <RadioGroup
+        <Segmented
+          name="JSON view"
+          size="xs"
+          className={VIEW_SWITCH}
           value={view}
-          onValueChange={(next) => setView(next as typeof view)}
-          aria-label="JSON view"
-          // A view switch keeps the light hairline it had as plain buttons,
-          // not the darker control edge globals.css gives a radio group.
-          className="flex overflow-hidden rounded-sm border border-border!"
-        >
-          {(["formatted", "tree"] as const).map((mode) => (
-            <Radio
-              key={mode}
-              value={mode}
-              className={cn(
-                "px-2 py-0.5 text-[11px] font-bold cursor-pointer transition-colors",
-                mode === "tree" && "border-l border-border",
-                view === mode
-                  ? "bg-selected text-selected-foreground shadow-[inset_0_-2px_0_hsl(var(--primary))]"
-                  : "hover:bg-muted"
-              )}
-            >
-              {mode === "formatted" ? "Formatted" : "Tree"}
-            </Radio>
-          ))}
-        </RadioGroup>
+          onChange={setView}
+          options={[
+            { value: "formatted", label: "Formatted" },
+            { value: "tree", label: "Tree" },
+          ]}
+        />
         <Button
           variant="surface"
           className="ml-auto py-1! px-2.5! text-xs flex items-center gap-1.5"
           type="button"
           onClick={() => copy(text, "json")}
         >
-          {copied === "json" ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+          <CopyIcon copied={copied === "json"} className="h-3 w-3" />
           {copied === "json" ? "Copied" : "Copy JSON"}
         </Button>
       </div>
@@ -1226,13 +1208,7 @@ export function EmailDetail({
       }
     }
     if (!bytes) return;
-    const blob = new Blob([bytes], { type: "message/rfc822" });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `email-${requestId.slice(0, 8)}.eml`;
-    anchor.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    downloadFile(bytes, `email-${requestId.slice(0, 8)}.eml`, "message/rfc822");
   }, [raw, requestId, stored, storedRawHere, loadStoredRaw]);
 
   // Read again: the email is parsed with the current layouts (when there are
@@ -1246,46 +1222,43 @@ export function EmailDetail({
       { kind: "sending" } | { kind: "done"; queued: boolean } | { kind: "error"; message: string };
   } | null>(null);
   const replayHere = replay?.id === requestId ? replay : null;
-  const readAgain = useCallback(
-    async (from: "header" | "parsed") => {
-      if (replayHere?.state.kind === "sending") return;
-      if (!accessToken) {
-        setReplay({
+  const readAgain = async (from: "header" | "parsed") => {
+    if (replayHere?.state.kind === "sending") return;
+    if (!accessToken) {
+      setReplay({
+        id: requestId,
+        from,
+        state: { kind: "error", message: "Sign in again to read it again." },
+      });
+      return;
+    }
+    setReplay({ id: requestId, from, state: { kind: "sending" } });
+    try {
+      const queued = await replayRequest(accessToken, requestId);
+      setReplay({ id: requestId, from, state: { kind: "done", queued } });
+      if (queued && hasLayouts) {
+        // The parse is pending again: the result shown so far is the old one.
+        setDetails((current) =>
+          current?.id === requestId ? { ...current, parsed: null } : current
+        );
+        setWatch({
           id: requestId,
-          from,
-          state: { kind: "error", message: "Sign in again to read it again." },
-        });
-        return;
-      }
-      setReplay({ id: requestId, from, state: { kind: "sending" } });
-      try {
-        const queued = await replayRequest(accessToken, requestId);
-        setReplay({ id: requestId, from, state: { kind: "done", queued } });
-        if (queued && hasLayouts) {
-          // The parse is pending again: the result shown so far is the old one.
-          setDetails((current) =>
-            current?.id === requestId ? { ...current, parsed: null } : current
-          );
-          setWatch({
-            id: requestId,
-            state: "reading",
-            mode: "again",
-            until: Date.now() + PARSE_WATCH_MS,
-          });
-        }
-      } catch (error) {
-        setReplay({
-          id: requestId,
-          from,
-          state: {
-            kind: "error",
-            message: error instanceof Error ? error.message : "It could not be queued.",
-          },
+          state: "reading",
+          mode: "again",
+          until: Date.now() + PARSE_WATCH_MS,
         });
       }
-    },
-    [accessToken, requestId, replayHere?.state.kind, hasLayouts]
-  );
+    } catch (error) {
+      setReplay({
+        id: requestId,
+        from,
+        state: {
+          kind: "error",
+          message: error instanceof Error ? error.message : "It could not be queued.",
+        },
+      });
+    }
+  };
   const replayMessage = (from: "header" | "parsed") => {
     if (replayHere?.from !== from) return null;
     const { state } = replayHere;
@@ -1304,24 +1277,16 @@ export function EmailDetail({
   const canReadAgain = canManageForwarding && (hasLayouts || hasDestinations);
 
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
-  const downloadAttachment = useCallback(
-    async (index: number) => {
-      setAttachmentError(null);
-      if (!accessToken) return setAttachmentError("Sign in again to download.");
-      try {
-        const { blob, filename } = await fetchAttachment(accessToken, requestId, index);
-        const url = URL.createObjectURL(blob);
-        const anchor = document.createElement("a");
-        anchor.href = url;
-        anchor.download = filename;
-        anchor.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-      } catch (error) {
-        setAttachmentError(error instanceof Error ? error.message : "Download failed.");
-      }
-    },
-    [accessToken, requestId]
-  );
+  const downloadAttachment = async (index: number) => {
+    setAttachmentError(null);
+    if (!accessToken) return setAttachmentError("Sign in again to download.");
+    try {
+      const { blob, filename } = await fetchAttachment(accessToken, requestId, index);
+      downloadFile(blob, filename, blob.type);
+    } catch (error) {
+      setAttachmentError(error instanceof Error ? error.message : "Download failed.");
+    }
+  };
 
   useEffect(() => {
     if (!stored || tab !== "raw" || storedRawHere) return;
@@ -1636,40 +1601,24 @@ export function EmailDetail({
           <>
             {/* The width toggle; a phone shows the mobile width anyway. */}
             <div className="hidden md:flex items-center justify-end gap-2 mb-3">
-              <RadioGroup
+              <Segmented
+                name="Preview width"
+                size="xs"
+                className={VIEW_SWITCH}
                 value={width}
-                onValueChange={(next) => setWidth(next as typeof width)}
-                aria-label="Preview width"
-                // A view switch keeps the light hairline it had as plain buttons.
-                className="flex overflow-hidden rounded-sm border border-border!"
-              >
-                {(["desktop", "mobile"] as const).map((mode) => (
-                  <Radio
-                    key={mode}
-                    value={mode}
-                    className={cn(
-                      "px-2.5 py-1 text-[11px] font-bold cursor-pointer transition-colors capitalize",
-                      mode === "mobile" && "border-l border-border",
-                      width === mode
-                        ? "bg-selected text-selected-foreground shadow-[inset_0_-2px_0_hsl(var(--primary))]"
-                        : "bg-background hover:bg-muted"
-                    )}
-                  >
-                    {mode}
-                  </Radio>
-                ))}
-              </RadioGroup>
+                onChange={setWidth}
+                options={[
+                  { value: "desktop", label: "Desktop" },
+                  { value: "mobile", label: "Mobile" },
+                ]}
+              />
             </div>
             {email.truncated.html && (
               <p className="text-xs text-muted-foreground mb-3">
                 The HTML was too large to keep in full; the end is cut off.
               </p>
             )}
-            <EmailPreview
-              key={"id" in request ? request.id : request._id}
-              html={email.html}
-              width={width}
-            />
+            <EmailPreview key={requestId} html={email.html} width={width} />
           </>
         )}
 
@@ -1677,34 +1626,17 @@ export function EmailDetail({
           <div>
             {reply && (
               <div className="flex items-center justify-end gap-2 mb-3">
-                <RadioGroup
+                <Segmented
+                  name="Text to show"
+                  size="xs"
+                  className={cn(VIEW_SWITCH, "max-md:[&>*]:py-1.5")}
                   value={textView}
-                  onValueChange={(next) => setTextView(next as typeof textView)}
-                  // A view switch keeps the light hairline it had as plain buttons.
-                  className="flex overflow-hidden rounded-sm border border-border!"
-                  aria-label="Text to show"
-                >
-                  {(
-                    [
-                      ["whole", "Whole text"],
-                      ["reply", "Reply only"],
-                    ] as const
-                  ).map(([mode, label]) => (
-                    <Radio
-                      key={mode}
-                      value={mode}
-                      className={cn(
-                        "px-2.5 py-1 max-md:py-1.5 text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap capitalize",
-                        mode === "reply" && "border-l border-border",
-                        textView === mode
-                          ? "bg-selected text-selected-foreground shadow-[inset_0_-2px_0_hsl(var(--primary))]"
-                          : "bg-background hover:bg-muted"
-                      )}
-                    >
-                      {label}
-                    </Radio>
-                  ))}
-                </RadioGroup>
+                  onChange={setTextView}
+                  options={[
+                    { value: "whole", label: "Whole Text" },
+                    { value: "reply", label: "Reply Only" },
+                  ]}
+                />
               </div>
             )}
             {email.textFromHtml && (
@@ -1728,7 +1660,7 @@ export function EmailDetail({
                   className="absolute top-2 right-2 p-1.5 text-muted-foreground hover:text-foreground cursor-pointer"
                   aria-label="Copy text"
                 >
-                  {copied === "text" ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                  <CopyIcon copied={copied === "text"} className="h-4 w-4" />
                 </button>
                 <div className="max-w-[760px]">
                   {reply && textView === "reply" ? reply : email.text}
@@ -1747,18 +1679,7 @@ export function EmailDetail({
 
         {activeTab === "headers" && (
           <CodeBox className="overflow-x-auto">
-            <table className="text-sm font-mono w-full">
-              <tbody>
-                {Object.entries(request.headers).map(([key, value]) => (
-                  <tr key={key} className="border-b border-foreground/20 last:border-0">
-                    <td className="pr-4 py-1.5 text-muted-foreground font-semibold whitespace-nowrap align-top">
-                      {key}
-                    </td>
-                    <td className="py-1.5 break-all">{value}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <NameValueTable values={request.headers} />
             {email.truncated.headers && (
               <p className="text-xs text-muted-foreground mt-3 font-sans">
                 Some headers were too large to keep.

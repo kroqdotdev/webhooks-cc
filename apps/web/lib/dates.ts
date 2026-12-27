@@ -35,3 +35,10 @@ export function longDateUtc(value: string | number): string {
     timeZone: "UTC",
   });
 }
+
+/** A stored time in epoch milliseconds; undefined when it is missing or not a date. */
+export function parseMillis(timestamp: string | null): number | undefined {
+  if (!timestamp) return undefined;
+  const value = Date.parse(timestamp);
+  return Number.isFinite(value) ? value : undefined;
+}

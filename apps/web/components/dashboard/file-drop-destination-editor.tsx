@@ -1,13 +1,11 @@
 "use client";
 
-import { useRef, useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { useState } from "react";
 import type { Condition } from "@webhooks-cc/sdk";
 import { useAuth } from "@/components/providers/supabase-auth-provider";
 import { cn } from "@/lib/utils";
 import {
   createDestination,
-  deleteDestination,
   testFileDrop,
   updateDestination,
   type DashboardDestination,
@@ -15,24 +13,21 @@ import {
   type FileDropDestinationConfig,
 } from "@/lib/dashboard-api";
 import { ConditionList } from "./condition-list";
-import { Field, Segmented, SwitchRow, useConfirmStep } from "./settings-primitives";
-import { useReportDirty } from "./dirty-sections";
+import {
+  ColumnRows,
+  RemoveDestination,
+  defaultColumns,
+  useEnabled,
+  type Column,
+} from "./forwarding-parts";
+import { Field, Segmented, SwitchRow } from "./settings-primitives";
+import { useReportDirty, useSingleSave } from "./dirty-sections";
 import { FieldControl } from "@/components/ui/field";
 import { Button } from "@/components/ui/button";
 
 type Protocol = FileDropDestinationConfig["protocol"];
-type Column = { header: string; value: string };
 
 const DEFAULT_PORTS: Record<Exclude<Protocol, "s3">, number> = { sftp: 22, ftps: 21, ftp: 21 };
-
-function defaultColumns(emailFieldNames: string[]): Column[] {
-  return [
-    { header: "Received", value: "{{ receivedAt }}" },
-    { header: "From", value: "{{ from.address }}" },
-    { header: "Subject", value: "{{ subject }}" },
-    ...emailFieldNames.map((name) => ({ header: name, value: `{{ fields.${name} }}` })),
-  ];
-}
 
 /**
  * A file drop destination (Business): where the files go (SFTP, FTPS, FTP
@@ -47,6 +42,7 @@ export function FileDropDestinationEditor({
   emailFieldNames = [],
   signingConfigured,
   onSaved,
+  onSaveFailed,
   onDeleted,
   onCancel,
 }: {
@@ -55,6 +51,7 @@ export function FileDropDestinationEditor({
   emailFieldNames?: string[];
   signingConfigured: boolean;
   onSaved: (saved: DashboardDestination) => void;
+  onSaveFailed?: () => void;
   onDeleted?: () => void;
   onCancel?: () => void;
 }) {
@@ -62,7 +59,8 @@ export function FileDropDestinationEditor({
   const accessToken = session?.access_token;
   const stored = (destination?.config ?? null) as FileDropDestinationConfig | null;
   const [name, setName] = useState(destination?.name ?? "");
-  const [enabled, setEnabled] = useState(destination?.enabled ?? true);
+  const savedEnabled = destination?.enabled ?? true;
+  const [enabled, setEnabled] = useEnabled(savedEnabled);
   const [email, setEmail] = useState(destination?.email ?? true);
   const [http, setHttp] = useState(destination?.http ?? false);
   const [conditions, setConditions] = useState<Condition[]>(destination?.filter?.conditions ?? []);
@@ -141,7 +139,6 @@ export function FileDropDestinationEditor({
   const formState = (typedSecret: boolean, forget: boolean) =>
     JSON.stringify({
       name,
-      enabled,
       email,
       http,
       conditions,
@@ -151,14 +148,8 @@ export function FileDropDestinationEditor({
       typedSecret,
     });
   const [savedState, setSavedState] = useState(() => formState(false, false));
-  const dirty = !destination || formState(secret !== "", forgetHostKey) !== savedState;
-  const {
-    armed: confirmArmed,
-    arm: armConfirm,
-    cancel: cancelConfirm,
-    settled: confirmSettled,
-    cancelRef: keepRef,
-  } = useConfirmStep();
+  const edited = formState(secret !== "", forgetHostKey) !== savedState || enabled !== savedEnabled;
+  const dirty = !destination || edited;
 
   const secretInput = (): DestinationInput["dropSecret"] => {
     if (!secret) return undefined;
@@ -217,19 +208,11 @@ export function FileDropDestinationEditor({
     }
   };
 
-  // A save asked for while one runs (Save and leave right after Save) is the
-  // same save, not a second request that would add the destination twice.
-  const savingRef = useRef<Promise<boolean> | null>(null);
-  const save = (): Promise<boolean> => {
-    savingRef.current ??= runSave().finally(() => {
-      savingRef.current = null;
-    });
-    return savingRef.current;
-  };
+  const save = useSingleSave(runSave, onSaveFailed);
 
   // An edited destination counts as unsaved settings, like a section's own
   // form; a new one only once something was typed into it.
-  useReportDirty(formState(secret !== "", forgetHostKey) !== savedState, save);
+  useReportDirty(edited, save);
 
   const test = async () => {
     if (!accessToken || !destination) return;
@@ -251,21 +234,11 @@ export function FileDropDestinationEditor({
     }
   };
 
-  const remove = async () => {
-    if (!accessToken || !destination) return;
-    try {
-      await deleteDestination(accessToken, slug, destination.id);
-      onDeleted?.();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "The destination could not be removed.");
-    }
-  };
-
   const secretLabel =
     protocol === "s3" ? "Secret key" : protocol === "sftp" && useKey ? "Private key" : "Password";
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5" data-unsaved={edited || undefined}>
       <Field id={`${idPrefix}-name`} label="Name">
         <FieldControl
           className="w-full text-sm py-2!"
@@ -496,59 +469,7 @@ export function FileDropDestinationEditor({
                 ]}
               />
             </Field>
-            <div className="space-y-2">
-              {columns.map((column, index) => (
-                <div key={index} className="flex items-center gap-2">
-                  <FieldControl
-                    className="w-40 text-sm py-1.5!"
-                    aria-label={`Column ${index + 1} header`}
-                    value={column.header}
-                    onChange={(e) =>
-                      setColumns(
-                        columns.map((c, i) => (i === index ? { ...c, header: e.target.value } : c))
-                      )
-                    }
-                    placeholder="Header"
-                  />
-                  <FieldControl
-                    className="flex-1 text-sm font-mono py-1.5!"
-                    aria-label={`Column ${index + 1} value`}
-                    value={column.value}
-                    onChange={(e) =>
-                      setColumns(
-                        columns.map((c, i) => (i === index ? { ...c, value: e.target.value } : c))
-                      )
-                    }
-                    placeholder="{{ subject }}"
-                  />
-                  <button
-                    type="button"
-                    aria-label={`Remove column ${index + 1}`}
-                    onClick={() => setColumns(columns.filter((_, i) => i !== index))}
-                    className="text-muted-foreground hover:text-destructive-ink"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </div>
-              ))}
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  variant="surface"
-                  className="py-1! px-2! text-xs inline-flex items-center gap-1"
-                  type="button"
-                  onClick={() => setColumns([...columns, { header: "", value: "" }])}
-                >
-                  <Plus className="h-3 w-3" /> Column
-                </Button>
-                <button
-                  type="button"
-                  onClick={() => setColumns(defaultColumns(emailFieldNames))}
-                  className="text-xs text-muted-foreground underline"
-                >
-                  Reset to the standard columns
-                </button>
-              </div>
-            </div>
+            <ColumnRows columns={columns} onChange={setColumns} emailFieldNames={emailFieldNames} />
           </>
         )}
         <Field label="Files">
@@ -612,7 +533,6 @@ export function FileDropDestinationEditor({
           conditions={conditions}
           logic={logic}
           use="filter"
-          idPrefix={idPrefix}
           showRequired={false}
           emptyLabel="Everything it takes is written. Add a condition to write only some."
           emailFieldNames={emailFieldNames}
@@ -662,39 +582,14 @@ export function FileDropDestinationEditor({
             Cancel
           </button>
         )}
-        {/* Armed, "Keep it" ends the row where Remove was and takes focus;
-            the confirmation is a new button before it. */}
-        {destination &&
-          (confirmArmed ? (
-            <span key="confirm" className="ml-auto flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => {
-                  if (confirmSettled()) void remove();
-                }}
-                className="text-sm text-destructive-ink"
-              >
-                Remove destination
-              </button>
-              <button
-                ref={keepRef}
-                type="button"
-                onClick={cancelConfirm}
-                className="text-sm text-muted-foreground min-w-14"
-              >
-                Keep it
-              </button>
-            </span>
-          ) : (
-            <button
-              key="arm"
-              type="button"
-              onClick={armConfirm}
-              className="text-sm text-destructive-ink ml-auto"
-            >
-              Remove
-            </button>
-          ))}
+        {destination && (
+          <RemoveDestination
+            slug={slug}
+            id={destination.id}
+            onDeleted={onDeleted}
+            onError={setError}
+          />
+        )}
         {destination && dirty && !busy && (
           <span className="w-full text-xs text-muted-foreground">
             Save first: the connection test uses the saved settings.

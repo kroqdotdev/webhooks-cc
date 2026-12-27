@@ -8,8 +8,7 @@ import { later } from "@/lib/tunnels/later";
 import { gateVersions } from "@/lib/tunnels/passwords";
 import { tellFor } from "@/lib/tunnels/stops";
 import { overAllowance, recordUsage, tellPaused } from "@/lib/tunnels/usage";
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { isUuid } from "@/lib/uuid";
 
 /** A run open this long that the edge does not list has lost its close. */
 const UNHELD_AFTER_SECONDS = 60;
@@ -23,8 +22,8 @@ const MAX_SYNC_SHARES = 5_000;
  * the runs that have ended here (stopped while the edge was not told, past
  * their plan's time, no longer covered by the plan, gone with their account,
  * or without the access they were opened with), with the words for the CLI;
- * the password version each live preview is behind, in case a change missed
- * it; and the accounts past their plan's data for the month, whose previews
+ * the password version each live preview is behind and its own domain, in
+ * case a change missed it; and the accounts past their plan's data for the month, whose previews
  * the edge pauses. Runs open here that the edge no longer lists end too.
  */
 export async function POST(request: Request) {
@@ -45,7 +44,7 @@ export async function POST(request: Request) {
       { error: `shareIds holds more than ${MAX_SYNC_SHARES} runs` },
       { status: 400 }
     );
-  const ids = body.shareIds.filter((id): id is string => typeof id === "string" && UUID.test(id));
+  const ids = body.shareIds.filter((id): id is string => typeof id === "string" && isUuid(id));
 
   await recordUsage(body.batches);
   const over = await overAllowance();

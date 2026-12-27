@@ -6,23 +6,15 @@
  * Needs the receiver running (make dev-receiver).
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import type { Database, Json } from "@/lib/supabase/database";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { listRequestsForEndpointByUser } from "@/lib/supabase/requests";
+import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
 const RECEIVER_URL = process.env.NEXT_PUBLIC_WEBHOOK_URL ?? "http://localhost:3001";
 
-if (!SERVICE_ROLE_KEY) {
-  throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required for integration tests");
-}
-
-const admin = createClient<Database>(SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient<Database>();
 
 const RULES = [
   {
@@ -73,22 +65,14 @@ describe("Recorded answers", () => {
   let endpoint: { id: string; slug: string };
 
   beforeAll(async () => {
-    const { data, error } = await admin.auth.admin.createUser({
-      email: `test-answers-${Date.now()}@webhooks-test.local`,
-      password: "TestPassword123!",
-      email_confirm: true,
-    });
-    expect(error).toBeNull();
-    userId = data.user!.id;
-    await admin
-      .from("users")
-      .update({
+    userId = await createTestAccount(`test-answers-${Date.now()}@webhooks-test.local`, {
+      fields: {
         plan: "pro",
         request_limit: 10000,
         requests_used: 0,
         period_end: new Date(Date.now() + 86_400_000).toISOString(),
-      })
-      .eq("id", userId);
+      },
+    });
 
     const created = await createEndpointForUser({ userId, name: "Answers" });
     endpoint = { id: created.id, slug: created.slug };

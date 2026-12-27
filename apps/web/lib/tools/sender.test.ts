@@ -196,7 +196,7 @@ describe("senderCurl", () => {
         body: '{"a":"b"}',
       })
     ).toBe(
-      `curl -i -X PUT 'https://example.com/a?b=1' \\\n  -H 'X-Note: it'\\''s' \\\n  --data-binary '{"a":"b"}'`
+      `curl -i -X PUT 'https://example.com/a?b=1' \\\n  -H 'X-Note: it'\\''s' \\\n  --data-raw '{"a":"b"}'`
     );
     expect(senderCurl({ method: "GET", url: "https://e.com/", headers: [], body: null })).toBe(
       "curl -i -X GET 'https://e.com/'"

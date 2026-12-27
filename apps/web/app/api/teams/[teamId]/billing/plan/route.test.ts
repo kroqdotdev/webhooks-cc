@@ -1,16 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
-const mocks = vi.hoisted(() => {
-  class TeamBillingError extends Error {
-    code: string;
-
-    constructor(code: string, message?: string) {
-      super(message ?? code);
-      this.name = "TeamBillingError";
-      this.code = code;
-    }
-  }
-
+const mocks = await vi.hoisted(async () => {
+  const { TeamBillingError } = await import("@/lib/billing/errors");
   return {
     TeamBillingError,
     authenticateSessionRequest: vi.fn(),
@@ -21,10 +12,7 @@ const mocks = vi.hoisted(() => {
   };
 });
 
-// The GET (a quote) takes any key of the account; the POST a session. Both
-// resolve the same way here.
 vi.mock("@/lib/api-auth", () => ({
-  authenticateSessionRequest: mocks.authenticateSessionRequest,
   authenticateRequestRequireUser: mocks.authenticateSessionRequest,
 }));
 

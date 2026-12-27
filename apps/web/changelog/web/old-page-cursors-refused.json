@@ -1,0 +1,6 @@
+{
+  "title": "Old page cursors refused",
+  "items": [
+    "`GET /api/endpoints/{slug}/requests/paginated` refuses a page cursor of the kind it gave out until mid November 2026 with 400 `invalid_cursor`, like any unknown cursor. Such a cursor was only good for about a day, so start again from the first page"
+  ]
+}

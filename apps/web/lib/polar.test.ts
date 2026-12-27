@@ -1,13 +1,7 @@
 import { PolarClientError, PolarNetworkError } from "@polar-sh/sdk";
 import { errors } from "@polar-sh/sdk/2026-10";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import {
-  createPolarClient,
-  describePolarError,
-  loggablePolarError,
-  POLAR_API_VERSION,
-  polarErrorCode,
-} from "./polar";
+import { createPolarClient, describePolarError, loggablePolarError, polarErrorCode } from "./polar";
 
 const EMAIL = "someone@example.com";
 
@@ -30,9 +24,9 @@ describe("createPolarClient", () => {
     vi.unstubAllGlobals();
   });
 
-  test("pins every request to POLAR_API_VERSION", async () => {
-    // The SDK entry point decides the version the client sends; the constant
-    // is what requests made without the SDK send, so the two must agree.
+  test("pins every request to the API version of its SDK entry point", async () => {
+    // Polar answers a request without the header with its newest version,
+    // which changes under us.
     vi.stubEnv("POLAR_ACCESS_TOKEN", "polar_oat_test");
     const fetcher = vi.fn(
       async (url: string, init?: RequestInit) => (
@@ -46,7 +40,7 @@ describe("createPolarClient", () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
     // Whether the SDK calls fetch(url, init) or fetch(request).
     const { headers } = new Request(...fetcher.mock.calls[0]);
-    expect(headers.get("Polar-Version")).toBe(POLAR_API_VERSION);
+    expect(headers.get("Polar-Version")).toBe("2026-10");
   });
 });
 

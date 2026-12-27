@@ -8,7 +8,7 @@ import { Radio, RadioGroup } from "@/components/ui/radio-group";
 import { Tabs, TabsPanel } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { trackToolUsed } from "@/lib/analytics";
-import type { AnswerExplanation } from "@/lib/tools/answer";
+import { formatAnswerBody, type AnswerExplanation } from "@/lib/tools/answer";
 import { toolPath } from "@/lib/tools/catalog";
 import {
   GOOGLE_CHAT_CARD_EXAMPLE,
@@ -16,7 +16,6 @@ import {
   GOOGLE_CHAT_URL_EXAMPLE,
   buildGoogleChatJsonPayload,
   buildGoogleChatPayload,
-  displayGoogleChatBody,
   explainGoogleChatAnswer,
   explainGoogleChatFailure,
   googleChatCurl,
@@ -38,6 +37,7 @@ import {
   ModeTabs,
   NO_MEMORY,
   PRIVATE_INPUT,
+  Problems,
   ResultArea,
   ResultNextStep,
   Verdict,
@@ -160,7 +160,7 @@ export function GoogleChatWebhookTester() {
         ...sent,
         explanation: explainGoogleChatAnswer(answer, thread),
         status: response.status,
-        body: displayGoogleChatBody(body),
+        body: formatAnswerBody(body),
       });
       trackToolUsed(SLUG, "send", String(response.status));
     } catch {
@@ -420,13 +420,7 @@ export function GoogleChatWebhookTester() {
         )}
       </div>
 
-      {problems.length > 0 && (
-        <ul role="alert" className={`${PRIVATE_INPUT} space-y-1 text-sm text-destructive-ink`}>
-          {problems.map((problem) => (
-            <li key={problem}>{problem}</li>
-          ))}
-        </ul>
-      )}
+      <Problems problems={problems} />
 
       <div className="flex flex-wrap items-center gap-3">
         <Button

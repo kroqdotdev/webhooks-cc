@@ -1,25 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/supabase/database";
-import { cleanupExpiredEphemeralEndpoints } from "@/lib/supabase/cleanup";
+import { adminClient } from "./helpers/clients";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
+const admin = adminClient<Database>();
 
-if (!SERVICE_ROLE_KEY) {
-  throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required for integration tests");
-}
-
-const admin = createClient<Database>(SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
-
-// site_stats is not in the generated Database type yet (see app/page.tsx).
-const stats = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+// site_stats is not in the generated Database type yet.
+const stats = adminClient();
 
 /** Read the current site-wide deleted-webhooks counter from site_stats. */
 async function readDeletedWebhooks(): Promise<number> {
@@ -131,7 +118,8 @@ describe("Supabase site_stats deleted-webhook accounting (migration 00038)", () 
       .update({ expires_at: new Date(Date.now() - 5 * 60_000).toISOString() })
       .eq("id", id);
     expect(expireError).toBeNull();
-    await cleanupExpiredEphemeralEndpoints();
+    const { error: cleanupError } = await admin.rpc("cleanup_expired_ephemeral_endpoints");
+    expect(cleanupError).toBeNull();
 
     const { data: remaining } = await admin.from("endpoints").select("id").eq("id", id);
     expect(remaining).toEqual([]);

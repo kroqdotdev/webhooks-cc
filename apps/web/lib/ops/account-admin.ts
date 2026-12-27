@@ -7,6 +7,7 @@ import { isPlainEmailAddress } from "@/lib/request-validation";
 import { siteOrigin, type SiteKey } from "@/lib/site";
 import { isStaff } from "@/lib/staff";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { accountContact, homeOrigin } from "@/lib/supabase/home-site";
 import { closeRunsWithoutAccess } from "@/lib/tunnels/access";
 import { tunnelConfig } from "@/lib/tunnels/config";
 import { stopShares } from "@/lib/tunnels/stops";
@@ -190,24 +191,13 @@ export interface ActionResult {
   audit: Record<string, unknown>;
 }
 
-async function ownerAddress(userId: string): Promise<{ email: string; site: SiteKey } | null> {
-  const { data, error } = await createAdminClient()
-    .from("users")
-    .select("email, home_site")
-    .eq("id", userId)
-    .maybeSingle();
-  if (error) throw error;
-  if (!data?.email) return null;
-  return { email: data.email, site: (data.home_site ?? "webhooks") as SiteKey };
-}
-
 /** Sends the access notice; whether it went. Never throws. */
 async function tellOwner(userId: string, changes: AccessChange[]): Promise<boolean> {
   try {
-    const owner = await ownerAddress(userId);
+    const owner = await accountContact(userId);
     if (!owner) return false;
     await sendEmail(
-      buildAccessChangedEmail({ to: owner.email, changes, appUrl: siteOrigin(owner.site) })
+      buildAccessChangedEmail({ to: owner.email, changes, appUrl: homeOrigin(owner.homeSite) })
     );
     return true;
   } catch (error) {
@@ -402,11 +392,11 @@ export async function resendConfirmation(userId: string): Promise<ActionResult> 
   if (user.email_confirmed_at) {
     throw new AccountAdminError("The address is confirmed already. Nothing to resend.", 409);
   }
-  const owner = await ownerAddress(userId);
+  const owner = await accountContact(userId);
   const { error } = await createAdminClient().auth.resend({
     type: "signup",
     email: user.email,
-    options: { emailRedirectTo: `${siteOrigin(owner?.site ?? "webhooks")}/dashboard` },
+    options: { emailRedirectTo: `${homeOrigin(owner?.homeSite)}/dashboard` },
   });
   if (error) throw gotrueRefusal(error, "The confirmation email could not be sent.");
   return {
@@ -421,9 +411,9 @@ export async function resendConfirmation(userId: string): Promise<ActionResult> 
 export async function sendPasswordReset(userId: string): Promise<ActionResult> {
   const user = await gotrueUser(userId);
   if (!user.email) throw new AccountAdminError("The account has no email address.", 409);
-  const owner = await ownerAddress(userId);
+  const owner = await accountContact(userId);
   const { error } = await createAdminClient().auth.resetPasswordForEmail(user.email, {
-    redirectTo: `${siteOrigin(owner?.site ?? "webhooks")}/auth/reset-password`,
+    redirectTo: `${homeOrigin(owner?.homeSite)}/auth/reset-password`,
   });
   if (error) throw gotrueRefusal(error, "The reset link could not be sent.");
   return {

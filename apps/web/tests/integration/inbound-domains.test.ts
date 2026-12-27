@@ -1,6 +1,4 @@
-import { createHmac } from "node:crypto";
 import { afterAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import {
   addDomain,
   listDomains,
@@ -12,6 +10,9 @@ import {
   type DomainResolver,
 } from "@/lib/supabase/inbound-domains";
 import { checkLoginHint } from "@/lib/agent/claims";
+import { signedMailPost } from "./helpers/mail";
+import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 /**
  * Custom inbound domains (migration 00072) against the local database: who
@@ -20,13 +21,7 @@ import { checkLoginHint } from "@/lib/agent/claims";
  * the plan's allowance, lapsing and coming back.
  */
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
-
-const admin = createClient(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 const ts = Date.now();
 let counter = 0;
@@ -38,19 +33,10 @@ afterAll(async () => {
 
 async function createUser(fields: Record<string, unknown> = {}): Promise<string> {
   counter += 1;
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-domains-${counter}-${ts}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
+  return createTestAccount(`test-domains-${counter}-${ts}@webhooks-test.local`, {
+    track: userIds,
+    fields,
   });
-  if (error) throw error;
-  const id = data.user!.id;
-  userIds.push(id);
-  if (Object.keys(fields).length > 0) {
-    const { error: updateError } = await admin.from("users").update(fields).eq("id", id);
-    if (updateError) throw updateError;
-  }
-  return id;
 }
 
 async function createEndpoint(userId: string, name: string) {
@@ -73,6 +59,22 @@ function dns(records: Record<string, { txt?: string[]; mx?: string[] }>): Domain
 
 function inPlace(domain: { domain: string; records: { txt: { value: string } } }) {
   return { [domain.domain]: { txt: [domain.records.txt.value], mx: ["mx.mailhooks.cc"] } };
+}
+
+/** Nameservers that do not answer. */
+const failing: DomainResolver = {
+  txt: async () => {
+    throw Object.assign(new Error("timeout"), { code: "ETIMEOUT" });
+  },
+  mx: async () => [],
+};
+
+/** Makes a domain's last check this many days old. */
+async function due(domainId: string, days = 2) {
+  await admin
+    .from("inbound_domains")
+    .update({ last_checked_at: new Date(Date.now() - days * 86_400_000).toISOString() })
+    .eq("id", domainId);
 }
 
 async function resolve(domain: string, local: string) {
@@ -241,13 +243,7 @@ describe("custom inbound domains", () => {
       .eq("id", domain.id);
 
     // Lapsed, it blocks no signups.
-    const { data, error } = await admin.auth.admin.createUser({
-      email: `someone@${domain.domain}`,
-      password: "TestPassword123!",
-      email_confirm: true,
-    });
-    if (error) throw error;
-    userIds.push(data.user!.id);
+    await createTestAccount(`someone@${domain.domain}`, { track: userIds });
 
     await recheckDomains(dns(inPlace(domain)), 1000);
     expect((await listDomains(account)).find((row) => row.id === domain.id)?.status).toBe("lapsed");
@@ -307,11 +303,6 @@ describe("custom inbound domains", () => {
     await verifyDomain(account, domain.id, dns(inPlace(domain)));
     await setDomainRouting(account, domain.id, { catchAllEndpointId: endpoint.id, routes: [] });
 
-    const due = async (days = 2) =>
-      admin
-        .from("inbound_domains")
-        .update({ last_checked_at: new Date(Date.now() - days * 86_400_000).toISOString() })
-        .eq("id", domain.id);
     const state = async () =>
       (
         await admin
@@ -322,17 +313,17 @@ describe("custom inbound domains", () => {
       ).data;
 
     for (let check = 1; check <= 3; check++) {
-      await due();
+      await due(domain.id);
       await recheckDomains(dns({}), 1000);
     }
     expect(await state()).toEqual({ status: "lapsed", failed_checks: 3 });
     expect((await resolve(domain.domain, "x")).status).toBe("relay_denied");
 
     // A lapsed domain is looked up weekly, not daily.
-    await due(2);
+    await due(domain.id);
     await recheckDomains(dns(inPlace(domain)), 1000);
     expect(await state()).toEqual({ status: "lapsed", failed_checks: 3 });
-    await due(8);
+    await due(domain.id, 8);
     await recheckDomains(dns(inPlace(domain)), 1000);
     expect(await state()).toEqual({ status: "verified", failed_checks: 0 });
     expect((await resolve(domain.domain, "x")).status).toBe("ok");
@@ -345,13 +336,7 @@ describe("custom inbound domains", () => {
     expect(await state()).toEqual({ status: "lapsed", failed_checks: 3 });
 
     // A nameserver that fails is no failed check, but the domain waits its turn again.
-    await due(8);
-    const failing: DomainResolver = {
-      txt: async () => {
-        throw Object.assign(new Error("timeout"), { code: "ETIMEOUT" });
-      },
-      mx: async () => [],
-    };
+    await due(domain.id, 8);
     await recheckDomains(failing, 1000);
     const { data: stamped } = await admin
       .from("inbound_domains")
@@ -368,17 +353,8 @@ describe("custom inbound domains", () => {
     const domain = await addDomain(account, `raced-${ts}.acme.example`);
     await verifyDomain(account, domain.id, dns(inPlace(domain)));
     // A signup that raced the verification (admin createUser skips the hook).
-    const { data, error } = await admin.auth.admin.createUser({
-      email: `raced@${domain.domain}`,
-      password: "TestPassword123!",
-      email_confirm: true,
-    });
-    if (error) throw error;
-    userIds.push(data.user!.id);
-    await admin
-      .from("inbound_domains")
-      .update({ last_checked_at: new Date(Date.now() - 2 * 86_400_000).toISOString() })
-      .eq("id", domain.id);
+    await createTestAccount(`raced@${domain.domain}`, { track: userIds });
+    await due(domain.id);
 
     await recheckDomains(dns(inPlace(domain)), 1000);
     expect((await listDomains(account)).find((row) => row.id === domain.id)?.status).toBe("lapsed");
@@ -412,10 +388,7 @@ describe("custom inbound domains", () => {
     const { data: after } = await admin.auth.admin.getUserById(someone);
     expect(after.user!.email).toBe(email);
     // So the domain keeps its mail.
-    await admin
-      .from("inbound_domains")
-      .update({ last_checked_at: new Date(Date.now() - 2 * 86_400_000).toISOString() })
-      .eq("id", domain.id);
+    await due(domain.id);
     await recheckDomains(dns(inPlace(domain)), 1000);
     expect((await listDomains(account)).find((row) => row.id === domain.id)?.status).toBe(
       "verified"
@@ -433,10 +406,7 @@ describe("custom inbound domains", () => {
     const account = { kind: "user" as const, userId: owner };
     const domain = await addDomain(account, `overlap-${ts}.acme.example`);
     await verifyDomain(account, domain.id, dns(inPlace(domain)));
-    await admin
-      .from("inbound_domains")
-      .update({ last_checked_at: new Date(Date.now() - 2 * 86_400_000).toISOString() })
-      .eq("id", domain.id);
+    await due(domain.id);
     // While this check looks the records up, another one records two failed
     // checks: this one must count from there (the third failure), not
     // overwrite them with its own first.
@@ -461,20 +431,11 @@ describe("custom inbound domains", () => {
     const account = { kind: "user" as const, userId: owner };
     const domain = await addDomain(account, `silent-${ts}.acme.example`);
     await verifyDomain(account, domain.id, dns(inPlace(domain)));
-    const failing: DomainResolver = {
-      txt: async () => {
-        throw Object.assign(new Error("timeout"), { code: "ETIMEOUT" });
-      },
-      mx: async () => [],
-    };
     const status = async () =>
       (await admin.from("inbound_domains").select("status").eq("id", domain.id).single()).data
         ?.status;
     for (let day = 1; day <= 7; day++) {
-      await admin
-        .from("inbound_domains")
-        .update({ last_checked_at: new Date(Date.now() - 2 * 86_400_000).toISOString() })
-        .eq("id", domain.id);
+      await due(domain.id);
       await recheckDomains(failing, 1000);
       expect(await status()).toBe(day < 7 ? "verified" : "lapsed");
     }
@@ -483,24 +444,8 @@ describe("custom inbound domains", () => {
 
 // The receiver's private mail API (needs `make dev-receiver`; the receiver
 // reads verified domains again every INBOUND_DOMAINS_REFRESH_SECS).
-const MAIL_URL = (process.env.MAIL_INGEST_URL ?? "http://127.0.0.1:3002").replace(/\/$/, "");
-
 async function signedPost(path: string, payload: unknown) {
-  const body = JSON.stringify(payload);
-  const timestamp = Math.floor(Date.now() / 1000);
-  const signature = createHmac("sha256", process.env.CAPTURE_SHARED_SECRET!)
-    .update(`${timestamp}.POST.${path}.`)
-    .update(body)
-    .digest("hex");
-  const response = await fetch(`${MAIL_URL}${path}`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-mail-timestamp": String(timestamp),
-      "x-mail-signature": signature,
-    },
-    body,
-  });
+  const response = await signedMailPost(path, JSON.stringify(payload));
   expect(response.status).toBe(200);
   return response.json();
 }

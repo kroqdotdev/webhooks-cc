@@ -1,7 +1,5 @@
+import { DRIVE_PICK_CHANNEL } from "@/lib/integrations/drive-pick";
 import { isPickNonce, pickedFileId } from "@/lib/integrations/google";
-
-/** The channel the dashboard listens on while a Drive pick is open. */
-const CHANNEL = "whcc-drive-pick";
 
 /**
  * GET /api/integrations/google/picked?n=&file= (or &error=): where the
@@ -36,7 +34,7 @@ export function GET(request: Request) {
   var message = ${json};
   history.replaceState(null, "", location.pathname);
   if (message && typeof BroadcastChannel === "function") {
-    var channel = new BroadcastChannel(${JSON.stringify(CHANNEL)});
+    var channel = new BroadcastChannel(${JSON.stringify(DRIVE_PICK_CHANNEL)});
     channel.postMessage(message);
     channel.close();
   }

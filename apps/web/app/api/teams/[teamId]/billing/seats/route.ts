@@ -2,14 +2,13 @@ import { checkRateLimit } from "@/lib/rate-limit";
 import { auditUserAction } from "@/lib/audit";
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
 import { askForBillingChange } from "@/lib/billing/ask";
-import { loggablePolarError, PolarConfigError } from "@/lib/polar";
+import { polarFailure } from "@/lib/billing/polar-failure";
 import {
   quoteTeamSeatChange,
   TeamBillingError,
   updateTeamSeats,
 } from "@/lib/supabase/team-billing";
 import { ERROR_STATUS } from "../shared";
-import { reportError } from "@/lib/observability";
 import { readBodyFields } from "@/lib/request-validation";
 
 export async function POST(request: Request, { params }: { params: Promise<{ teamId: string }> }) {
@@ -61,13 +60,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ tea
       metadata: { seats },
     });
 
-    if (error instanceof PolarConfigError) {
-      reportError("Team seat update misconfigured", error);
-      return Response.json({ error: "Billing is not configured" }, { status: 500 });
-    }
-
-    reportError("Team seat update failed", loggablePolarError(error));
-    return Response.json({ error: "Failed to update seats" }, { status: 500 });
+    return polarFailure("Team seat update", error, "Failed to update seats");
   }
 }
 
@@ -94,12 +87,6 @@ export async function GET(request: Request, { params }: { params: Promise<{ team
       return Response.json({ error: error.message }, { status: ERROR_STATUS[error.code] ?? 400 });
     }
 
-    if (error instanceof PolarConfigError) {
-      reportError("Team seat quote misconfigured", error);
-      return Response.json({ error: "Billing is not configured" }, { status: 500 });
-    }
-
-    reportError("Team seat quote failed", loggablePolarError(error));
-    return Response.json({ error: "Could not price the seat change" }, { status: 500 });
+    return polarFailure("Team seat quote", error, "Could not price the seat change");
   }
 }

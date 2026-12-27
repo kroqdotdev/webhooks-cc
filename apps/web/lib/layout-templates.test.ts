@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
+import { toEmailCapture } from "@/lib/email-capture";
 import type { RequestRecord } from "@/lib/supabase/requests";
 import { LAYOUT_TEMPLATES, layoutTemplate, type LayoutTemplate } from "./layout-templates";
 import {
-  attachmentMatcher,
   chooseLayout,
   layoutFieldValues,
   layoutsProblems,
-  lineItemsFromSheets,
   lineItemsFromText,
 } from "./parsing/layouts";
+import { attachmentMatcher, lineItemsFromSheets } from "./parsing/sheet-items";
 
 /**
  * The sample as the receiver stores it: mail's text part keeps its CRLF line
@@ -28,24 +28,12 @@ function sampleRequest(template: LayoutTemplate, lineEnding = "\n"): RequestReco
     receivedAt: 0,
     kind: "email",
     email: {
+      ...toEmailCapture({})!,
       subject: sample.subject,
       text: sample.text.replace(/\n/g, lineEnding),
       html: sample.html ?? null,
       from: [sample.from],
       to: [{ name: null, address: "acme@mailhooks.cc" }],
-      cc: [],
-      replyTo: [],
-      sender: [],
-      date: null,
-      messageId: null,
-      inReplyTo: [],
-      tag: null,
-      textFromHtml: false,
-      attachments: [],
-      auth: null,
-      smtp: null,
-      parseError: false,
-      truncated: {},
     },
   } as unknown as RequestRecord;
 }

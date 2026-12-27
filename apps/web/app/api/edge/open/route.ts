@@ -1,8 +1,10 @@
 import { auditUserAction } from "@/lib/audit";
 import { getWebhookUrl } from "@/lib/constants";
+import { isValidSlug } from "@/lib/slug";
 import { resolveEndpointAccess } from "@/lib/supabase/teams-endpoints";
 import { accountForKey } from "@/lib/tunnels/accounts";
 import { previewUrlFor, tunnelConfig } from "@/lib/tunnels/config";
+import { domainOfName } from "@/lib/tunnels/domains";
 import { fromEdge, notEdge } from "@/lib/tunnels/edge-auth";
 import {
   nameForShare,
@@ -209,11 +211,13 @@ export async function POST(request: Request) {
     password_hash: runPassword?.hash ?? null,
     password_version: runPassword?.version ?? null,
   });
+  const domain = requested ? await domainOfName(name) : null;
   return Response.json({
     shareId: result.shareId,
     userId,
     name,
-    url: previewUrlFor(config.previewOrigin, name),
+    url: domain ? `https://${domain}` : previewUrlFor(config.previewOrigin, name),
+    domain,
     ...expiry(result.expiresAt),
     plan: plan.key,
     notice: plan.notice,
@@ -257,7 +261,7 @@ async function openLive(
   endpoint: unknown,
   auditOpen: (status: number, metadata: Record<string, unknown>, shareId?: string) => Promise<void>
 ): Promise<Response> {
-  if (typeof endpoint !== "string" || !/^[a-zA-Z0-9_-]{1,50}$/.test(endpoint))
+  if (typeof endpoint !== "string" || !isValidSlug(endpoint))
     return Response.json({ error: "Name the endpoint to relay." }, { status: 400 });
   // The same rule as every other endpoint read: the owner, or a member of a
   // team with a live subscription the endpoint is shared with

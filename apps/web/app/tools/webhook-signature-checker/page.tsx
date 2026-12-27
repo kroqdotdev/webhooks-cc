@@ -1,11 +1,6 @@
+import { TextLink } from "@/components/ui/text-link";
 import { SignatureChecker } from "@/components/tools/signature-checker";
-import {
-  NextStep,
-  ReferenceTable,
-  TextLink,
-  ToolPageFrame,
-  ToolSection,
-} from "@/components/tools/tool-page";
+import { NextStep, ReferenceTable, ToolPageFrame, ToolSection } from "@/components/tools/tool-page";
 import type { FAQItem } from "@/lib/schemas";
 import { createPageMetadata } from "@/lib/seo";
 import { requireTool, toolPath } from "@/lib/tools/catalog";

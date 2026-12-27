@@ -1,7 +1,8 @@
 import { auditUserAction } from "@/lib/audit";
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
 import { askForBillingChange } from "@/lib/billing/ask";
-import { loggablePolarError, PolarConfigError } from "@/lib/polar";
+import { polarFailure } from "@/lib/billing/polar-failure";
+import { loggablePolarError } from "@/lib/polar";
 import {
   BillingActionError,
   changePlanForUser,
@@ -65,12 +66,7 @@ export async function POST(request: Request) {
       status: 500,
       metadata: { plan, interval },
     });
-    if (error instanceof PolarConfigError) {
-      reportError("Plan change misconfigured", error);
-      return Response.json({ error: "Billing is not configured" }, { status: 500 });
-    }
-    reportError("Plan change failed", loggablePolarError(error));
-    return Response.json({ error: "Could not change the plan" }, { status: 500 });
+    return polarFailure("Plan change", error, "Could not change the plan");
   }
 }
 

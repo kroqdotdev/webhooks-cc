@@ -3,9 +3,9 @@
 import { useState } from "react";
 import { Notice } from "@/components/settings/panel";
 import { Button } from "@/components/ui/button";
-import { createBillingCheckout, planName, type PaidPlan } from "@/lib/billing-api";
+import { createBillingCheckout, type PaidPlan } from "@/lib/billing-api";
 import { longDateUtc } from "@/lib/dates";
-import { planEntitlements } from "@/lib/entitlements";
+import { planEntitlements, planName } from "@/lib/entitlements";
 
 /**
  * A plan webhooks.cc gave the account until a date, without a subscription

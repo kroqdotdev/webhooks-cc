@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { AgentBudgetPanel } from "@/components/billing/agent-budget-panel";
 import { CapacityPanel } from "@/components/billing/capacity-panel";
 import { CompPlanNotice } from "@/components/billing/comp-plan-notice";
@@ -18,7 +18,7 @@ import {
 } from "@/components/billing/plan-chooser";
 import { Segmented } from "@/components/dashboard/settings-primitives";
 import type { AccountProfile } from "@/lib/account-profile";
-import { planName, PLAN_PRICES } from "@/lib/billing-api";
+import { PLAN_PRICES } from "@/lib/plan-prices";
 import {
   Notice,
   Panel,
@@ -32,7 +32,7 @@ import { useAccountProfile } from "@/components/settings/use-account-profile";
 import { useStaff } from "@/components/ops/use-staff";
 import { Button } from "@/components/ui/button";
 import { trackUpgradeCompleted } from "@/lib/analytics";
-import { planEntitlements } from "@/lib/entitlements";
+import { planEntitlements, planName } from "@/lib/entitlements";
 import { cn } from "@/lib/utils";
 import { longDate } from "@/lib/dates";
 import { useSite } from "@/components/providers/site-provider";
@@ -66,7 +66,6 @@ function ResetCountdown({ periodEnd }: { periodEnd: string }) {
 
 function UpgradeSuccessNotice() {
   const searchParams = useSearchParams();
-  const router = useRouter();
   const [show, setShow] = useState<"pro" | "business" | null>(null);
 
   useEffect(() => {
@@ -74,9 +73,11 @@ function UpgradeSuccessNotice() {
     if (upgraded === "true" || upgraded === "pro" || upgraded === "business") {
       setShow(upgraded === "business" ? "business" : "pro");
       trackUpgradeCompleted();
-      router.replace("/account/plan", { scroll: false });
+      // Not router.replace(): it asks the server for the page again, and when
+      // that fails Next loads the page anew, without this notice.
+      window.history.replaceState(null, "", "/account/plan");
     }
-  }, [searchParams, router]);
+  }, [searchParams]);
 
   if (!show) return null;
 
@@ -393,7 +394,7 @@ export default function PlanPage() {
           />
           {profile.block_requests > 0 && (
             <p className="mt-2 text-xs text-muted-foreground">
-              Includes {profile.block_requests.toLocaleString()} from monthly blocks.
+              Includes {profile.block_requests.toLocaleString("en-US")} from monthly blocks.
             </p>
           )}
           <AllowanceMeters allowances={allowances} showPreviewData={!mailFirst} />
@@ -494,8 +495,8 @@ export default function PlanPage() {
                       compact
                     />
                     <p className="text-xs text-muted-foreground tabular-nums">
-                      {team.requestsUsed.toLocaleString()} of {team.requestLimit.toLocaleString()}{" "}
-                      {counted}
+                      {team.requestsUsed.toLocaleString("en-US")} of{" "}
+                      {team.requestLimit.toLocaleString("en-US")} {counted}
                     </p>
                   </div>
                 </li>

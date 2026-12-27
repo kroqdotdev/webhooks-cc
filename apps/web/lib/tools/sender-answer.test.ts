@@ -28,6 +28,12 @@ describe("explainSenderAnswer", () => {
     }
   });
 
+  it("does not call an answer that broke off delivered, or silent", () => {
+    const broken = { ...answer(200), truncated: true };
+    expect(explainSenderAnswer(broken).detail).toMatch(/^Only the first part/);
+    expect(explainZapierAnswer(broken).title).toBe("200: Zapier accepted the request");
+  });
+
   it("names a redirect's target and a 429's wait", () => {
     expect(explainSenderAnswer(answer(308)).detail).toContain("https://example.com/new");
     expect(explainSenderAnswer(answer(429, "", [["retry-after", "30"]])).detail).toContain(
@@ -37,20 +43,18 @@ describe("explainSenderAnswer", () => {
 });
 
 describe("explainNoAnswer", () => {
-  it("does not call a timeout a failure, since the request may have landed", () => {
-    expect(
-      explainNoAnswer({ sent: false, code: "timeout", error: "", durationMs: 1, dropped: [] })
-        .outcome
-    ).toBe("unreadable");
-    expect(
-      explainNoAnswer({
-        sent: false,
-        code: "unreachable",
-        error: "The connection was refused.",
-        durationMs: 1,
-        dropped: [],
-      }).detail
-    ).toContain("The connection was refused.");
+  const explain = (code: "timeout" | "unreachable", error: string) =>
+    explainNoAnswer({ sent: false, code, error, durationMs: 1, dropped: [] });
+
+  it("does not call a timeout or a dropped connection a failure, since the request may have landed", () => {
+    expect(explain("timeout", "").outcome).toBe("unreadable");
+    for (const error of ["The connection was reset.", "The connection failed."]) {
+      expect(explain("unreachable", error).outcome).toBe("unreadable");
+      expect(explain("unreachable", error).detail).not.toContain("Nothing was delivered");
+    }
+    expect(explain("unreachable", "The connection was refused.").detail).toBe(
+      "The connection was refused. Nothing was delivered."
+    );
   });
 });
 
@@ -74,12 +78,10 @@ describe("explainZapierAnswer", () => {
 });
 
 describe("zapierReceipt", () => {
-  it("reads the four fields, and nothing from other bodies", () => {
+  it("reads the status and request id, and nothing from other bodies", () => {
     expect(zapierReceipt('{"status":"success","id":"x"}')).toEqual({
       status: "success",
-      id: "x",
       requestId: null,
-      attempt: null,
     });
     expect(zapierReceipt("ok")).toBeNull();
     expect(zapierReceipt("[1]")).toBeNull();

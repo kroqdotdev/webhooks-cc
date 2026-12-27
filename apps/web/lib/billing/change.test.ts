@@ -111,15 +111,8 @@ async function polarUpdate(): Promise<void> {
   await guardPolarClient({ subscriptions: { update: async () => ({}) } }).subscriptions.update();
 }
 
-vi.mock("@/lib/supabase/team-billing", () => {
-  class TeamBillingError extends Error {
-    constructor(
-      readonly code: string,
-      message?: string
-    ) {
-      super(message ?? code);
-    }
-  }
+vi.mock("@/lib/supabase/team-billing", async () => {
+  const { TeamBillingError } = await import("./errors");
   const team = () => ({
     id: "team-1",
     name: polar.teamName,
@@ -183,15 +176,8 @@ vi.mock("@/lib/supabase/team-billing", () => {
   };
 });
 
-vi.mock("@/lib/supabase/billing", () => ({
-  BillingActionError: class BillingActionError extends Error {
-    constructor(
-      readonly code: string,
-      message?: string
-    ) {
-      super(message ?? code);
-    }
-  },
+vi.mock("@/lib/supabase/billing", async () => ({
+  BillingActionError: (await import("./errors")).BillingActionError,
   getBillingUser: vi.fn(),
   loadPlanQuoteForUser: vi.fn(),
   changePlanForUser: vi.fn(),
@@ -332,29 +318,42 @@ describe("quoting", () => {
   });
 });
 
+const state = (over: Partial<CoreState> = {}): CapacityState =>
+  withUnits({
+    offered: true,
+    eligible: true,
+    planEnding: false,
+    periodStart: "2026-11-01T00:00:00.000Z",
+    periodEnd: "2026-12-01T00:00:00.000Z",
+    planRequests: 100_000,
+    blockRequests: 0,
+    used: 10,
+    creditRequests: 0,
+    blocks: null,
+    overage: {
+      subscribed: false,
+      active: false,
+      cancelAtPeriodEnd: false,
+      pastDue: false,
+      maxRequests: 0,
+      usedRequests: 0,
+    },
+    ...over,
+  });
+
+const TWO_BLOCKS = {
+  teamId: null,
+  change: {
+    kind: "capacity" as const,
+    capacity: {
+      resource: "requests" as const,
+      action: "set_monthly_blocks" as const,
+      blocks: 2,
+    },
+  },
+};
+
 describe("capacity quotes", () => {
-  const state = (over: Partial<CoreState> = {}): CapacityState =>
-    withUnits({
-      offered: true,
-      eligible: true,
-      planEnding: false,
-      periodStart: "2026-11-01T00:00:00.000Z",
-      periodEnd: "2026-12-01T00:00:00.000Z",
-      planRequests: 100_000,
-      blockRequests: 0,
-      used: 10,
-      creditRequests: 0,
-      blocks: null,
-      overage: {
-        subscribed: false,
-        active: false,
-        cancelAtPeriodEnd: false,
-        pastDue: false,
-        maxRequests: 0,
-        usedRequests: 0,
-      },
-      ...over,
-    });
   const now = Date.parse("2026-11-16T00:00:00Z");
 
   test("new monthly blocks are paid at a checkout at the full monthly price", () => {
@@ -669,84 +668,22 @@ describe("running an approved change", () => {
   });
 
   test("a capacity quote that now refuses is a changed quote, not an error", async () => {
-    const state = withUnits({
-      offered: true,
-      eligible: true,
-      planEnding: false,
-      periodStart: null,
-      periodEnd: "2026-12-01T00:00:00.000Z",
-      planRequests: 0,
-      blockRequests: 0,
-      used: 0,
-      creditRequests: 0,
-      blocks: null,
-      overage: {
-        subscribed: false,
-        active: false,
-        cancelAtPeriodEnd: false,
-        pastDue: false,
-        maxRequests: 0,
-        usedRequests: 0,
-      },
-    });
-    vi.mocked(capacityBilling.getCapacityState).mockResolvedValue(state);
-    const buy = {
-      teamId: null,
-      change: {
-        kind: "capacity" as const,
-        capacity: {
-          resource: "requests" as const,
-          action: "set_monthly_blocks" as const,
-          blocks: 2,
-        },
-      },
-    };
-    const approved = (await loadBillingQuote("owner", buy)).at(Date.now());
+    vi.mocked(capacityBilling.getCapacityState).mockResolvedValue(state());
+    const approved = (await loadBillingQuote("owner", TWO_BLOCKS)).at(Date.now());
     // The plan was set to end meanwhile: pricing it now refuses.
-    vi.mocked(capacityBilling.getCapacityState).mockResolvedValue({ ...state, planEnding: true });
-    const { outcome } = await runBillingChange("owner", buy, approved);
+    vi.mocked(capacityBilling.getCapacityState).mockResolvedValue(state({ planEnding: true }));
+    const { outcome } = await runBillingChange("owner", TWO_BLOCKS, approved);
     expect(outcome).toMatchObject({ executed: false, code: "quote_changed" });
     expect(capacityRoute.applyCapacityAction).not.toHaveBeenCalled();
   });
 
   test("a checkout's link is kept apart from the outcome the asker reads", async () => {
-    const state = withUnits({
-      offered: true,
-      eligible: true,
-      planEnding: false,
-      periodStart: null,
-      periodEnd: "2026-12-01T00:00:00.000Z",
-      planRequests: 0,
-      blockRequests: 0,
-      used: 0,
-      creditRequests: 0,
-      blocks: null,
-      overage: {
-        subscribed: false,
-        active: false,
-        cancelAtPeriodEnd: false,
-        pastDue: false,
-        maxRequests: 0,
-        usedRequests: 0,
-      },
-    });
-    vi.mocked(capacityBilling.getCapacityState).mockResolvedValue(state);
+    vi.mocked(capacityBilling.getCapacityState).mockResolvedValue(state());
     vi.mocked(capacityRoute.applyCapacityAction).mockResolvedValueOnce({
       url: "https://polar.test/checkout/1",
     });
-    const buy = {
-      teamId: null,
-      change: {
-        kind: "capacity" as const,
-        capacity: {
-          resource: "requests" as const,
-          action: "set_monthly_blocks" as const,
-          blocks: 2,
-        },
-      },
-    };
-    const approved = (await loadBillingQuote("owner", buy)).at(Date.now());
-    const run = await runBillingChange("owner", buy, approved);
+    const approved = (await loadBillingQuote("owner", TWO_BLOCKS)).at(Date.now());
+    const run = await runBillingChange("owner", TWO_BLOCKS, approved);
     expect(run.outcome).toEqual({ executed: true, applied: "checkout", checkout: "opened" });
     expect(JSON.stringify(run.outcome)).not.toContain("polar.test");
     expect(run.checkoutUrl).toBe("https://polar.test/checkout/1");
@@ -754,7 +691,7 @@ describe("running an approved change", () => {
     expect(capacityRoute.applyCapacityAction).toHaveBeenCalledWith(
       { kind: "user", userId: "owner" },
       "owner",
-      buy.change.capacity,
+      TWO_BLOCKS.change.capacity,
       { exactUnits: true }
     );
   });
@@ -910,50 +847,23 @@ describe("outcomes Polar leaves open", () => {
   });
 
   test("monthly blocks already renewing at the count are not reported as made", async () => {
-    const state: CapacityState = withUnits({
-      offered: true,
-      eligible: true,
-      planEnding: false,
-      periodStart: "2026-11-01T00:00:00.000Z",
-      periodEnd: "2026-12-01T00:00:00.000Z",
-      planRequests: 100_000,
-      blockRequests: 50_000,
-      used: 0,
-      creditRequests: 0,
-      blocks: {
-        units: 2,
-        pendingUnits: 1,
-        cancelAtPeriodEnd: false,
-        pastDue: false,
-        periodEnd: null,
-      },
-      overage: {
-        subscribed: false,
-        active: false,
-        cancelAtPeriodEnd: false,
-        pastDue: false,
-        maxRequests: 0,
-        usedRequests: 0,
-      },
-    });
-    vi.mocked(capacityBilling.getCapacityState).mockResolvedValue(state);
+    vi.mocked(capacityBilling.getCapacityState).mockResolvedValue(
+      state({
+        blocks: {
+          units: 2,
+          pendingUnits: 1,
+          cancelAtPeriodEnd: false,
+          pastDue: false,
+          periodEnd: null,
+        },
+      })
+    );
     vi.mocked(capacityRoute.applyCapacityAction).mockResolvedValueOnce({
       url: null,
       unchanged: true,
     });
-    const keep = {
-      teamId: null,
-      change: {
-        kind: "capacity" as const,
-        capacity: {
-          resource: "requests" as const,
-          action: "set_monthly_blocks" as const,
-          blocks: 2,
-        },
-      },
-    };
-    const approved = (await loadBillingQuote("owner", keep)).at(Date.now());
-    const { outcome } = await runBillingChange("owner", keep, approved);
+    const approved = (await loadBillingQuote("owner", TWO_BLOCKS)).at(Date.now());
+    const { outcome } = await runBillingChange("owner", TWO_BLOCKS, approved);
     expect(outcome).toMatchObject({ executed: false, code: "unchanged" });
   });
 });

@@ -8,6 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/components/providers/supabase-auth-provider";
 import { apiFetch } from "@/lib/support/client";
+import { downloadFile } from "@/lib/export";
 import { useCopyWithFeedback } from "@/hooks/use-copy-with-feedback";
 import { CodeBox } from "@/components/ui/code";
 
@@ -96,8 +97,11 @@ export function TwoFactor() {
     setMessage(null);
     try {
       const supabase = createClient();
-      // A setup that was never finished blocks a new one.
-      for (const factor of factors ?? []) {
+      // A setup that was never finished blocks a new one. Listed again here:
+      // one just cancelled is not among the factors loaded before it.
+      const { data: listed, error: listError } = await supabase.auth.mfa.listFactors();
+      if (listError) throw listError;
+      for (const factor of listed.all) {
         if (factor.status !== "verified") await supabase.auth.mfa.unenroll({ factorId: factor.id });
       }
       const { data, error: enrollError } = await supabase.auth.mfa.enroll({
@@ -310,14 +314,7 @@ function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void 
   const { copy, isCopied } = useCopyWithFeedback();
   const copied = isCopied();
   const text = `webhooks.cc recovery codes\nEach code signs you in once, without your authenticator.\n\n${codes.join("\n")}\n`;
-  const download = () => {
-    const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "webhooks-cc-recovery-codes.txt";
-    link.click();
-    URL.revokeObjectURL(url);
-  };
+  const download = () => downloadFile(text, "webhooks-cc-recovery-codes.txt", "text/plain");
   return (
     <div className="space-y-4">
       <div className="space-y-1">

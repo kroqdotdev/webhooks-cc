@@ -1,10 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/supabase/database";
 
 const polarMocks = vi.hoisted(() => ({
   createPolarClient: vi.fn(),
-  getPolarCheckoutConfig: vi.fn(),
   getPolarWebhookSecret: vi.fn(),
   validateEvent: vi.fn(),
 }));
@@ -14,7 +12,7 @@ vi.mock("@/lib/polar", async (importOriginal) => {
   return {
     ...actual,
     createPolarClient: polarMocks.createPolarClient,
-    getPolarCheckoutConfig: polarMocks.getPolarCheckoutConfig,
+    polarAppUrl: () => "https://webhooks.cc",
     getPolarWebhookSecret: polarMocks.getPolarWebhookSecret,
     loggablePolarError: (error: unknown) => error,
   };
@@ -35,47 +33,18 @@ import { POST as cancelBillingRoute } from "@/app/api/billing/cancel/route";
 import { POST as checkoutBillingRoute } from "@/app/api/billing/checkout/route";
 import { POST as resubscribeBillingRoute } from "@/app/api/billing/resubscribe/route";
 import { POST as polarWebhookRoute } from "@/app/api/polar-webhook/route";
+import { polarWebhookRequest } from "./helpers/polar";
+import { adminClient } from "./helpers/clients";
+import { createTestAccount, signIn } from "./helpers/accounts";
+import { bearerRequest } from "./helpers/request";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-const ANON_KEY = process.env.SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
-const TEST_PASSWORD = "TestPassword123!";
 // An account holds its Polar customer alone, so a fixed id would fail every
 // later run once one account is left behind.
 const RUN = Math.random().toString(36).slice(2, 10);
 const CUSTOMER_ID = `polar_cust_${RUN}`;
 const SUBSCRIPTION_ID = `polar_sub_${RUN}`;
 
-if (!SERVICE_ROLE_KEY) {
-  throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required for integration tests");
-}
-
-if (!ANON_KEY) {
-  throw new Error(
-    "SUPABASE_ANON_KEY or NEXT_PUBLIC_SUPABASE_ANON_KEY env var required for integration tests"
-  );
-}
-
-const admin = createClient<Database>(SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
-
-function createAnonClient() {
-  return createClient<Database>(SUPABASE_URL, ANON_KEY, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-}
-
-function authRequest(path: string, accessToken: string, init?: RequestInit): Request {
-  const headers = new Headers(init?.headers);
-  headers.set("Authorization", `Bearer ${accessToken}`);
-
-  return new Request(`https://webhooks.cc${path}`, {
-    ...init,
-    headers,
-  });
-}
+const admin = adminClient<Database>();
 
 async function updateUser(
   userId: string,
@@ -101,37 +70,17 @@ describe("Supabase Billing Integration", () => {
         list: vi.fn(async () => ({ items: [] })),
       },
     });
-    polarMocks.getPolarCheckoutConfig.mockReset();
     polarMocks.getPolarWebhookSecret.mockReset();
     polarMocks.validateEvent.mockReset();
 
-    polarMocks.getPolarCheckoutConfig.mockReturnValue({
-      appUrl: "https://webhooks.cc",
-      proProductId: "prod_test_123",
-    });
     polarMocks.getPolarWebhookSecret.mockReturnValue("whsec_test_123");
 
     const email = `test-billing-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@webhooks-test.local`;
-    const { data, error } = await admin.auth.admin.createUser({
-      email,
-      password: TEST_PASSWORD,
-      email_confirm: true,
-      user_metadata: {
-        full_name: "Billing Test User",
-      },
+    testUserId = await createTestAccount(email, {
+      name: "Billing Test User",
     });
 
-    expect(error).toBeNull();
-    testUserId = data.user!.id;
-
-    const anonClient = createAnonClient();
-    const signIn = await anonClient.auth.signInWithPassword({
-      email,
-      password: TEST_PASSWORD,
-    });
-
-    expect(signIn.error).toBeNull();
-    accessToken = signIn.data.session!.access_token;
+    accessToken = await signIn(email);
   });
 
   afterEach(async () => {
@@ -159,7 +108,7 @@ describe("Supabase Billing Integration", () => {
     });
 
     const response = await checkoutBillingRoute(
-      authRequest("/api/billing/checkout", accessToken, { method: "POST" })
+      bearerRequest("/api/billing/checkout", accessToken, { method: "POST" })
     );
 
     expect(response.status).toBe(200);
@@ -210,7 +159,7 @@ describe("Supabase Billing Integration", () => {
     });
 
     const cancelResponse = await cancelBillingRoute(
-      authRequest("/api/billing/cancel", accessToken, { method: "POST" })
+      bearerRequest("/api/billing/cancel", accessToken, { method: "POST" })
     );
     expect(cancelResponse.status).toBe(200);
 
@@ -224,7 +173,7 @@ describe("Supabase Billing Integration", () => {
     expect(canceledUser?.cancel_at_period_end).toBe(true);
 
     const resubscribeResponse = await resubscribeBillingRoute(
-      authRequest("/api/billing/resubscribe", accessToken, { method: "POST" })
+      bearerRequest("/api/billing/resubscribe", accessToken, { method: "POST" })
     );
     expect(resubscribeResponse.status).toBe(200);
 
@@ -265,18 +214,7 @@ describe("Supabase Billing Integration", () => {
       },
     });
 
-    const createdResponse = await polarWebhookRoute(
-      new Request("https://webhooks.cc/api/polar-webhook", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "webhook-id": "evt_123",
-          "webhook-signature": "sig_123",
-          "webhook-timestamp": `${Math.floor(Date.now() / 1000)}`,
-        },
-        body: JSON.stringify({}),
-      })
-    );
+    const createdResponse = await polarWebhookRoute(polarWebhookRequest());
 
     expect(createdResponse.status).toBe(200);
 
@@ -307,18 +245,7 @@ describe("Supabase Billing Integration", () => {
       },
     });
 
-    const canceledResponse = await polarWebhookRoute(
-      new Request("https://webhooks.cc/api/polar-webhook", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "webhook-id": "evt_234",
-          "webhook-signature": "sig_234",
-          "webhook-timestamp": `${Math.floor(Date.now() / 1000)}`,
-        },
-        body: JSON.stringify({}),
-      })
-    );
+    const canceledResponse = await polarWebhookRoute(polarWebhookRequest());
 
     expect(canceledResponse.status).toBe(200);
 
@@ -342,18 +269,7 @@ describe("Supabase Billing Integration", () => {
       },
     });
 
-    const revokedResponse = await polarWebhookRoute(
-      new Request("https://webhooks.cc/api/polar-webhook", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "webhook-id": "evt_456",
-          "webhook-signature": "sig_456",
-          "webhook-timestamp": `${Math.floor(Date.now() / 1000)}`,
-        },
-        body: JSON.stringify({}),
-      })
-    );
+    const revokedResponse = await polarWebhookRoute(polarWebhookRequest());
 
     expect(revokedResponse.status).toBe(200);
 
@@ -419,7 +335,7 @@ describe("Supabase Billing Integration", () => {
     expect(deviceCodeError).toBeNull();
 
     const response = await deleteAccountRoute(
-      authRequest("/api/account", accessToken, { method: "DELETE" })
+      bearerRequest("/api/account", accessToken, { method: "DELETE" })
     );
 
     expect(response.status).toBe(200);

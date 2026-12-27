@@ -13,10 +13,7 @@ export const metadata = mailhooksMetadata({
   keywords: ["email parser guide", "email to json guide", "parse emails"],
 });
 
-/**
- * mailhooks.cc's way into the docs. The articles themselves stay on
- * webhooks.cc (one copy, one canonical URL), so each card says so.
- */
+/** mailhooks.cc's way into the docs. */
 const GUIDES = [
   {
     path: "/docs/email-capture",

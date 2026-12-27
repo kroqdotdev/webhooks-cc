@@ -104,8 +104,6 @@ export function otherSite(site: SiteKey): SiteKey {
  */
 export type EndpointSite = SiteKey | "both";
 
-export const ENDPOINT_SITES: readonly EndpointSite[] = ["webhooks", "mailhooks", "both"];
-
 export function isEndpointSite(value: unknown): value is EndpointSite {
   return value === "webhooks" || value === "mailhooks" || value === "both";
 }
@@ -125,14 +123,9 @@ export function endpointHomeSite(endpointSite: EndpointSite | undefined, site: S
   return endpointSite === "webhooks" || endpointSite === "mailhooks" ? endpointSite : site;
 }
 
-/** The site's origin for a request, from its Host (for return URLs and links). */
-export function requestSiteOrigin(request: Request): string {
-  return siteOrigin(siteForHost(request.headers.get("host")));
-}
-
 /**
  * mailhooks.cc's own pages, served from app/mailhooks by the host rewrites in
- * next.config.ts (which cannot import this file; its test compares the two).
+ * next.config.ts, which loads this file outside the app: no "@/" imports here.
  * Only /parse has pages below it, one per sender in the layout catalogue.
  */
 export const MAILHOOKS_PAGES = [
@@ -189,7 +182,6 @@ export const WEBHOOKS_TOP_LEVEL = [
   ".well-known",
   "account",
   "agent",
-  "android",
   "api",
   "api-explorer",
   "apple-touch-icon.png",
@@ -216,7 +208,6 @@ export const WEBHOOKS_TOP_LEVEL = [
   "index.md",
   "install.sh",
   "installation",
-  "ios",
   "llms-full.txt",
   "llms.txt",
   "login",

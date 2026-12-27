@@ -1,6 +1,6 @@
 import { auditUserAction } from "@/lib/audit";
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
-import { applyRateLimitHeaders, checkRateLimitWithInfo } from "@/lib/rate-limit";
+import { checkRateLimitWithInfo, rateLimitedJson } from "@/lib/rate-limit";
 import { replayRequests } from "@/lib/replay";
 import { getRetainedRequestsByIds } from "@/lib/supabase/requests";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -18,11 +18,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
   const rateLimit = await checkRateLimitWithInfo(request, "replay-one", 60);
   if (rateLimit.response) return rateLimit.response;
-  const reply = (body: unknown, status = 200) =>
-    applyRateLimitHeaders(Response.json(body, { status }), rateLimit);
+  const reply = rateLimitedJson(rateLimit);
 
-  if (!/^[0-9a-f-]{36}$/i.test(id))
-    return reply({ error: "not_found", message: "Request not found" }, 404);
   try {
     const { data, error } = await createAdminClient()
       .from("requests")

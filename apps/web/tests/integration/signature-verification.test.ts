@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { buildTemplateSendOptions } from "@webhooks-cc/sdk";
 import type { Database } from "@/lib/supabase/database";
 import {
@@ -8,23 +7,14 @@ import {
   updateEndpointBySlugForUser,
 } from "@/lib/supabase/endpoints";
 import { getRequestByIdForUser, listRequestsForEndpointByUser } from "@/lib/supabase/requests";
+import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
 const RECEIVER_URL = process.env.WHK_RECEIVER_URL ?? "http://localhost:3001";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-
-if (!SERVICE_ROLE_KEY) {
-  throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required for integration tests");
-}
-
-const admin = createClient<Database>(SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient<Database>();
 
 const TEST_EMAIL = `test-sigverify-${Date.now()}@webhooks-test.local`;
-const TEST_PASSWORD = "TestPassword123!";
 
 let testUserId: string;
 let testEndpointId: string;
@@ -33,24 +23,14 @@ let testEndpointSlug: string;
 describe("Signature Verification Integration", () => {
   beforeAll(async () => {
     // Create test user
-    const { data: authData, error: authError } = await admin.auth.admin.createUser({
-      email: TEST_EMAIL,
-      password: TEST_PASSWORD,
-      email_confirm: true,
-    });
-    if (authError) throw authError;
-    testUserId = authData.user.id;
-
-    // Give them pro plan
-    await admin
-      .from("users")
-      .update({
+    testUserId = await createTestAccount(TEST_EMAIL, {
+      fields: {
         plan: "pro",
         request_limit: 10000,
         requests_used: 0,
         period_end: new Date(Date.now() + 86400000).toISOString(),
-      })
-      .eq("id", testUserId);
+      },
+    });
 
     // Create test endpoint
     const endpoint = await createEndpointForUser({
@@ -141,8 +121,8 @@ describe("Signature Verification Integration", () => {
     expect(endpoint!.hasSigningSecret).toBe(true);
   });
 
-  it("PATCH: accepts every tier-1 signing provider", async () => {
-    const tier1 = [
+  it("PATCH: accepts every signing provider", async () => {
+    const providers = [
       "meta",
       "lemonsqueezy",
       "coinbase-commerce",
@@ -150,9 +130,21 @@ describe("Signature Verification Integration", () => {
       "cal",
       "intercom",
       "telegram",
+      "square",
+      "hubspot",
+      "mailgun",
+      "calendly",
+      "mux",
+      "sentry",
+      "bitbucket",
+      "docusign",
+      "adyen",
+      "paypal",
+      "resend",
+      "workos",
     ];
 
-    for (const provider of tier1) {
+    for (const provider of providers) {
       const updated = await updateEndpointBySlugForUser({
         userId: testUserId,
         slug: testEndpointSlug,
@@ -160,7 +152,7 @@ describe("Signature Verification Integration", () => {
         signingSecret: `secret_for_${provider}`,
       });
 
-      expect(updated).not.toBeNull();
+      expect(updated, `provider ${provider} should be accepted`).not.toBeNull();
       expect(updated!.signingProvider).toBe(provider);
       expect(updated!.hasSigningSecret).toBe(true);
     }
@@ -350,36 +342,6 @@ describe("Signature Verification Integration", () => {
     expect(data.signing_secret_encrypted).toBeTruthy();
     expect(data.signing_secret_encrypted).not.toContain("plaintext_secret_value");
   });
-
-  it("PATCH: accepts every tier-2, tier-3, Resend, and WorkOS signing provider", async () => {
-    const providers = [
-      "square",
-      "hubspot",
-      "mailgun",
-      "calendly",
-      "mux",
-      "sentry",
-      "bitbucket",
-      "docusign",
-      "adyen",
-      "paypal",
-      "resend",
-      "workos",
-    ];
-
-    for (const provider of providers) {
-      const updated = await updateEndpointBySlugForUser({
-        userId: testUserId,
-        slug: testEndpointSlug,
-        signingProvider: provider,
-        signingSecret: `secret_for_${provider}`,
-      });
-
-      expect(updated, `provider ${provider} should be accepted`).not.toBeNull();
-      expect(updated!.signingProvider).toBe(provider);
-      expect(updated!.hasSigningSecret).toBe(true);
-    }
-  });
 });
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -393,22 +355,19 @@ describe("Signature Verification Integration", () => {
 // assert signature_verified === true with the correct signing_provider.
 //
 // Requires the Rust receiver (port 3001) to be running with the same
-// SIGNING_SECRET_KEY the web app uses to encrypt the stored secret. If the
-// receiver is not reachable the whole block is skipped.
+// SIGNING_SECRET_KEY the web app uses to encrypt the stored secret.
 // ───────────────────────────────────────────────────────────────────────────
 
 type ReceiverVerificationCase = {
   provider: string;
   secret: string;
-  /** Provider needs the request URL/method threaded by the receiver. */
-  requestContext?: "url" | "url+method";
   /** Provider has no signature header — signature lives in the body. */
   bodyEmbedded?: boolean;
 };
 
 const RECEIVER_VERIFICATION_CASES: ReceiverVerificationCase[] = [
-  { provider: "square", secret: "sq_signature_key", requestContext: "url" },
-  { provider: "hubspot", secret: "hs_app_client_secret", requestContext: "url+method" },
+  { provider: "square", secret: "sq_signature_key" },
+  { provider: "hubspot", secret: "hs_app_client_secret" },
   { provider: "mailgun", secret: "mg_signing_key", bodyEmbedded: true },
   { provider: "calendly", secret: "cal_signing_key" },
   { provider: "mux", secret: "mux_signing_secret" },
@@ -425,18 +384,6 @@ const RECEIVER_VERIFICATION_CASES: ReceiverVerificationCase[] = [
   // WorkOS keys the HMAC with the secret string as-is, whsec_ prefix included.
   { provider: "workos", secret: "whsec_0FWAiVGkEfGBqqsJH4aNAGBJ4" },
 ];
-
-async function receiverReachable(): Promise<boolean> {
-  try {
-    const resp = await fetch(`${RECEIVER_URL}/w/__healthcheck-nonexistent__/`, {
-      method: "GET",
-    });
-    // 404 (unknown slug) still proves the receiver is answering on this port.
-    return resp.status === 404 || resp.status === 200;
-  } catch {
-    return false;
-  }
-}
 
 /** Poll the captured request until the async verification result is written. */
 async function pollForVerification(
@@ -465,31 +412,16 @@ describe("Tier-2 automatic verification through the receiver", () => {
   let userId: string;
   let endpointId: string;
   let slug: string;
-  let skipSuite = false;
 
   beforeAll(async () => {
-    if (!(await receiverReachable())) {
-      skipSuite = true;
-      return;
-    }
-
-    const { data: authData, error: authError } = await admin.auth.admin.createUser({
-      email: SUITE_EMAIL,
-      password: TEST_PASSWORD,
-      email_confirm: true,
-    });
-    if (authError) throw authError;
-    userId = authData.user.id;
-
-    await admin
-      .from("users")
-      .update({
+    userId = await createTestAccount(SUITE_EMAIL, {
+      fields: {
         plan: "pro",
         request_limit: 10000,
         requests_used: 0,
         period_end: new Date(Date.now() + 86400000).toISOString(),
-      })
-      .eq("id", userId);
+      },
+    });
 
     const endpoint = await createEndpointForUser({ userId, name: "Tier-2 Receiver Verify" });
     endpointId = endpoint.id;
@@ -508,11 +440,6 @@ describe("Tier-2 automatic verification through the receiver", () => {
 
   for (const tc of RECEIVER_VERIFICATION_CASES) {
     it(`verifies a valid ${tc.provider} webhook end-to-end (signature_verified === true)`, async () => {
-      if (skipSuite) {
-        // Receiver not running — covered by the Verify gate which starts it.
-        return;
-      }
-
       // Configure the endpoint's signing provider + secret (encrypted at rest).
       await updateEndpointBySlugForUser({
         userId,
@@ -551,8 +478,6 @@ describe("Tier-2 automatic verification through the receiver", () => {
     ["sentry", "square", "mailgun", "resend", "workos"].includes(c.provider)
   )) {
     it(`rejects a tampered ${tc.provider} body (signature_verified === false)`, async () => {
-      if (skipSuite) return;
-
       await updateEndpointBySlugForUser({
         userId,
         slug,
@@ -606,8 +531,6 @@ describe("Tier-2 automatic verification through the receiver", () => {
   // Adyen batches must verify every item: a genuine item must not vouch for a
   // forged sibling appended to the same notification batch.
   it("rejects an adyen batch containing a forged item (signature_verified === false)", async () => {
-    if (skipSuite) return;
-
     const adyenCase = RECEIVER_VERIFICATION_CASES.find((c) => c.provider === "adyen")!;
     await updateEndpointBySlugForUser({
       userId,

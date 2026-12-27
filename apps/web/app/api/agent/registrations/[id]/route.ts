@@ -2,8 +2,7 @@ import { authenticateRequestRequireUser } from "@/lib/api-auth";
 import { auditAgentEvent } from "@/lib/audit";
 import { revokeConnectedAgent } from "@/lib/agent/claims";
 import { reportError } from "@/lib/observability";
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { isUuid } from "@/lib/uuid";
 
 /**
  * DELETE /api/agent/registrations/{id}: disconnects an agent. Its tokens stop
@@ -15,7 +14,7 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
   const auth = await authenticateRequestRequireUser(request);
   if (!auth.success) return auth.response;
   const { id } = await params;
-  if (!UUID.test(id))
+  if (!isUuid(id))
     return Response.json(
       { error: "not_found", message: "Connected agent not found" },
       { status: 404 }

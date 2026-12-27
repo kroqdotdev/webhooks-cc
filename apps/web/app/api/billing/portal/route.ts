@@ -1,8 +1,7 @@
 import { auditUserAction } from "@/lib/audit";
 import { authenticateSessionRequest } from "@/lib/api-auth";
-import { loggablePolarError, PolarConfigError } from "@/lib/polar";
+import { polarFailure } from "@/lib/billing/polar-failure";
 import { BillingActionError, createCustomerPortalForUser } from "@/lib/supabase/billing";
-import { reportError } from "@/lib/observability";
 
 /**
  * A link into Polar's customer portal (invoices, receipts, payment method).
@@ -29,12 +28,6 @@ export async function POST(request: Request) {
 
     await auditUserAction(request, auth.userId, { action: "billing.portal_opened", status: 500 });
 
-    if (error instanceof PolarConfigError) {
-      reportError("Billing portal misconfigured", error);
-      return Response.json({ error: "Billing is not configured" }, { status: 500 });
-    }
-
-    reportError("Billing portal failed", loggablePolarError(error));
-    return Response.json({ error: "Could not open billing. Please try again." }, { status: 500 });
+    return polarFailure("Billing portal", error, "Could not open billing. Please try again.");
   }
 }

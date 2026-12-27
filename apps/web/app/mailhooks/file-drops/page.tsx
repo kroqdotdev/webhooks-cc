@@ -6,12 +6,7 @@ import { CodeBox } from "@/components/ui/code";
 
 const feature = mailhooksFeature("/file-drops");
 
-export const metadata = mailhooksMetadata({
-  title: feature.title,
-  description: feature.description,
-  path: feature.path,
-  keywords: feature.keywords,
-});
+export const metadata = mailhooksMetadata(feature);
 
 const SERVERS = [
   {

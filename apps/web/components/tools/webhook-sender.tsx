@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { ChoiceSelect } from "@/components/ui/choice-select";
 import {
   Select,
   SelectContent,
@@ -18,7 +19,7 @@ import { Tabs, TabsPanel } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { trackToolUsed } from "@/lib/analytics";
 import type { AnswerExplanation } from "@/lib/tools/answer";
-import { explainNoAnswer, explainSenderAnswer } from "@/lib/tools/sender-answer";
+import { explainSenderAnswer } from "@/lib/tools/sender-answer";
 import {
   SENDER_MAX_BODY_BYTES,
   SENDER_METHODS,
@@ -44,13 +45,12 @@ import {
 import { cn } from "@/lib/utils";
 import {
   PausedNotice,
-  SenderNoAnswerResult,
   SenderResult,
   outcomeLabel,
-  refusalExplanation,
+  UnansweredResult,
   sendThroughServer,
   useSenderPaused,
-  type SendOutcome,
+  type Sent,
 } from "./sender-parts";
 import {
   Count,
@@ -60,7 +60,6 @@ import {
   PRIVATE_INPUT,
   ResultArea,
   ResultNextStep,
-  Verdict,
   fieldNote,
 } from "./tool-parts";
 
@@ -89,11 +88,6 @@ const JSON_SAMPLE = `{
     "currency": "usd"
   }
 }`;
-
-interface Sent {
-  outcome: SendOutcome;
-  curl: string;
-}
 
 function jsonProblem(text: string): string | null {
   if (!text.trim()) return null;
@@ -254,24 +248,17 @@ export function WebhookSender() {
     >
       <div className="grid gap-4 sm:grid-cols-[8.5rem_1fr]">
         <Field id="sender-method" label="Method">
-          <Select
+          <ChoiceSelect
+            id="sender-method"
             value={method}
-            onValueChange={(value: SenderMethod) => {
+            choices={SENDER_METHODS}
+            onChange={(value) => {
               setMethod(value);
               changed("method");
             }}
-          >
-            <SelectTrigger id="sender-method" className="font-mono">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {SENDER_METHODS.map((item) => (
-                <SelectItem key={item} value={item} className="font-mono">
-                  {item}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+            className="font-mono"
+            itemClassName="font-mono"
+          />
         </Field>
         <Field
           id="sender-url"
@@ -323,24 +310,15 @@ export function WebhookSender() {
             <>
               <div className="flex flex-wrap items-end gap-3">
                 <Field id="sender-body-type" label="Body type" className="w-40">
-                  <Select
+                  <ChoiceSelect
+                    id="sender-body-type"
                     value={bodyType}
-                    onValueChange={(value: BodyType) => {
+                    choices={BODY_TYPES}
+                    onChange={(value) => {
                       setBodyType(value);
                       changed("body");
                     }}
-                  >
-                    <SelectTrigger id="sender-body-type">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {BODY_TYPES.map((item) => (
-                        <SelectItem key={item.value} value={item.value}>
-                          {item.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  />
                 </Field>
                 {bodyType === "json" && (
                   <Button
@@ -519,38 +497,23 @@ export function WebhookSender() {
                     />
                   </Field>
                   <Field id="sender-hmac-algorithm" label="Algorithm">
-                    <Select
+                    <ChoiceSelect
+                      id="sender-hmac-algorithm"
                       value={algorithm}
-                      onValueChange={(value: HmacAlgorithm) => setAlgorithm(value)}
-                    >
-                      <SelectTrigger id="sender-hmac-algorithm">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {HMAC_ALGORITHMS.map((item) => (
-                          <SelectItem key={item} value={item}>
-                            HMAC-{item.replace("-", "")}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                      choices={HMAC_ALGORITHMS.map((value) => ({
+                        value,
+                        label: `HMAC-${value.replace("-", "")}`,
+                      }))}
+                      onChange={setAlgorithm}
+                    />
                   </Field>
                   <Field id="sender-hmac-encoding" label="Encoding">
-                    <Select
+                    <ChoiceSelect
+                      id="sender-hmac-encoding"
                       value={encoding}
-                      onValueChange={(value: SignatureEncoding) => setEncoding(value)}
-                    >
-                      <SelectTrigger id="sender-hmac-encoding">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {SIGNATURE_ENCODINGS.map((item) => (
-                          <SelectItem key={item.value} value={item.value}>
-                            {item.label}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                      choices={SIGNATURE_ENCODINGS}
+                      onChange={setEncoding}
+                    />
                   </Field>
                 </div>
               )}
@@ -604,15 +567,5 @@ function Outcome({ sent }: { sent: Sent }) {
       />
     );
   }
-  if (outcome.kind === "no-answer") {
-    return (
-      <SenderNoAnswerResult
-        explanation={explainNoAnswer(outcome.result)}
-        dropped={outcome.result.dropped}
-        curl={curl}
-      />
-    );
-  }
-  const explanation = refusalExplanation(outcome);
-  return explanation ? <Verdict explanation={explanation} /> : null;
+  return <UnansweredResult outcome={outcome} curl={curl} />;
 }

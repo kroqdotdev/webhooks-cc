@@ -22,11 +22,6 @@ export interface ReplayRange {
   kind?: "http" | "email" | null;
 }
 
-/** The ids of an endpoint's requests in a range and within retention, oldest first, at most MAX_REPLAY. */
-export async function requestIdsInRange(endpointId: string, range: ReplayRange): Promise<string[]> {
-  return (await requestsInRange(endpointId, range)).ids;
-}
-
 /**
  * The ids in the range, oldest first and at most MAX_REPLAY, and, when more
  * are left, the `since` (epoch milliseconds, inclusive) that goes on with

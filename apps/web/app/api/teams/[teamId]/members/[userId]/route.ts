@@ -1,6 +1,6 @@
 import { auditUserAction } from "@/lib/audit";
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
-import { removeTeamMember } from "@/lib/supabase/teams";
+import { removeTeamMember } from "@/lib/supabase/teams-members";
 import { reportError } from "@/lib/observability";
 
 export async function DELETE(

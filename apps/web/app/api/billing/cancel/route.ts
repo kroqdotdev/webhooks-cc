@@ -1,9 +1,8 @@
 import { auditUserAction } from "@/lib/audit";
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
 import { askForBillingChange } from "@/lib/billing/ask";
-import { loggablePolarError, PolarConfigError } from "@/lib/polar";
+import { polarFailure } from "@/lib/billing/polar-failure";
 import { BillingActionError, cancelSubscriptionForUser } from "@/lib/supabase/billing";
-import { reportError } from "@/lib/observability";
 
 export async function POST(request: Request) {
   const auth = await authenticateRequestRequireUser(request);
@@ -34,12 +33,6 @@ export async function POST(request: Request) {
       status: 500,
     });
 
-    if (error instanceof PolarConfigError) {
-      reportError("Billing cancel misconfigured", error);
-      return Response.json({ error: "Billing is not configured" }, { status: 500 });
-    }
-
-    reportError("Billing cancel failed", loggablePolarError(error));
-    return Response.json({ error: "Failed to cancel subscription" }, { status: 500 });
+    return polarFailure("Billing cancel", error, "Failed to cancel subscription");
   }
 }

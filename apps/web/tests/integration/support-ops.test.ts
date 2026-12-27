@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
-import { createHmac } from "node:crypto";
 import { redeemRecoveryCode, replaceRecoveryCodes } from "@/lib/mfa-recovery";
 import { owesSecondFactor, trustSession } from "@/lib/mfa-session";
+import { enrollAuthenticator } from "../e2e/helpers/staff-session";
+import { adminClient, anonClient } from "./helpers/clients";
+import { createTestAccount, TEST_PASSWORD } from "./helpers/accounts";
 
 /**
  * Migration 00087: staff on Business without a subscription, the ticket
@@ -10,26 +11,13 @@ import { owesSecondFactor, trustSession } from "@/lib/mfa-session";
  * the ops rollup.
  */
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
-
-const admin = createClient(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 const ts = Date.now();
 const userIds: string[] = [];
 
 async function createUser(label: string): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
-    email: `test-support-${label}-${ts}@webhooks-test.local`,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  userIds.push(data.user!.id);
-  return data.user!.id;
+  return createTestAccount(`test-support-${label}-${ts}@webhooks-test.local`, { track: userIds });
 }
 
 async function user(id: string) {
@@ -369,51 +357,14 @@ describe("ops rollup", () => {
   });
 });
 
-function totp(secret: string): string {
-  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-  let bits = "";
-  for (const c of secret.replace(/=+$/, "").toUpperCase()) {
-    bits += alphabet.indexOf(c).toString(2).padStart(5, "0");
-  }
-  const key: number[] = [];
-  for (let i = 0; i + 8 <= bits.length; i += 8) key.push(parseInt(bits.slice(i, i + 8), 2));
-  const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
-  const hmac = createHmac("sha1", Buffer.from(key)).update(counter).digest();
-  const offset = hmac[19] & 15;
-  return String((hmac.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, "0");
-}
-
 describe("recovery codes", () => {
   it("work once and remove the authenticator", async () => {
-    const email = `test-support-recovery-${ts}@webhooks-test.local`;
-    const password = "TestPassword123!";
-    const { data: created } = await admin.auth.admin.createUser({
-      email,
-      password,
-      email_confirm: true,
+    const userId = await createUser("recovery");
+    await enrollAuthenticator({
+      id: userId,
+      email: `test-support-recovery-${ts}@webhooks-test.local`,
+      password: TEST_PASSWORD,
     });
-    const userId = created.user!.id;
-    userIds.push(userId);
-
-    // A real authenticator, enrolled and verified the way the browser does.
-    const client = createClient(
-      process.env.SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-      {
-        auth: { autoRefreshToken: false, persistSession: false },
-      }
-    );
-    await client.auth.signInWithPassword({ email, password });
-    const { data: factor, error: enrollError } = await client.auth.mfa.enroll({
-      factorType: "totp",
-    });
-    expect(enrollError).toBeNull();
-    const { error: verifyError } = await client.auth.mfa.challengeAndVerify({
-      factorId: factor!.id,
-      code: totp(factor!.totp.secret),
-    });
-    expect(verifyError).toBeNull();
 
     const codes = await replaceRecoveryCodes(userId);
     expect(codes).toHaveLength(10);
@@ -434,31 +385,12 @@ describe("recovery codes", () => {
 describe("second factor carried by a site switch", () => {
   it("counts a trusted aal1 session as having passed it, until it signs out", async () => {
     const email = `test-support-switch-${ts}@webhooks-test.local`;
-    const password = "TestPassword123!";
-    const { data: created } = await admin.auth.admin.createUser({
-      email,
-      password,
-      email_confirm: true,
-    });
-    const userId = created.user!.id;
-    userIds.push(userId);
-    const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
-    const fresh = () =>
-      createClient(process.env.SUPABASE_URL!, anon, {
-        auth: { autoRefreshToken: false, persistSession: false },
-      });
-
-    // An authenticator on the account.
-    const setup = fresh();
-    await setup.auth.signInWithPassword({ email, password });
-    const { data: factor } = await setup.auth.mfa.enroll({ factorType: "totp" });
-    await setup.auth.mfa.challengeAndVerify({
-      factorId: factor!.id,
-      code: totp(factor!.totp.secret),
-    });
+    const password = TEST_PASSWORD;
+    const userId = await createUser("switch");
+    await enrollAuthenticator({ id: userId, email, password });
 
     // A new password-only session, as a switch's magic link makes.
-    const other = fresh();
+    const other = anonClient();
     const { data: signedIn } = await other.auth.signInWithPassword({ email, password });
     const token = signedIn.session!.access_token;
     const { data: user } = await admin.auth.getUser(token);
@@ -480,7 +412,7 @@ describe("second factor carried by a site switch", () => {
       ).count;
 
     // Removing the authenticator takes the carried trust with it.
-    await admin.auth.admin.mfa.deleteFactor({ id: factor!.id, userId });
+    await admin.auth.admin.mfa.deleteFactor({ id: user.user!.factors![0].id, userId });
     expect(await trusted()).toBe(0);
 
     // Signing out ends the session and its trust with it.

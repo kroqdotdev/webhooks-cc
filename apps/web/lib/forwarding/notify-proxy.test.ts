@@ -2,6 +2,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import notifyProxy from "../../../../infra/notify-proxy/src/worker";
+import { toEmailCapture } from "@/lib/email-capture";
 import type { RequestRecord } from "@/lib/supabase/requests";
 import { sendForward } from "./send";
 import { outgoingFor, type OutgoingSettings } from "./worker";
@@ -117,19 +118,11 @@ function emailWithFiles(): RequestRecord {
     receivedAt: Date.parse("2026-11-16T10:00:00.000Z"),
     kind: "email",
     email: {
+      ...toEmailCapture({})!,
       subject: "Invoice",
       from: [{ name: "Acme", address: "billing@acme.example" }],
       to: [{ name: null, address: "acme-orders@mailhooks.cc" }],
-      cc: [],
-      replyTo: [],
-      sender: [],
-      date: null,
-      messageId: null,
-      inReplyTo: [],
-      tag: null,
       text: "Attached.",
-      html: null,
-      textFromHtml: false,
       attachments: [
         {
           filename: "invoice.pdf",
@@ -140,17 +133,6 @@ function emailWithFiles(): RequestRecord {
           content: PDF.toString("base64"),
         },
       ],
-      auth: null,
-      smtp: null,
-      parseError: false,
-      truncated: {
-        raw: false,
-        text: false,
-        html: false,
-        headers: false,
-        addresses: false,
-        attachments: false,
-      },
     },
   };
 }
@@ -250,6 +232,33 @@ describe("the webhook sender's whole answer, through the notify-proxy Worker", (
       answer: { maxBytes: 64 * 1024 },
     });
     expect(result.answer).toMatchObject({ body: '{"ok":true}', truncated: false });
+  });
+
+  it("hands back what arrived when the answer breaks off, and still fails a delivery that does", async () => {
+    workerReply = () => {
+      const chunks = ["partial"];
+      return new Response(
+        new ReadableStream({
+          pull(controller) {
+            const chunk = chunks.pop();
+            if (chunk) controller.enqueue(new TextEncoder().encode(chunk));
+            else controller.error(new Error("The connection dropped"));
+          },
+        }),
+        { status: 200 }
+      );
+    };
+    const options = { ...viaProxy, proxy: { url: proxyUrl, secret: PROXY_SECRET } };
+    const [asked, delivery] = await Promise.all([
+      sendForward(outgoing, { ...options, answer: { maxBytes: 64 * 1024 } }),
+      sendForward(outgoing, options),
+    ]);
+    expect(asked).toMatchObject({
+      status: 200,
+      error: null,
+      answer: { body: "partial", truncated: true },
+    });
+    expect(delivery).toMatchObject({ status: null, error: "The connection failed." });
   });
 
   it("gives up at the shorter timeout the envelope names", async () => {

@@ -10,6 +10,7 @@ vi.mock("@/lib/supabase/client", () => ({ createClient }));
 import { fetchDashboardRecentRequests } from "./dashboard-api";
 import { rememberDefaultEndpoint } from "./default-endpoint";
 import { createReadQueue } from "./recent-requests";
+import { memoryStorage } from "@/lib/test-storage";
 
 type Module = typeof import("./dashboard-early-reads");
 let early: Module;
@@ -60,12 +61,7 @@ function signedIn(token: string | null, level = ["aal1", "aal1"]) {
 beforeEach(async () => {
   vi.useFakeTimers();
   asked = [];
-  const kept = new Map<string, string>();
-  vi.stubGlobal("localStorage", {
-    getItem: (key: string) => kept.get(key) ?? null,
-    setItem: (key: string, value: string) => void kept.set(key, value),
-    removeItem: (key: string) => void kept.delete(key),
-  });
+  vi.stubGlobal("localStorage", memoryStorage());
   visit("");
   signedIn("token");
   vi.stubGlobal(

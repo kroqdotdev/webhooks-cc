@@ -501,14 +501,7 @@ fn clean(s: &str) -> String {
 
 /// Cut `s` to at most `max` bytes without splitting a character.
 fn truncate_bytes(s: &str, max: usize) -> (String, bool) {
-    if s.len() <= max {
-        return (s.to_string(), false);
-    }
-    let mut end = max;
-    while !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    (s[..end].to_string(), true)
+    (s[..s.floor_char_boundary(max)].to_string(), s.len() > max)
 }
 
 #[cfg(test)]

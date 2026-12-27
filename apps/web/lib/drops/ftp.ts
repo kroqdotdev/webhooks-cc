@@ -300,22 +300,21 @@ export class FtpSession {
     let socket: net.Socket | tls.TLSSocket = raw;
     try {
       // The command goes first: a server starts TLS on the data connection
-      // only once it knows the transfer (vsftpd), so the handshake and the
-      // reply are awaited together.
+      // only once it knows the transfer (vsftpd), so the handshake runs while
+      // the reply is awaited. The reply is read first: a server that refuses
+      // the file closes the data connection, which fails the handshake too.
       const reply = this.control.send(`STOR ${partial}`);
       const control = this.control.tlsSocket;
-      if (this.options.secure && control) {
-        // Servers that check the data connection resumes the control
-        // session need it passed on.
-        const [secure, started] = await Promise.all([
-          secureSocket(raw, this.options.host, this.options.tlsFingerprint, control.getSession()),
-          reply,
-        ]);
-        socket = secure;
-        expect(started, [150, 125], "The server would not take the file", started.code < 500);
-      } else {
-        expect(await reply, [150, 125], "The server would not take the file");
-      }
+      // Servers that check the data connection resumes the control
+      // session need it passed on.
+      const secured =
+        this.options.secure && control
+          ? secureSocket(raw, this.options.host, this.options.tlsFingerprint, control.getSession())
+          : null;
+      secured?.catch(() => undefined);
+      const started = await reply;
+      expect(started, [150, 125], "The server would not take the file", started.code < 500);
+      if (secured) socket = await secured;
     } catch (error) {
       raw.destroy();
       throw error;

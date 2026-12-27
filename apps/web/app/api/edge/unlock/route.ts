@@ -3,8 +3,7 @@ import { fromEdge, notEdge } from "@/lib/tunnels/edge-auth";
 import { verifyPassword } from "@/lib/tunnels/password-hash";
 import { gateOf } from "@/lib/tunnels/passwords";
 import { readBodyFields } from "@/lib/request-validation";
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { isUuid } from "@/lib/uuid";
 
 /**
  * A visitor typed a password on a preview's password page. The answer says
@@ -18,7 +17,7 @@ export async function POST(request: Request) {
   if (
     typeof body.password !== "string" ||
     typeof body.shareId !== "string" ||
-    !UUID.test(body.shareId)
+    !isUuid(body.shareId)
   )
     return Response.json({ ok: false });
   const { data: share, error } = await createAdminClient()

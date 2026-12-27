@@ -1,6 +1,7 @@
 import { alphanumericToken, userCodePart } from "@/lib/ids";
 import { createAdminClient } from "./admin";
-import { generateApiKey, hashApiKey, MAX_KEYS_PER_USER } from "./api-keys";
+import { accountContact } from "./home-site";
+import { generateApiKey, hashApiKey, isExpired, MAX_KEYS_PER_USER } from "./api-keys";
 import { compareNetworks, type DeviceRequester, type NetworkMatch } from "@/lib/device-requester";
 
 const DEVICE_CODE_TTL_MS = 15 * 60 * 1000;
@@ -58,31 +59,15 @@ type DeviceCodeRow = {
 const ROW_COLUMNS =
   "id, device_code, user_code, expires_at, status, user_id, client, country, network, remote, created_at";
 
-function isExpired(timestamp: string): boolean {
-  return new Date(timestamp).getTime() < Date.now();
-}
-
-async function findDeviceCodeByUserCode(userCode: string): Promise<DeviceCodeRow | null> {
+async function findDeviceCode(
+  column: "device_code" | "user_code",
+  code: string
+): Promise<DeviceCodeRow | null> {
   const admin = createAdminClient();
   const { data, error } = await admin
     .from("device_codes")
     .select(ROW_COLUMNS)
-    .eq("user_code", userCode.toUpperCase())
-    .maybeSingle();
-
-  if (error) {
-    throw error;
-  }
-
-  return data;
-}
-
-async function findDeviceCodeByCode(deviceCode: string): Promise<DeviceCodeRow | null> {
-  const admin = createAdminClient();
-  const { data, error } = await admin
-    .from("device_codes")
-    .select(ROW_COLUMNS)
-    .eq("device_code", deviceCode)
+    .eq(column, code)
     .maybeSingle();
 
   if (error) {
@@ -135,7 +120,7 @@ export async function createDeviceCodeRecord(
 }
 
 export async function pollDeviceCodeStatus(deviceCode: string): Promise<DeviceCodeStatus> {
-  const code = await findDeviceCodeByCode(deviceCode);
+  const code = await findDeviceCode("device_code", deviceCode);
 
   if (!code || isExpired(code.expires_at)) {
     return { status: "expired" };
@@ -149,7 +134,7 @@ export async function authorizeDeviceCodeForUser(
   userCode: string
 ): Promise<AuthorizedDeviceCode> {
   const admin = createAdminClient();
-  const code = await findDeviceCodeByUserCode(userCode);
+  const code = await findDeviceCode("user_code", userCode.toUpperCase());
 
   if (!code) {
     throw new Error("Invalid code");
@@ -161,15 +146,7 @@ export async function authorizeDeviceCodeForUser(
     throw new Error("Code already used");
   }
 
-  const { data: user, error: userError } = await admin
-    .from("users")
-    .select("email")
-    .eq("id", userId)
-    .maybeSingle();
-
-  if (userError) {
-    throw userError;
-  }
+  const user = await accountContact(userId);
 
   const { data: updatedCode, error: updateError } = await admin
     .from("device_codes")
@@ -203,7 +180,7 @@ export async function describeDeviceCode(
   userCode: string,
   approverNetwork: string | null
 ): Promise<DeviceLoginRequest | null> {
-  const code = await findDeviceCodeByUserCode(userCode);
+  const code = await findDeviceCode("user_code", userCode.toUpperCase());
   if (!code || code.status !== "pending" || isExpired(code.expires_at)) return null;
   return {
     userCode: code.user_code,
@@ -222,7 +199,7 @@ export async function describeDeviceCode(
  */
 export async function denyDeviceCode(userCode: string): Promise<void> {
   const admin = createAdminClient();
-  const code = await findDeviceCodeByUserCode(userCode);
+  const code = await findDeviceCode("user_code", userCode.toUpperCase());
   if (!code) throw new Error("Invalid code");
   if (isExpired(code.expires_at)) throw new Error("Code expired");
   const { data, error } = await admin

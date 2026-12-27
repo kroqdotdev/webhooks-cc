@@ -7,7 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { BLOCKED_RESPONSE_HEADERS } from "@/lib/blocked-response-headers";
-import { parseStatusCode } from "@/lib/http";
+import { parseStatusCode, statusCodeProblem } from "@/lib/http";
 import { StatusCodePicker } from "./status-code-picker";
 import { PlaceholderMenu, REQUEST_PLACEHOLDERS, insertAtCursor } from "./placeholder-menu";
 import { FieldControl } from "@/components/ui/field";
@@ -103,6 +103,8 @@ export function isPlainOk(draft: ResponseDraft): boolean {
 /** Problems that keep a draft from saving, in the order they show. */
 export function draftIssues(draft: ResponseDraft): string[] {
   const issues: string[] = [];
+  const status = statusCodeProblem(draft.status);
+  if (status) issues.push(status);
   const seen = new Set<string>();
   for (const row of draft.headers) {
     const name = row.name.trim();

@@ -9,7 +9,7 @@ import { CODE_PATTERN, EnterCode, formatCode, Notice } from "@/components/auth/c
 import { FormAlert, NetworkNoticeBox } from "@/components/form-alert";
 import { SiteHeader } from "@/components/nav/site-header";
 import { InlineLoading, PageLoading } from "@/components/page-loading";
-import { SupabaseAuthProvider, useAuth } from "@/components/providers/supabase-auth-provider";
+import { useAuth } from "@/components/providers/supabase-auth-provider";
 import { MfaGate } from "@/components/auth/mfa-challenge";
 import { askedAgo, countryName } from "@/lib/asked-from";
 import { networkNotice } from "@/lib/device-login-notice";
@@ -25,13 +25,11 @@ import { pickFromDrive } from "@/lib/integrations/drive-pick";
 
 export default function ApprovePage() {
   return (
-    <SupabaseAuthProvider>
-      <MfaGate>
-        <Suspense fallback={<PageLoading />}>
-          <ApproveContent />
-        </Suspense>
-      </MfaGate>
-    </SupabaseAuthProvider>
+    <MfaGate>
+      <Suspense fallback={<PageLoading />}>
+        <ApproveContent />
+      </Suspense>
+    </MfaGate>
   );
 }
 
@@ -126,8 +124,10 @@ function ApproveContent() {
   useEffect(() => {
     if (!isAuthenticated) return;
     if (code && googleBack) {
-      // The address keeps the code only, so a reload asks again.
-      router.replace(`/approve?code=${encodeURIComponent(code)}`);
+      // The address keeps the code only, so a reload asks again. Not
+      // router.replace(): when its request fails, Next loads the page anew,
+      // and what came back from Google is lost.
+      window.history.replaceState(null, "", `/approve?code=${encodeURIComponent(code)}`);
       if (googleBack === "connected") {
         setPhase({
           kind: "done",

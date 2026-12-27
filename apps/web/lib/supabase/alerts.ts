@@ -184,9 +184,14 @@ export async function saveAlertSettings(
     .select("*")
     .single<AlertRow>();
   if (error) throw error;
-  // Switching alerts off resolves what is open, so nothing stays raised unseen.
-  if (!settings.enabled) {
-    await admin
+  // Switching alerts or a rule off resolves what it left open, so nothing stays raised unseen.
+  const off: AlertKind[] = [];
+  if (!settings.enabled || (settings.fieldFailures === null && settings.fieldFailureShare === null))
+    off.push("fields");
+  if (!settings.enabled || settings.silenceHours === null) off.push("silence");
+  if (!settings.enabled || !settings.destinationFailures) off.push("destination");
+  if (off.length > 0) {
+    const { error: resolveError } = await admin
       .from("alert_events")
       .update({
         resolved_at: new Date().toISOString(),
@@ -194,7 +199,9 @@ export async function saveAlertSettings(
         notified_resolve_at: new Date().toISOString(),
       })
       .eq("endpoint_id", endpointId)
+      .in("kind", off)
       .is("resolved_at", null);
+    if (resolveError) throw resolveError;
   }
   return toAlertSettings(data);
 }

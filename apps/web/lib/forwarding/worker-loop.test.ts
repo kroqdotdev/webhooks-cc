@@ -25,9 +25,17 @@ type Row = {
   email?: string;
 };
 
-const queue = {
+/** The queue as each test finds it. */
+const emptyQueue = () => ({
   rows: [] as Row[],
   answersIn: new Map<string, number>(),
+  /** Destinations that answer 500. */
+  failing: new Set<string>(),
+  /** How many calls that free a throttle's slot fail, and whether they hang. */
+  failSlotReturns: 0,
+  hangSlotReturns: false,
+  /** Whether settling the files of a drop fails. */
+  failDropRecords: false,
   sent: [] as { id: string; at: number }[],
   mostPerDestination: 0,
   claims: 0,
@@ -45,6 +53,8 @@ const queue = {
   mostSending: 0,
   /** Outcomes that fail to be recorded before one is. */
   failRecords: 0,
+  /** A delivery whose outcome cannot be recorded. */
+  refuseRecordOf: "",
   /** Outcomes that are recorded, but whose answer is lost. */
   loseRecordAnswers: 0,
   records: 0,
@@ -80,7 +90,8 @@ const queue = {
   dropsOpened: 0,
   filesTried: 0,
   filesWritten: [] as string[],
-};
+});
+const queue = emptyQueue();
 
 /** A claimed row, as claim_email_deliveries() returns it. */
 const answered = (row: Row) => ({
@@ -175,6 +186,9 @@ vi.mock("@/lib/supabase/admin", () => ({
         return { data: null, error: null };
       }
       if (name === "record_email_delivery_attempt") {
+        if (args.p_delivery_id === queue.refuseRecordOf) {
+          return { data: null, error: { message: "value out of range" }, status: 400 };
+        }
         if (queue.failRecords > 0) {
           queue.failRecords--;
           return { data: null, error: { message: "upstream connect error" }, status: 503 };
@@ -201,6 +215,7 @@ vi.mock("@/lib/supabase/admin", () => ({
       }
       if (name === "file_drops_allowed") return { data: true, error: null };
       if (name === "record_drop_deliveries") {
+        if (queue.failDropRecords) return { data: null, error: { message: "refused" } };
         const ids = args.p_delivery_ids as string[];
         queue.rows = queue.rows.filter((row) => !ids.includes(row.id));
         return { data: null, error: null };
@@ -274,6 +289,11 @@ vi.mock("@/lib/supabase/admin", () => ({
           table === "email_deliveries"
             ? renewed(id, Date.parse(values.locked_until as string))
             : (async () => {
+                if (queue.hangSlotReturns) await new Promise(() => undefined);
+                if (queue.failSlotReturns > 0) {
+                  queue.failSlotReturns--;
+                  return { error: { message: "upstream connect error" }, status: 503 };
+                }
                 if (values.last_queued_at === null) queue.slotsTaken.delete(id);
                 return { error: null };
               })(),
@@ -434,7 +454,7 @@ vi.mock("@/lib/drops/target", () => ({
 }));
 
 vi.mock("@/lib/supabase/google-connections", () => ({
-  googleRefreshTokenById: async () => "refresh",
+  googleRefreshToken: async () => "refresh",
 }));
 
 vi.mock("@/lib/env", () => ({
@@ -454,7 +474,8 @@ vi.mock("./send", async (importOriginal) => ({
     queue.mostSending = Math.max(queue.mostSending, ++queue.sending);
     await wait(ms);
     queue.sending--;
-    return { status: 200, durationMs: ms, excerpt: null, error: null };
+    const status = queue.failing.has(destination) ? 500 : 200;
+    return { status, durationMs: ms, excerpt: null, error: null };
   },
 }));
 
@@ -488,45 +509,7 @@ describe("the forwarding loop", () => {
     vi.spyOn(console, "info").mockImplementation(() => undefined);
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    Object.assign(queue, {
-      rows: [],
-      answersIn: new Map(),
-      sent: [],
-      mostPerDestination: 0,
-      claims: 0,
-      looks: 0,
-      claimsRunning: 0,
-      mostClaimsRunning: 0,
-      claimMs: 5,
-      failClaims: 0,
-      largestClaim: 0,
-      lateClaims: 0,
-      lateMs: 0,
-      failLoads: 0,
-      sending: 0,
-      mostSending: 0,
-      failRecords: 0,
-      loseRecordAnswers: 0,
-      records: 0,
-      slotsTaken: new Set(),
-      skipped: 0,
-      slotMs: 0,
-      recorded: [],
-      searchMs: 0,
-      failSearches: false,
-      failRenewals: 0,
-      released: 0,
-      changedAt: new Map(),
-      takenAlong: [],
-      batchesEnd: false,
-      appended: [],
-      tokenMs: 0,
-      releasedWithSlot: 0,
-      drop: null,
-      dropsOpened: 0,
-      filesTried: 0,
-      filesWritten: [],
-    });
+    Object.assign(queue, emptyQueue());
   });
 
   afterEach(() => {
@@ -1041,6 +1024,20 @@ describe("the forwarding loop", () => {
     });
   });
 
+  it("adds a batch's rows once when the outcome of one of them cannot be recorded", async () => {
+    queue.batchesEnd = true;
+    queue.refuseRecordOf = "sheet-1-1";
+    enqueue("sheet", 3, { claim: sheets });
+    const ids = queue.rows.map((row) => row.id);
+    await start();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(queue.appended).toEqual(ids.map((id) => [id]));
+    expect(queue.recorded.map((outcome) => [outcome.p_delivery_id, outcome.p_succeeded])).toEqual([
+      [ids[0], true],
+      [ids[2], true],
+    ]);
+  });
+
   it("puts a Sheets batch back when the process stops before its append", async () => {
     const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
     queue.batchesEnd = true;
@@ -1121,6 +1118,15 @@ describe("the forwarding loop", () => {
       await drop({ open: works, put: (nth) => (nth === 1 ? failsIn(20_000) : works)() });
       expect(queue.filesWritten).toHaveLength(5);
       expect(queue.recorded).toHaveLength(1);
+    });
+
+    it("keep the throttle's slot once written, recorded or not", async () => {
+      queue.failDropRecords = true;
+      const { claim } = searched(1, 60, quick);
+      enqueue("throttled", 1, { body: "paid", claim: { ...claim, forward_format: "file_drop" } });
+      await drop({ open: works, put: works });
+      expect(queue.filesWritten).toHaveLength(7);
+      expect(queue.slotsTaken).toEqual(new Set(["throttled"]));
     });
 
     it("go back untried when the second takes long as well", async () => {
@@ -1235,6 +1241,42 @@ describe("the forwarding loop", () => {
     await vi.advanceTimersByTimeAsync(2500);
     expect(queue.rows).toHaveLength(0);
     expect(sentTo("shop")).toHaveLength(1);
+  });
+
+  it("keeps the throttle's slot of a delivery that went out, and frees that of one that failed", async () => {
+    enqueue("works", 1, searched(1, 60, quick));
+    enqueue("fails", 1, searched(1, 60, quick));
+    // Its outcome is not recorded, so it is claimed again when its lease ends.
+    enqueue("fails-unrecorded", 1, searched(1, 60, quick));
+    queue.refuseRecordOf = queue.rows[2]!.id;
+    queue.failing.add("fails").add("fails-unrecorded");
+    await start();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(queue.sent.map((sent) => sent.id).sort()).toEqual([
+      "fails",
+      "fails-unrecorded",
+      "works",
+    ]);
+    expect(queue.slotsTaken).toEqual(new Set(["works"]));
+  });
+
+  it("frees that slot when the database was briefly away", async () => {
+    queue.failSlotReturns = 2;
+    queue.failing.add("fails");
+    enqueue("fails", 1, searched(1, 60, quick));
+    await start();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(queue.recorded).toHaveLength(1);
+    expect(queue.slotsTaken).toEqual(new Set());
+  });
+
+  it("records the outcome when freeing that slot does not come to an end", async () => {
+    queue.hangSlotReturns = true;
+    queue.failing.add("fails");
+    enqueue("fails", 1, searched(1, 60, quick));
+    await start();
+    await vi.advanceTimersByTimeAsync(13_000);
+    expect(queue.recorded).toHaveLength(1);
   });
 
   it("returns the throttle's slot of a chat message that waits when the process stops", async () => {

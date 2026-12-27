@@ -1,6 +1,6 @@
 import { auditUserAction } from "@/lib/audit";
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
-import { applyRateLimitHeaders, checkRateLimitWithInfo } from "@/lib/rate-limit";
+import { checkRateLimitWithInfo, rateLimitedJson } from "@/lib/rate-limit";
 import { listDestinations } from "@/lib/supabase/destinations";
 import { isUuid } from "@/lib/uuid";
 import { queueFailedRedeliveries } from "@/lib/supabase/forwarding";
@@ -20,8 +20,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
 
   const rateLimit = await checkRateLimitWithInfo(request, "redeliver-failed", 10);
   if (rateLimit.response) return rateLimit.response;
-  const reply = (body: unknown, status = 200) =>
-    applyRateLimitHeaders(Response.json(body, { status }), rateLimit);
+  const reply = rateLimitedJson(rateLimit);
 
   const access = await resolveEndpointAccess(auth.userId, slug);
   if (!access?.isOwner) return reply({ error: "Endpoint not found" }, 404);

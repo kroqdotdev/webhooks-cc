@@ -55,14 +55,6 @@ import { Meter } from "@/components/ui/meter";
 const REFRESH_MS = 10_000;
 const INSTALL = "curl -fsSL https://webhooks.cc/install.sh | sh";
 
-const PLAN_NAMES: Record<string, string> = {
-  free: "Free",
-  pro: "Pro",
-  business: "Business",
-  team: "Teams",
-  team_business: "Team Business",
-};
-
 type Loaded =
   | { state: "loading" }
   | { state: "off" }
@@ -265,11 +257,7 @@ export function SharesPage({ accessToken }: { accessToken: string | null }) {
         onChange={refresh}
       />
 
-      <Panel
-        id="share-usage"
-        title="This month"
-        description={`Plan: ${PLAN_NAMES[limits.plan] ?? limits.plan}`}
-      >
+      <Panel id="share-usage" title="This month" description={`Plan: ${limits.label}`}>
         <div className="space-y-5">
           <DataMeter
             bytes={usage.bytes}
@@ -323,7 +311,7 @@ export function SharesPage({ accessToken }: { accessToken: string | null }) {
                   </p>
                 </div>
                 <p className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                  {formatBytes(share.bytes)}, {share.requests.toLocaleString()} requests
+                  {formatBytes(share.bytes)}, {share.requests.toLocaleString("en-US")} requests
                 </p>
               </li>
             ))}
@@ -349,7 +337,7 @@ export function SharesPage({ accessToken }: { accessToken: string | null }) {
           <AlertDialogFooter>
             <AlertDialogCancel>Keep it running</AlertDialogCancel>
             <AlertDialogAction
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              variant="destructive"
               onClick={() => {
                 const target = stopping;
                 setStopping(null);
@@ -473,7 +461,7 @@ function LiveShareRow({
         </div>
       </div>
       <p className="text-xs text-muted-foreground tabular-nums">
-        {formatBytes(share.bytes)} sent, {share.requests.toLocaleString()} requests
+        {formatBytes(share.bytes)} sent, {share.requests.toLocaleString("en-US")} requests
       </p>
     </li>
   );

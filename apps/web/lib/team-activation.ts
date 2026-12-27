@@ -10,9 +10,6 @@
 export const ACTIVATION_POLL_INTERVAL_MS = 3_000;
 export const ACTIVATION_TIMEOUT_MS = 60_000;
 
-/** Upper bound on poll attempts implied by the interval and the timeout. */
-export const ACTIVATION_MAX_POLLS = Math.floor(ACTIVATION_TIMEOUT_MS / ACTIVATION_POLL_INTERVAL_MS);
-
 /** True once the activation window has elapsed and polling should stop. */
 export function hasActivationTimedOut(startedAtMs: number, nowMs: number): boolean {
   return nowMs - startedAtMs >= ACTIVATION_TIMEOUT_MS;

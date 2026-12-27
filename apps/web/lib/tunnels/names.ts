@@ -1,7 +1,9 @@
 import { ENTITLEMENTS } from "@/lib/entitlements";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { removeHostname } from "./custom-hostnames";
 import { inChunks } from "@/lib/supabase/in-chunks";
 import { userEmails } from "@/lib/supabase/user-emails";
+import { teamRole } from "@/lib/supabase/team-role";
 import { reportError } from "@/lib/observability";
 import {
   drawName,
@@ -32,6 +34,7 @@ interface NameRow {
   team_id: string | null;
   password_hash: string | null;
   password_version: string | null;
+  domain: string | null;
   created_at: string;
 }
 
@@ -41,7 +44,7 @@ interface NameRow {
  * (after a downgrade) are kept but not usable until others are released or
  * the plan grows. A team's names never count here (teamNameCap).
  */
-export async function coveredOwnNames(userId: string, limit: number): Promise<Set<string>> {
+async function coveredOwnNames(userId: string, limit: number): Promise<Set<string>> {
   if (limit <= 0) return new Set();
   const { data, error } = await createAdminClient()
     .from("tunnel_names")
@@ -59,7 +62,7 @@ export async function coveredOwnNames(userId: string, limit: number): Promise<Se
  * How many names a team may keep: its plan's names per seat, times its seats
  * (at least one), as tunnel_reserve_name() counts them.
  */
-export function teamNameCap(seats: number | null, business: boolean): number {
+function teamNameCap(seats: number | null, business: boolean): number {
   return ENTITLEMENTS[business ? "team_business" : "team"].reservedNames * Math.max(seats ?? 0, 1);
 }
 
@@ -103,23 +106,23 @@ async function coveredTeamNames(teamId: string): Promise<Set<string>> {
 }
 
 /** What an account is told about a name it keeps past its plan's count. */
-export function pastCountMessage(plan: TunnelPlan): string {
+function pastCountMessage(plan: TunnelPlan): string {
   return `${plan.label} covers ${plan.limits.reservedNames} reserved ${plan.limits.reservedNames === 1 ? "name" : "names"}, and this one is past that. Release another with whk names release <name>, or move to a bigger plan, to use it.`;
 }
 
 /** What a member is told about a team name past the team's count. */
-export const PAST_TEAM_COUNT =
+const PAST_TEAM_COUNT =
   "This team keeps more names than its seats cover, and this one is past that. Release another team name with whk names release <name>, or add seats, to use it.";
 
 /** What an account is told about a name of a team whose subscription ended. */
-export const LAPSED_TEAM_NAME =
+const LAPSED_TEAM_NAME =
   "That name belongs to a team whose subscription has ended. It can be used again once the team subscribes.";
 
 /** Why a name shaped like a random one cannot be kept. */
-export const DRAWN_NAME =
+const DRAWN_NAME =
   "Names like that are drawn at random for previews, so they can't be kept. Pick another.";
 
-export async function isBlocked(name: string): Promise<boolean> {
+async function isBlocked(name: string): Promise<boolean> {
   const { data, error } = await createAdminClient()
     .from("tunnel_blocked_names")
     .select("name")
@@ -139,7 +142,7 @@ async function hasBlockedWord(name: string): Promise<boolean> {
  * Why a name may not be newly kept or drawn: its shape, the built-in lists,
  * or staff's (a blocked name, a blocked word in it).
  */
-export async function nameRefusal(name: string): Promise<string | null> {
+async function nameRefusal(name: string): Promise<string | null> {
   return (
     nameProblem(name) ??
     ((await isBlocked(name)) || (await hasBlockedWord(name)) ? UNAVAILABLE : null)
@@ -209,7 +212,7 @@ export async function randomNameFree(
  */
 export type NameRefusal = { error: string; status: number; planLimit?: true };
 
-export type NameStanding = { name: string; yours: boolean } | NameRefusal;
+type NameStanding = { name: string; yours: boolean } | NameRefusal;
 
 /**
  * Whether the account may keep a name, without keeping it: `yours` when it
@@ -325,7 +328,7 @@ async function moveIntoTeam(userId: string, name: string, teamId: string): Promi
   const admin = createAdminClient();
   const { data: row, error } = await admin
     .from("tunnel_names")
-    .select("user_id, team_id")
+    .select("team_id, domain")
     .eq("name", name)
     .maybeSingle();
   if (error) throw error;
@@ -335,6 +338,12 @@ async function moveIntoTeam(userId: string, name: string, teamId: string): Promi
     return {
       error:
         "That name already belongs to another of your teams. Release it there with whk names release <name> first, or pick another name.",
+      status: 409,
+    };
+  // Its record names the member, who could take the domain along on leaving.
+  if (row.domain)
+    return {
+      error: `That name has a domain. Take it off with whk names domain ${name} --clear, then move the name, and set the domain again with the team's new CNAME record.`,
       status: 409,
     };
   const { data, error: moveError } = await admin.rpc("tunnel_move_name_to_team", {
@@ -384,6 +393,7 @@ export interface UsableName {
   reservedBy: { id: string; email: string } | null;
   mine: boolean;
   password: boolean;
+  domain: string | null;
   /**
    * Whether it can be shared under now: false for one's own names past the
    * plan's count, for a team's names past the team's count, and for names of
@@ -394,7 +404,7 @@ export interface UsableName {
 }
 
 /** A team's names against its cap, as the names API reports them. */
-export interface TeamNameCount {
+interface TeamNameCount {
   teamId: string;
   limit: number;
   used: number;
@@ -442,6 +452,7 @@ export async function namesView(userId: string, plan: TunnelPlan): Promise<Names
     reservedBy: emails.has(r.user_id) ? { id: r.user_id, email: emails.get(r.user_id)! } : null,
     mine: r.user_id === userId,
     password: r.password_version !== null,
+    domain: r.domain,
     usable:
       r.team_id !== null
         ? plan.activeTeamIds.includes(r.team_id) &&
@@ -490,15 +501,9 @@ export async function nameManageRefusal(
         "That name belongs to a team whose subscription has ended, so it can't be changed until the team subscribes again. Releasing it still works: whk names release <name>.",
       status: 403,
     };
-  const { data: member, error } = await createAdminClient()
-    .from("team_members")
-    .select("role")
-    .eq("team_id", row.team_id)
-    .eq("user_id", userId)
-    .maybeSingle();
-  if (error) throw error;
-  if (!member) return { error: NAME_NOT_FOUND, status: 404 };
-  if (row.user_id === userId || member.role === "owner") return null;
+  const role = await teamRole(row.team_id, userId);
+  if (!role) return { error: NAME_NOT_FOUND, status: 404 };
+  if (row.user_id === userId || role === "owner") return null;
   return {
     error:
       "Only the person who reserved this team name or the team's owner can change or release it.",
@@ -525,10 +530,37 @@ export async function releaseName(
   if (!row) return { error: NAME_NOT_FOUND, status: 404 };
   const refusal = await nameManageRefusal(userId, row, teamIds, null);
   if (refusal) return refusal;
-  const { error: deleteError } = await admin.from("tunnel_names").delete().eq("name", name);
+  const { data: gone, error: deleteError } = await admin
+    .from("tunnel_names")
+    .delete()
+    .eq("name", name)
+    .select("domain")
+    .maybeSingle();
   if (deleteError) throw deleteError;
   await stopShares({ name }, "released");
+  if (gone?.domain) await removeHostname(gone.domain);
   return { ok: true };
+}
+
+/**
+ * Before an account or teams go: the domains on their names leave Cloudflare.
+ * Names an account keeps in a team stay with the team. Never throws; the
+ * caller is deleting either way.
+ */
+export async function removeDomainsOf(of: { userId: string } | { teamIds: string[] }) {
+  try {
+    const kept = createAdminClient()
+      .from("tunnel_names")
+      .select("domain")
+      .not("domain", "is", null);
+    const { data, error } = await ("userId" in of
+      ? kept.eq("user_id", of.userId).is("team_id", null)
+      : kept.in("team_id", of.teamIds));
+    if (error) throw error;
+    for (const { domain } of data) await removeHostname(domain!);
+  } catch (err) {
+    reportError("Failed to remove a deleted account's or team's domains", err);
+  }
 }
 
 /**
@@ -539,6 +571,7 @@ export async function releaseName(
  */
 export async function stopSharesUnderTeamNames(teamIds: string[]): Promise<void> {
   if (teamIds.length === 0) return;
+  await removeDomainsOf({ teamIds });
   try {
     const admin = createAdminClient();
     const { data: names, error } = await admin

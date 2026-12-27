@@ -1,16 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
-const mocks = vi.hoisted(() => {
-  class BillingActionError extends Error {
-    code: string;
-
-    constructor(code: string, message?: string) {
-      super(message ?? code);
-      this.name = "BillingActionError";
-      this.code = code;
-    }
-  }
-
+const mocks = await vi.hoisted(async () => {
+  const { BillingActionError } = await import("@/lib/billing/errors");
   return {
     BillingActionError,
     authenticateSessionRequest: vi.fn(),

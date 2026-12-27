@@ -9,6 +9,7 @@ import {
   waitBeforeSend,
   type SendLimitState,
 } from "./send-limit";
+import { memoryStorage } from "@/lib/test-storage";
 
 const empty: SendLimitState = { sent: [], heldUntil: 0 };
 
@@ -69,26 +70,16 @@ describe("describeWait", () => {
 });
 
 describe("loadSendLimit and saveSendLimit", () => {
-  function fakeStorage() {
-    const items = new Map<string, string>();
-    return {
-      items,
-      getItem: (key: string) => items.get(key) ?? null,
-      setItem: (key: string, value: string) => void items.set(key, value),
-      removeItem: (key: string) => void items.delete(key),
-    };
-  }
-
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
   it("joins what another tab saved with what this page remembers", () => {
-    const storage = fakeStorage();
+    const storage = memoryStorage();
     vi.stubGlobal("window", { localStorage: storage });
     saveSendLimit("merge-tool", { sent: [1_000, 2_000], heldUntil: 0 });
     // Another tab sends and saves its own view.
-    storage.items.set(
+    storage.map.set(
       "webhooks_tool_sends:merge-tool",
       JSON.stringify({ sent: [1_500], heldUntil: 9_000 })
     );
@@ -96,10 +87,10 @@ describe("loadSendLimit and saveSendLimit", () => {
   });
 
   it("keeps the limit for this page when storage is cleared", () => {
-    const storage = fakeStorage();
+    const storage = memoryStorage();
     vi.stubGlobal("window", { localStorage: storage });
     saveSendLimit("cleared-tool", { sent: [1_000, 2_000], heldUntil: 5_000 });
-    storage.items.clear();
+    storage.map.clear();
     expect(loadSendLimit("cleared-tool")).toEqual({ sent: [1_000, 2_000], heldUntil: 5_000 });
   });
 
@@ -118,8 +109,8 @@ describe("loadSendLimit and saveSendLimit", () => {
   });
 
   it("ignores a stored value that is not a state", () => {
-    const storage = fakeStorage();
-    storage.items.set("webhooks_tool_sends:junk-tool", "{not json");
+    const storage = memoryStorage();
+    storage.map.set("webhooks_tool_sends:junk-tool", "{not json");
     vi.stubGlobal("window", { localStorage: storage });
     expect(loadSendLimit("junk-tool")).toEqual({ sent: [], heldUntil: 0 });
   });

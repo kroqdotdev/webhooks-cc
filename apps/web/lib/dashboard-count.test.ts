@@ -11,27 +11,26 @@ import {
 
 describe("buildRetainedCountParams", () => {
   test("includes only slug when no filters are active", () => {
-    expect(buildRetainedCountParams("demo", "ALL", "")).toEqual({ slug: "demo" });
+    expect(buildRetainedCountParams("demo", "ALL")).toEqual({ slug: "demo" });
   });
 
-  test("includes method and search query when active", () => {
-    expect(buildRetainedCountParams("demo", "POST", "needle")).toEqual({
+  test("includes the method when one is picked", () => {
+    expect(buildRetainedCountParams("demo", "POST")).toEqual({
       slug: "demo",
       method: "POST",
-      q: "needle",
     });
   });
 
   test("includes the upper bound when given", () => {
-    expect(buildRetainedCountParams("demo", "ALL", "", 1001)).toEqual({ slug: "demo", to: "1001" });
+    expect(buildRetainedCountParams("demo", "ALL", 1001)).toEqual({ slug: "demo", to: "1001" });
   });
 
   test("includes the kind when one is picked", () => {
-    expect(buildRetainedCountParams("demo", "ALL", "", undefined, "email")).toEqual({
+    expect(buildRetainedCountParams("demo", "ALL", undefined, "email")).toEqual({
       slug: "demo",
       kind: "email",
     });
-    expect(buildRetainedCountParams("demo", "ALL", "", undefined, "all")).toEqual({ slug: "demo" });
+    expect(buildRetainedCountParams("demo", "ALL", undefined, "all")).toEqual({ slug: "demo" });
   });
 });
 

@@ -7,8 +7,7 @@ import {
   MAX_PAGE_BLOCKS,
   parseBlockCount,
 } from "@/lib/capacity";
-import { loggablePolarError, PolarConfigError } from "@/lib/polar";
-import { reportError } from "@/lib/observability";
+import { polarFailure } from "@/lib/billing/polar-failure";
 import {
   assertCanManage,
   CapacityError,
@@ -91,12 +90,7 @@ function errorResponse(error: unknown, label: string): Response {
     const status = error.code === "not_owner" ? 403 : error.code === "team_not_found" ? 404 : 400;
     return Response.json({ error: error.message, code: error.code }, { status });
   }
-  if (error instanceof PolarConfigError) {
-    reportError(`${label} misconfigured`, error);
-    return Response.json({ error: "Billing is not configured" }, { status: 500 });
-  }
-  reportError(`${label} failed`, loggablePolarError(error));
-  return Response.json({ error: "Could not update extra capacity" }, { status: 500 });
+  return polarFailure(label, error, "Could not update extra capacity");
 }
 
 /**
@@ -105,11 +99,9 @@ function errorResponse(error: unknown, label: string): Response {
  */
 export async function handleCapacityGet(
   account: CapacityAccount,
-  request?: Request
+  request: Request
 ): Promise<Response> {
-  const resource = parseResource(
-    request ? new URL(request.url).searchParams.get("resource") : undefined
-  );
+  const resource = parseResource(new URL(request.url).searchParams.get("resource"));
   if (!resource) return Response.json({ error: "Unknown resource" }, { status: 400 });
   try {
     return Response.json(await getCapacityState(account, resource));

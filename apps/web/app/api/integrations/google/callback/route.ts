@@ -1,3 +1,4 @@
+import { accountActive } from "@/lib/account-status";
 import { auditUserAction } from "@/lib/audit";
 import { publicEnv } from "@/lib/env";
 import {
@@ -90,6 +91,8 @@ export async function GET(request: Request) {
     });
   }
   try {
+    // The flow outlives the session check it started with.
+    if (!(await accountActive(state.userId))) return await back(state.returnTo, "failed");
     const account = await exchangeCode(config, code, state.verifier);
     const connection = await saveGoogleConnection(state.userId, account);
     await auditUserAction(request, state.userId, {

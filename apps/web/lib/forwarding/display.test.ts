@@ -92,11 +92,13 @@ describe("sender lag", () => {
   });
 
   it("rebuilds a SenderTime from the stored columns", () => {
-    expect(senderTimeFromRecord(NOON, "publishedAt")).toEqual({
-      at: NOON,
+    expect(senderTimeFromRecord(NOON + 115, "publishedAt")).toEqual({
+      at: NOON + 115,
       source: "publishedAt",
       wholeSeconds: false,
     });
+    expect(senderTimeFromRecord(NOON + 115, "date")?.wholeSeconds).toBe(false);
+    expect(senderTimeFromRecord(NOON, "created")?.wholeSeconds).toBe(true);
     expect(senderTimeFromRecord(NOON, "Stripe-Signature")?.wholeSeconds).toBe(true);
     expect(senderTimeFromRecord(NOON, "Date")?.wholeSeconds).toBe(true);
     expect(senderTimeFromRecord(null, "Date")).toBeNull();
@@ -106,6 +108,7 @@ describe("sender lag", () => {
     expect(describeSenderSource("publishedAt")).toBe("from publishedAt");
     expect(describeSenderSource("Stripe-Signature")).toBe("sender's clock, from Stripe-Signature");
     expect(describeSenderSource("Date")).toBe("from the Date header");
+    expect(describeSenderSource("date")).toBe("from date");
   });
 });
 
@@ -130,5 +133,14 @@ describe("words", () => {
     expect(targetOfUrl("https://api.example.com/", "json")).toBe("api.example.com");
     expect(targetOfUrl("https://hooks.slack.com/services/T0/B0/x", "chat")).toBe("hooks.slack.com");
     expect(targetOfUrl("not a url", "json")).toBeNull();
+  });
+
+  it("never keeps a target's credentials, query or chat webhook path", () => {
+    expect(targetOfUrl("https://u:p@dest.example:8443/x?y=1", "as_received")).toBe(
+      "dest.example:8443/x"
+    );
+    expect(targetOfUrl("https://discord.com/api/webhooks/1/token", "as_received")).toBe(
+      "discord.com"
+    );
   });
 });

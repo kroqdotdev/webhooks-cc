@@ -1,7 +1,7 @@
 import { AbuseActionError } from "@/lib/abuse/actions";
 import { isStaff } from "@/lib/staff";
 import { deleteAccountForUser } from "@/lib/supabase/account";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { accountContact } from "@/lib/supabase/home-site";
 
 /*
  * Staff delete an account (migration 00116): for an erasure request that
@@ -36,12 +36,7 @@ export async function deleteAccountByStaff(
   if (await isStaff(userId)) {
     throw new AbuseActionError("Staff accounts are not deleted from here.", 400);
   }
-  const { data: user, error } = await createAdminClient()
-    .from("users")
-    .select("email")
-    .eq("id", userId)
-    .maybeSingle();
-  if (error) throw error;
+  const user = await accountContact(userId);
   if (!user) throw new AbuseActionError("That account is gone.", 404);
   if (confirmedEmail === null || !confirmsEmail(confirmedEmail, user.email))
     throw new AbuseActionError(EMAIL_CHANGED, 409);

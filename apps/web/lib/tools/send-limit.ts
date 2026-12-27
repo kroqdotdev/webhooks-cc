@@ -33,13 +33,9 @@ export interface SendLimitState {
 }
 
 /** How long to wait before the next send, in ms; 0 when it may go now. */
-export function waitBeforeSend(
-  state: SendLimitState,
-  now: number,
-  rules: readonly SendRule[] = DEFAULT_SEND_RULES
-): number {
+export function waitBeforeSend(state: SendLimitState, now: number): number {
   let wait = Math.max(0, state.heldUntil - now);
-  for (const rule of rules) {
+  for (const rule of DEFAULT_SEND_RULES) {
     const recent = state.sent.filter((at) => now - at < rule.windowMs).sort((a, b) => a - b);
     if (recent.length >= rule.max) {
       // The send that falls out of the window first frees a slot.
@@ -51,12 +47,8 @@ export function waitBeforeSend(
 }
 
 /** The state after a send at `now`, keeping only what the rules still look at. */
-export function recordSend(
-  state: SendLimitState,
-  now: number,
-  rules: readonly SendRule[] = DEFAULT_SEND_RULES
-): SendLimitState {
-  const longest = Math.max(...rules.map((rule) => rule.windowMs));
+export function recordSend(state: SendLimitState, now: number): SendLimitState {
+  const longest = Math.max(...DEFAULT_SEND_RULES.map((rule) => rule.windowMs));
   return {
     sent: [...state.sent.filter((at) => now - at < longest), now],
     heldUntil: state.heldUntil,

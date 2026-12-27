@@ -1,4 +1,9 @@
-import type { ParsedAttachment, ParsedEmail } from "@webhooks-cc/sdk/email";
+import {
+  MAX_LINE_ITEM_COLUMNS,
+  type ParsedAttachment,
+  type ParsedEmail,
+} from "@webhooks-cc/sdk/email";
+import { clipText } from "../clip-text.ts";
 
 /**
  * Keeps a parsed result small enough to travel with the email: it goes into
@@ -10,23 +15,11 @@ import type { ParsedAttachment, ParsedEmail } from "@webhooks-cc/sdk/email";
 /** The parsed result inline, as JSON, at most. */
 export const MAX_PARSED_BYTES = 1024 * 1024;
 /** One attachment's inline rows and text together, at most. */
-export const MAX_ATTACHMENT_BYTES = 256 * 1024;
+const MAX_ATTACHMENT_BYTES = 256 * 1024;
 /** One cell or line item value, in characters. */
 export const MAX_CELL_CHARS = 1000;
-/** Line item columns kept, and a column name's length. */
-const MAX_COLUMNS = 30;
+/** A column name's length. */
 const MAX_COLUMN_CHARS = 100;
-
-/**
- * The first `max` UTF-16 units of `text`, one fewer when that would split a
- * surrogate pair: half an emoji is not valid JSON for Postgres.
- */
-export function clipText(text: string, max: number): string {
-  if (text.length <= max) return text;
-  if (max <= 0) return "";
-  const last = text.charCodeAt(max - 1);
-  return text.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max);
-}
 
 /**
  * Column names cut to `max` characters and made distinct: a repeated name
@@ -110,7 +103,7 @@ export function fitParsed(parsed: ParsedEmail, cut = false): ParsedEmail {
   const names = parsed.lineItemColumns.length
     ? parsed.lineItemColumns
     : [...new Set(parsed.lineItems.flatMap((row) => Object.keys(row)))];
-  const kept = names.slice(0, MAX_COLUMNS);
+  const kept = names.slice(0, MAX_LINE_ITEM_COLUMNS);
   const shortNames = uniqueNames(kept);
   const short = new Map(kept.map((name, i) => [name, shortNames[i]]));
   const lineItems = parsed.lineItems.map((row) =>

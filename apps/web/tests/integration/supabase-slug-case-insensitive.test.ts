@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/supabase/database";
 import {
   createEndpointForUser,
@@ -7,34 +6,21 @@ import {
   getEndpointBySlugForUser,
   updateEndpointBySlugForUser,
 } from "@/lib/supabase/endpoints";
+import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
 const RECEIVER_URL = process.env.NEXT_PUBLIC_WEBHOOK_URL ?? "http://localhost:3001";
 
-if (!SERVICE_ROLE_KEY) {
-  throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required for integration tests");
-}
-
-const admin = createClient<Database>(SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient<Database>();
 
 describe("Case-Insensitive Slug Handling", () => {
   let testUserId: string;
   const endpointIds: string[] = [];
 
   beforeAll(async () => {
-    const { data, error } = await admin.auth.admin.createUser({
-      email: `test-slug-case-${Date.now()}@webhooks-test.local`,
-      password: "TestPassword123!",
-      email_confirm: true,
-      user_metadata: { full_name: "Slug Case Test User" },
+    testUserId = await createTestAccount(`test-slug-case-${Date.now()}@webhooks-test.local`, {
+      name: "Slug Case Test User",
     });
-
-    expect(error).toBeNull();
-    testUserId = data.user!.id;
   });
 
   afterAll(async () => {

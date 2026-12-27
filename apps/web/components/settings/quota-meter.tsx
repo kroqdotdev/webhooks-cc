@@ -1,8 +1,10 @@
 "use client";
 
+import { formatCount } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Avatar } from "./avatar";
 import { Meter } from "@/components/ui/meter";
+import { plural } from "@/lib/plural";
 
 /** Who holds a seat in a team's rail. */
 export type SeatSlot =
@@ -21,10 +23,6 @@ function overlap(start: number, end: number, from: number, to: number): number {
   const size = end - start;
   if (size <= 0) return 0;
   return Math.max(0, Math.min(end, to) - Math.max(start, from)) / size;
-}
-
-function plural(count: number, one: string, many: string): string {
-  return `${count.toLocaleString()} ${count === 1 ? one : many}`;
 }
 
 /**
@@ -72,11 +70,11 @@ export function QuotaMeter({
 
   const summary = seats
     ? [
-        plural(seats.filter((s) => s.kind === "member").length, "member", "members"),
+        plural(seats.filter((s) => s.kind === "member").length, "member"),
         seats.some((s) => s.kind === "invite")
           ? plural(seats.filter((s) => s.kind === "invite").length, "invited", "invited")
           : null,
-        plural(seats.filter((s) => s.kind === "open").length, "open seat", "open seats"),
+        plural(seats.filter((s) => s.kind === "open").length, "open seat"),
       ]
         .filter(Boolean)
         .join(", ")
@@ -93,10 +91,10 @@ export function QuotaMeter({
                 nearLimit && "text-destructive-ink"
               )}
             >
-              {used.toLocaleString()}
+              {formatCount(used)}
             </span>{" "}
             <span className="text-muted-foreground">
-              of {safeLimit.toLocaleString()} {what}
+              of {formatCount(safeLimit)} {what}
             </span>
           </p>
           {caption && <p className="text-xs text-muted-foreground">{caption}</p>}
@@ -105,7 +103,7 @@ export function QuotaMeter({
 
       <Meter
         value={Math.round(percent)}
-        aria-label={`${used.toLocaleString()} of ${safeLimit.toLocaleString()} ${what} used`}
+        aria-label={`${formatCount(used)} of ${formatCount(safeLimit)} ${what} used`}
         className={cn("flex", compact ? "gap-0.5" : "gap-1")}
       >
         {blocks.map((_, index) => {
@@ -197,12 +195,11 @@ export function QuotaMeter({
                 nearLimit ? "bg-destructive" : "bg-primary"
               )}
             />
-            HTTP <span className="font-medium text-foreground">{httpEnd.toLocaleString()}</span>
+            HTTP <span className="font-medium text-foreground">{formatCount(httpEnd)}</span>
           </span>
           <span className="flex items-center gap-1.5">
             <span className="inline-block h-2 w-2 rounded-sm bg-kind-email" />
-            Email{" "}
-            <span className="font-medium text-foreground">{shownEmails.toLocaleString()}</span>
+            Email <span className="font-medium text-foreground">{formatCount(shownEmails)}</span>
           </span>
         </div>
       )}

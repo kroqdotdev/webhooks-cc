@@ -13,7 +13,7 @@ import { getObjectBytes, isObjectStorageConfigured } from "@/lib/storage/object-
  */
 
 /** Decoded bytes sent inline per delivery; larger attachments go as links. */
-export const INLINE_ATTACHMENT_BYTES = 1024 * 1024;
+const INLINE_ATTACHMENT_BYTES = 1024 * 1024;
 
 export async function withAttachmentPayloads(
   request: RequestRecord,

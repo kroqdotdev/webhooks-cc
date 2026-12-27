@@ -1,10 +1,11 @@
+import { SignUpCard } from "@/components/content/sign-up-card";
 import Link from "next/link";
+import { TextLink } from "@/components/ui/text-link";
 import { ArrowRight } from "lucide-react";
 import { createPageMetadata } from "@/lib/seo";
 import { JsonLd, breadcrumbSchema, faqSchema, howToSchema, type FAQItem } from "@/lib/schemas";
 import { FAQAccordion } from "@/components/landing/faq-accordion";
 import { StartFreeCTA } from "@/components/landing/start-free-cta";
-import { PricingCTA } from "@/components/landing/pricing-cta";
 import { CodeSample } from "@/components/share/code-sample";
 import { ENTITLEMENTS, type Entitlements } from "@/lib/entitlements";
 import { sessionText } from "@/lib/tunnels/plan-text";
@@ -84,14 +85,14 @@ const REFUSED = [
   "Web pages only: HTML, CSS, JavaScript, JSON, XML, images, fonts, WebAssembly and text",
   "No videos, audio, documents, archives or downloads; no response over 50 MB",
   "Plain HTTP on the local port; a local HTTPS server is refused",
-  "50 requests a second per share, with room for a page load's burst of a few hundred",
+  "50 requests a second per share and 25 per visitor, with room for bursts like an app loading 1,000 modules at once",
 ];
 
 function planRow(
   name: string,
   e: Readonly<Entitlements>,
   per: "account" | "member"
-): [string, string, string, string, string, string] {
+): [string, string, string, string, string, string, string] {
   const each = per === "member" ? " per member" : "";
   const names =
     e.reservedNames === 0
@@ -106,6 +107,7 @@ function planRow(
     sessionText(e.shareSessionMinutes),
     `${e.shareDataGb} GB${each}`,
     e.sharePasswords ? "Yes" : "No",
+    e.reservedNames > 0 ? "One per name" : "No",
   ];
 }
 
@@ -120,7 +122,8 @@ const PLAN_ROWS = [
 const NAMES_SAMPLE = `whk names reserve acme          # keep acme.sharehooks.cc
 whk share 3000 --name acme      # the same link every time
 whk share 3000 --password       # ask visitors for a password
-whk names password acme         # or put one on the name itself`;
+whk names password acme         # or put one on the name itself
+whk names domain acme preview.example.com   # also at your own subdomain`;
 
 const TUNNEL_ROWS = [
   [
@@ -179,7 +182,7 @@ const FAQ_ITEMS: FAQItem[] = [
   {
     question: "Is whk share an ngrok alternative?",
     answer:
-      "For showing a local web app to someone, yes: one command, an HTTPS link, WebSockets and hot reload, with reserved names and passwords on paid plans. It is not a general tunnel: it carries web pages over HTTP, with no TCP tunnels, no domains of your own, and no downloads or video. The ngrok comparison lists both side by side.",
+      "For showing a local web app to someone, yes: one command, an HTTPS link, WebSockets and hot reload, with reserved names, passwords and your own domain on paid plans. It is not a general tunnel: it carries web pages over HTTP, with no TCP tunnels and no downloads or video. The ngrok comparison lists both side by side.",
   },
   {
     question: "Can a webhook provider call my local server through the link?",
@@ -230,15 +233,8 @@ export default function SharePage() {
           </div>
           <StartFreeCTA goCta={null} />
           <p className="text-sm text-muted-foreground mt-4">
-            Every option is in the{" "}
-            <Link href="/docs/share" className="text-primary font-bold hover:underline">
-              whk share docs
-            </Link>
-            . Using a framework? Jump to{" "}
-            <Link href="#frameworks" className="text-primary font-bold hover:underline">
-              its guide
-            </Link>
-            .
+            Every option is in the <TextLink href="/docs/share">whk share docs</TextLink>. Using a
+            framework? Jump to <TextLink href="#frameworks">its guide</TextLink>.
           </p>
         </div>
 
@@ -263,17 +259,9 @@ export default function SharePage() {
             <code className="font-mono">localhost:3000</code> or{" "}
             <code className="font-mono">127.0.0.1:3000</code>. To show HTML files with no server,
             share the folder instead: <code className="font-mono">whk share ./mockups</code> (see{" "}
-            <Link
-              href="/docs/share#folders-and-files"
-              className="text-primary font-bold hover:underline"
-            >
-              folders and files
-            </Link>
+            <TextLink href="/docs/share#folders-and-files">folders and files</TextLink>
             ). Other ways to install are on the{" "}
-            <Link href="/installation" className="text-primary font-bold hover:underline">
-              installation page
-            </Link>
-            .
+            <TextLink href="/installation">installation page</TextLink>.
           </p>
         </section>
 
@@ -351,6 +339,7 @@ export default function SharePage() {
                     "Session",
                     "Data a month",
                     "Passwords",
+                    "Own domains",
                   ].map((column) => (
                     <th key={column} scope="col" className="text-left py-2 pr-6 font-bold">
                       {column}
@@ -377,39 +366,28 @@ export default function SharePage() {
             visitors a short notice page first, once a week per browser; paid links show it only
             during the plan&apos;s first 7 days. Your limits are the best of your own plan and any
             subscribed team you belong to. Prices and the rest of each plan are on the{" "}
-            <Link href="/pricing" className="text-primary font-bold hover:underline">
-              pricing page
-            </Link>
-            ; the full limits are in{" "}
-            <Link
-              href="/docs/plans-limits#sharing-localhost"
-              className="text-primary font-bold hover:underline"
-            >
-              plans and limits
-            </Link>
-            .
+            <TextLink href="/pricing">pricing page</TextLink>; the full limits are in{" "}
+            <TextLink href="/docs/plans-limits#sharing-localhost">plans and limits</TextLink>.
           </p>
         </section>
 
         <section id="names" className="mb-12">
-          <h2 className="text-2xl md:text-3xl font-bold mb-4">Reserved names and passwords</h2>
+          <h2 className="text-2xl md:text-3xl font-bold mb-4">
+            Reserved names, passwords, own domains
+          </h2>
           <p className="text-muted-foreground mb-6">
             On Pro, Business and team plans, reserve a name once and share under it as often as you
             like, so the link you sent last week still works. A password puts a page in front of the
-            site; a visitor who gets it right is remembered for 7 days.
+            site; a visitor who gets it right is remembered for 7 days. A name can also show at a
+            subdomain of your own, such as preview.example.com.
           </p>
           <CodeSample code={NAMES_SAMPLE} />
           <p className="text-sm text-muted-foreground mt-3">
             Names use lowercase letters, digits and hyphens. A name reserved inside a team belongs
             to the team, and every member can share under it. See{" "}
-            <Link href="/docs/share#names" className="text-primary font-bold hover:underline">
-              names
-            </Link>{" "}
-            and{" "}
-            <Link href="/docs/share#passwords" className="text-primary font-bold hover:underline">
-              passwords
-            </Link>{" "}
-            in the docs.
+            <TextLink href="/docs/share#names">names</TextLink>,{" "}
+            <TextLink href="/docs/share#passwords">passwords</TextLink> and{" "}
+            <TextLink href="/docs/share#your-own-domain">your own domain</TextLink> in the docs.
           </p>
         </section>
 
@@ -417,10 +395,7 @@ export default function SharePage() {
           <h2 className="text-2xl md:text-3xl font-bold mb-4">whk share or whk tunnel --live</h2>
           <p className="text-muted-foreground mb-6">
             Both reach a port on your machine from the internet, for different callers. A share
-            serves your site to people. A{" "}
-            <Link href="/docs/live-tunnel" className="text-primary font-bold hover:underline">
-              live tunnel
-            </Link>{" "}
+            serves your site to people. A <TextLink href="/docs/live-tunnel">live tunnel</TextLink>{" "}
             answers a webhook sender, such as a Slack slash command or Twilio, with your local
             app&apos;s response, and keeps the request.
           </p>
@@ -455,10 +430,7 @@ export default function SharePage() {
           <p className="text-sm text-muted-foreground mt-3">
             A plain <code className="font-mono">whk tunnel 3000</code> answers the sender at once
             and then replays each webhook to your port; see{" "}
-            <Link href="/docs/cli/tunnel" className="text-primary font-bold hover:underline">
-              the tunnel docs
-            </Link>
-            .
+            <TextLink href="/docs/cli/tunnel">the tunnel docs</TextLink>.
           </p>
         </section>
 
@@ -471,7 +443,7 @@ export default function SharePage() {
               </h3>
               <p className="text-sm text-muted-foreground mb-3">
                 Free and paid links side by side: names, data, the browser notice, passwords, and
-                where ngrok&apos;s TCP tunnels and own domains still win.
+                where ngrok&apos;s TCP tunnels and traffic policies still win.
               </p>
               <span className="text-sm font-bold">
                 Read the comparison
@@ -499,16 +471,9 @@ export default function SharePage() {
           <FAQAccordion items={FAQ_ITEMS} />
         </section>
 
-        <Card interactive className="bg-foreground text-background text-center py-12">
-          <h2 className="text-2xl md:text-3xl font-bold mb-3">Your first link in two minutes</h2>
-          <p className="opacity-80 mb-6 max-w-md mx-auto">
-            Sign up free, install the CLI and run whk share with your port.
-          </p>
-          <div className="flex justify-center">
-            <PricingCTA inverted />
-          </div>
-          <p className="text-sm opacity-80 mt-6">No credit card</p>
-        </Card>
+        <SignUpCard heading="Your first link in two minutes">
+          Sign up free, install the CLI and run whk share with your port.
+        </SignUpCard>
       </div>
     </main>
   );

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Plus } from "lucide-react";
+import { keepTitleFirst } from "@/lib/keep-title-first";
 import { cn } from "@/lib/utils";
 import {
   Select,
@@ -42,25 +43,6 @@ const ACCOUNT_ITEMS: NavItem[] = [
   { href: "/account/security", label: "Security" },
   { href: "/account/support-access", label: "Support access" },
 ];
-
-/**
- * Keeps the section's own <title> in front of the layout's metadata one
- * ("Account"): React puts a newly mounted title first, and each navigation
- * mounts the metadata title again, so this one moves back in front whenever
- * the head changes (as the dashboard's does).
- */
-function keepTitleFirst(own: HTMLTitleElement | null) {
-  if (!own) return;
-  const head = own.ownerDocument.head;
-  const moveFirst = () => {
-    const first = head.querySelector("title");
-    if (first && first !== own && own.parentNode === head) head.insertBefore(own, first);
-  };
-  moveFirst();
-  const observer = new MutationObserver(moveFirst);
-  observer.observe(head, { childList: true });
-  return () => observer.disconnect();
-}
 
 function isActive(pathname: string, item: NavItem): boolean {
   if (item.exact) return pathname === item.href;

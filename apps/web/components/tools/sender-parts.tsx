@@ -4,13 +4,12 @@ import { useEffect, useState, type ReactNode } from "react";
 import { CirclePause, TriangleAlert } from "lucide-react";
 import { formatAnswerBody, type AnswerExplanation } from "@/lib/tools/answer";
 import {
-  SENDER_ANSWER_BYTES,
-  formatBytes,
   type SenderAnswer,
   type SenderNoAnswer,
   type SenderRefusal,
   type SenderRequest,
 } from "@/lib/tools/sender";
+import { explainNoAnswer } from "@/lib/tools/sender-answer";
 import { CodeSample, Verdict } from "./tool-parts";
 
 /**
@@ -18,11 +17,19 @@ import { CodeSample, Verdict } from "./tool-parts";
  * call to /api/tools/send and the panel that shows what came back.
  */
 
-export type SendOutcome =
+type SendOutcome =
   | { kind: "answer"; answer: SenderAnswer }
   | { kind: "no-answer"; result: SenderNoAnswer }
   | { kind: "refused"; refusal: SenderRefusal }
-  | { kind: "offline" };
+  | { kind: "offline" }
+  /** Something answered, but not our route: an error page of the proxy in front of it. */
+  | { kind: "unreadable" };
+
+/** What was sent and what became of it, as the result area shows it. */
+export interface Sent {
+  outcome: SendOutcome;
+  curl: string;
+}
 
 /** Posts the request to our sender. Same origin, so the browser sends the Origin the route checks. */
 export async function sendThroughServer(request: SenderRequest): Promise<SendOutcome> {
@@ -42,7 +49,7 @@ export async function sendThroughServer(request: SenderRequest): Promise<SendOut
   try {
     data = await response.json();
   } catch {
-    return { kind: "offline" };
+    return { kind: "unreadable" };
   }
   if (!response.ok) {
     const refusal = data as Partial<SenderRefusal>;
@@ -108,6 +115,7 @@ export function outcomeLabel(outcome: SendOutcome): string {
         ? outcome.refusal.code
         : "refused";
     case "offline":
+    case "unreadable":
       return "unreadable";
   }
 }
@@ -120,8 +128,10 @@ export function waitText(seconds: number): string {
   return `${Math.round(minutes / 60)} hours`;
 }
 
-/** A refusal before anything was sent, in the words shown above the result. */
-export function refusalExplanation(outcome: SendOutcome): AnswerExplanation | null {
+/** Why nothing came back from the target, in the words shown above the result. */
+function refusalExplanation(
+  outcome: Exclude<SendOutcome, { kind: "answer" | "no-answer" }>
+): AnswerExplanation {
   if (outcome.kind === "offline") {
     return {
       outcome: "unreadable",
@@ -129,7 +139,14 @@ export function refusalExplanation(outcome: SendOutcome): AnswerExplanation | nu
       detail: "The request never left your browser. Check your connection and try again.",
     };
   }
-  if (outcome.kind !== "refused") return null;
+  if (outcome.kind === "unreadable") {
+    return {
+      outcome: "unreadable",
+      title: "webhooks.cc answered with an error",
+      detail:
+        "We cannot tell whether your request was sent on. Check the receiving side before you send it again.",
+    };
+  }
   const { refusal } = outcome;
   if (refusal.code === "paused") {
     return { outcome: "unreadable", title: "The sender is paused", detail: refusal.error };
@@ -186,7 +203,7 @@ export function SenderResult({ answer, explanation, curl, next, bodyLabel }: Sen
       <DroppedNote dropped={answer.dropped} />
       <CodeSample
         label={bodyLabel}
-        aside={answer.truncated ? `first ${formatBytes(SENDER_ANSWER_BYTES)}` : undefined}
+        aside={answer.truncated ? "only the first part" : undefined}
         code={answer.body ? formatAnswerBody(answer.body) : "(no content)"}
         testId="tool-answer"
       />
@@ -202,20 +219,19 @@ export function SenderResult({ answer, explanation, curl, next, bodyLabel }: Sen
   );
 }
 
-/** A request sent, no answer: the verdict and curl. */
-export function SenderNoAnswerResult({
-  explanation,
-  dropped,
+/** A send without an answer from the target: why, and curl when the request went out. */
+export function UnansweredResult({
+  outcome,
   curl,
 }: {
-  explanation: AnswerExplanation;
-  dropped: string[];
+  outcome: Exclude<SendOutcome, { kind: "answer" }>;
   curl: string;
 }) {
+  if (outcome.kind !== "no-answer") return <Verdict explanation={refusalExplanation(outcome)} />;
   return (
     <>
-      <Verdict explanation={explanation} />
-      <DroppedNote dropped={dropped} />
+      <Verdict explanation={explainNoAnswer(outcome.result)} />
+      <DroppedNote dropped={outcome.result.dropped} />
       <CodeSample label="The same request with curl" code={curl} testId="tool-curl" />
     </>
   );

@@ -4,10 +4,7 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { OAuthSignInButtons } from "@/components/auth/oauth-signin-buttons";
-import {
-  SupabaseAuthProvider,
-  useIsAuthenticated,
-} from "@/components/providers/supabase-auth-provider";
+import { useIsAuthenticated } from "@/components/providers/supabase-auth-provider";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 
@@ -34,19 +31,6 @@ export function ComparisonCTA({
   label = DEFAULT_LABEL,
   steps,
 }: ComparisonCTAProps) {
-  return (
-    <SupabaseAuthProvider>
-      <ComparisonCTAInner compact={compact} heading={heading} label={label} steps={steps} />
-    </SupabaseAuthProvider>
-  );
-}
-
-function ComparisonCTAInner({
-  compact,
-  heading,
-  label,
-  steps,
-}: Required<Omit<ComparisonCTAProps, "steps">> & Pick<ComparisonCTAProps, "steps">) {
   const isAuthenticated = useIsAuthenticated();
 
   // Signed-out is the default branch so the CTA is part of the prerendered

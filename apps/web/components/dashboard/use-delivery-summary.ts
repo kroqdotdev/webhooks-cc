@@ -35,7 +35,7 @@ export function useDocumentVisible(): boolean {
 
 /**
  * The endpoint's delivery counts (with `destinationId`, that destination's
- * alone), re-read every `intervalMs` while `active`,
+ * alone), re-read every five seconds while `active`,
  * and at once (then again shortly after, when the worker has had its turn)
  * whenever the endpoint's Realtime request signal fires. There is no signal
  * per delivery, so polling is what keeps the numbers live.
@@ -44,8 +44,7 @@ export function useDeliverySummary(
   slug: string,
   endpointId: string,
   active: boolean,
-  destinationId: string | null = null,
-  intervalMs = 5000
+  destinationId: string | null = null
 ): { summary: DeliverySummary | null; refresh: () => Promise<void> } {
   const { session } = useAuth();
   const accessToken = session?.access_token;
@@ -77,9 +76,9 @@ export function useDeliverySummary(
   useEffect(() => {
     if (!active) return;
     void refresh();
-    const timer = setInterval(() => void refresh(), intervalMs);
+    const timer = setInterval(() => void refresh(), 5000);
     return () => clearInterval(timer);
-  }, [active, intervalMs, refresh]);
+  }, [active, refresh]);
 
   useEffect(() => {
     if (!active) return;

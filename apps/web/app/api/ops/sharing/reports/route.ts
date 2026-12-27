@@ -1,9 +1,10 @@
 import { auditUserAction } from "@/lib/audit";
+import { resolveReportTarget } from "@/lib/abuse/targets";
 import { reportError } from "@/lib/observability";
 import { authenticateStaffRequest, opsJson } from "@/lib/staff";
 import { reportsForOps } from "@/lib/tunnels/moderation";
 import { opsBody, sharingOffForOps } from "@/lib/tunnels/ops-request";
-import { createReport, reportedNameOf } from "@/lib/tunnels/reports";
+import { createReport } from "@/lib/tunnels/reports";
 
 /** Open reports (child sexual abuse first) or the latest resolved ones. */
 export async function GET(request: Request) {
@@ -33,12 +34,13 @@ export async function POST(request: Request) {
   const body = await opsBody(request);
   if (body instanceof Response) return body;
   const url = typeof body.url === "string" ? body.url.trim().slice(0, 2000) : "";
-  const name = url ? reportedNameOf(url) : null;
-  if (!name) return opsJson({ error: "Paste a preview's address." }, { status: 400 });
   try {
+    const target = await resolveReportTarget(url);
+    if (!("target" in target) || target.target !== "preview")
+      return opsJson({ error: "Paste a preview's address." }, { status: 400 });
     const report = await createReport({
       url,
-      target: { target: "preview", name },
+      target,
       kind: "csam",
       details: "Cloudflare's CSAM Scanning Tool matched an image here.",
       reporterName: null,

@@ -1,7 +1,7 @@
 import posthog from "posthog-js";
 import { analyticsBeforeSend, documentTitleIsPrivate } from "@/lib/analytics-redact";
 import { identifyPendingUser } from "@/lib/analytics";
-import { ANALYTICS_CONSENT_KEY } from "@/lib/analytics-consent";
+import { ANALYTICS_CONSENT_KEY } from "@/lib/analytics-consent-early";
 import {
   prepareBrowserException,
   sendBrowserErrorsWith,

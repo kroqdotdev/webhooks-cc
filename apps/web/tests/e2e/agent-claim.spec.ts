@@ -3,7 +3,7 @@ import { test, expect, type Page } from "@playwright/test";
 import {
   admin,
   createTestUser,
-  deleteTestUser,
+  deleteTestUsers,
   signInTestUser,
   type TestUser,
 } from "./helpers/auth";
@@ -93,8 +93,7 @@ test.afterAll(async () => {
     await admin.from("agent_registrations").delete().in("id", registrationIds);
     await admin.from("endpoints").delete().in("slug", endpointSlugs);
   }
-  if (owner) await deleteTestUser(owner.id);
-  if (stranger) await deleteTestUser(stranger.id);
+  await deleteTestUsers(owner, stranger);
 });
 
 test("signed out, the claim link goes through login and keeps the attempt", async ({ page }) => {

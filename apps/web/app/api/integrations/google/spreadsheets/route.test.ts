@@ -11,7 +11,10 @@ vi.mock("@/lib/api-auth", () => ({
 }));
 vi.mock("@/lib/rate-limit", () => ({
   checkRateLimitWithInfo: vi.fn(async () => ({ response: null })),
-  applyRateLimitHeaders: (response: Response) => response,
+  rateLimitedJson:
+    () =>
+    (body: unknown, status = 200) =>
+      Response.json(body, { status }),
 }));
 vi.mock("@/lib/supabase/google-connections", () => ({
   googleRefreshToken: vi.fn(async () => "refresh"),

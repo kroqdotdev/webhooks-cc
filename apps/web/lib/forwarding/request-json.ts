@@ -8,7 +8,7 @@ import { isoMillis, requestBodyBytes } from "./relay";
  * (sign.ts). The body is text when it is valid UTF-8, otherwise base64.
  */
 
-export const REQUEST_RECEIVED = "request.received";
+const REQUEST_RECEIVED = "request.received";
 
 export interface RequestReceivedEvent {
   type: typeof REQUEST_RECEIVED;

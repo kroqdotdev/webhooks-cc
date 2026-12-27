@@ -60,13 +60,7 @@ function isValidTargetUrl(url: string): { valid: boolean; error?: string } {
  * which, so the message names both and the ways around them.
  */
 function unreachableMessage(target: string): string {
-  let host = target;
-  try {
-    host = new URL(target).host;
-  } catch {
-    // Validated above; keep the text as typed if it still does not parse.
-  }
-  return `Could not reach ${host}. Check that the server is running and accepts requests from ${window.location.origin} (CORS). If it does not, use whk tunnel or a forwarding destination.`;
+  return `Could not reach ${new URL(target).host}. Check that the server is running and accepts requests from ${window.location.origin} (CORS). If it does not, use whk tunnel or a forwarding destination.`;
 }
 
 export function ReplayDialog({ method, headers, body, bodyBytes }: ReplayDialogProps) {

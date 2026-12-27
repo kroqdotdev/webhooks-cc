@@ -2,6 +2,7 @@ import { createPrivateKey, createPublicKey, randomUUID, type KeyObject } from "n
 import * as jose from "jose";
 import { publicEnv, serverEnv } from "@/lib/env";
 import { reportError } from "@/lib/observability";
+import { isUuid } from "@/lib/uuid";
 
 /**
  * Service-signed identity assertions (auth.md v0.2 and later). Registration
@@ -116,8 +117,6 @@ export async function signAssertion(input: {
 export type AssertionVerification =
   { ok: true; registrationId: string; stage: AssertionStage } | { ok: false };
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 /** Signature, typ, alg, issuer, audience and expiry; nothing about the registration. */
 export async function verifyAssertion(jwt: string): Promise<AssertionVerification> {
   const loaded = await keys();
@@ -143,7 +142,7 @@ export async function verifyAssertion(jwt: string): Promise<AssertionVerificatio
     const stage = payload.stage;
     if (
       typeof payload.sub !== "string" ||
-      !UUID.test(payload.sub) ||
+      !isUuid(payload.sub) ||
       (stage !== "pre_claim" && stage !== "claimed") ||
       typeof payload.exp !== "number"
     ) {

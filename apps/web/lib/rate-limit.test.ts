@@ -5,6 +5,7 @@ import {
   peekRateLimitByKey,
   rateLimitIpBucket,
   rateLimitWideIpBucket,
+  rateLimitedJson,
 } from "./rate-limit";
 
 // No REDIS_URL in the unit suite, so these run against the in-memory fallback.
@@ -40,6 +41,18 @@ describe("rateLimitIpBucket", () => {
 
   it("leaves anything that is not an IP alone", () => {
     expect(rateLimitIpBucket("unknown")).toBe("unknown");
+  });
+});
+
+describe("rateLimitedJson", () => {
+  it("answers with the body, the status and the limits of the call", async () => {
+    const info = { allowed: true, response: null, limit: 60, remaining: 59, reset: 1767225600 };
+    const response = rateLimitedJson(info)({ error: "Not found" }, 404);
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: "Not found" });
+    expect(
+      ["Limit", "Remaining", "Reset"].map((name) => response.headers.get(`X-RateLimit-${name}`))
+    ).toEqual(["60", "59", "1767225600"]);
   });
 });
 

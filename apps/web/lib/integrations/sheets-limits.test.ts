@@ -1,5 +1,6 @@
 import { jsonByteLength, renderTemplate } from "@webhooks-cc/sdk";
 import { describe, expect, it, vi } from "vitest";
+import { toEmailCapture } from "@/lib/email-capture";
 import type { RequestRecord } from "@/lib/supabase/requests";
 import { templateContextFor } from "@/lib/request-context";
 import { MAX_CELL_CHARS, RowsTooLargeError, rowsFor } from "./sheets";
@@ -18,31 +19,11 @@ const request = (text: string, items: number): RequestRecord =>
     receivedAt: Date.parse("2026-10-10T15:25:09.312Z"),
     kind: "email",
     email: {
+      ...toEmailCapture({})!,
       subject: "Order 1001",
       from: [{ name: "Acme Store", address: "orders@acme.example" }],
       to: [{ name: null, address: "acme-orders@mailhooks.cc" }],
-      cc: [],
-      replyTo: [],
-      sender: [],
-      date: null,
-      messageId: null,
-      inReplyTo: [],
-      tag: null,
       text,
-      html: null,
-      textFromHtml: false,
-      attachments: [],
-      auth: null,
-      smtp: null,
-      parseError: false,
-      truncated: {
-        raw: false,
-        text: false,
-        html: false,
-        headers: false,
-        addresses: false,
-        attachments: false,
-      },
     },
     parsed: {
       status: "matched",

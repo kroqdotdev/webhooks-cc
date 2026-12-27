@@ -1,0 +1,6 @@
+{
+  "title": "Tidier capture code",
+  "items": [
+    "The code that captures webhooks and relays live tunnels in the receiver was tidied; it works as before"
+  ]
+}

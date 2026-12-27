@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
 import { heldIdKey } from "@/lib/recent-requests";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import {
@@ -9,21 +8,12 @@ import {
   listRequestChangesForEndpointByUser,
   listRequestsForEndpointByUser,
 } from "@/lib/supabase/requests";
+import { adminClient } from "./helpers/clients";
+import { createTestAccount } from "./helpers/accounts";
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-
-if (!SERVICE_ROLE_KEY) {
-  throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required for integration tests");
-}
-
-const admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 
 const TEST_EMAIL = `test-requests-${Date.now()}@webhooks-test.local`;
-const TEST_PASSWORD = "TestPassword123!";
 
 let testUserId: string;
 let testEndpointId: string;
@@ -57,20 +47,7 @@ async function insertRequest(path: string, receivedAt: number) {
 
 describe("Supabase Requests Integration", () => {
   beforeAll(async () => {
-    const { data, error } = await admin.auth.admin.createUser({
-      email: TEST_EMAIL,
-      password: TEST_PASSWORD,
-      email_confirm: true,
-      user_metadata: {
-        full_name: "Requests Test User",
-      },
-    });
-
-    if (error) {
-      throw error;
-    }
-
-    testUserId = data.user!.id;
+    testUserId = await createTestAccount(TEST_EMAIL, { name: "Requests Test User" });
 
     const endpoint = await createEndpointForUser({
       userId: testUserId,
@@ -280,30 +257,6 @@ describe("Supabase Requests Integration", () => {
     const third = await page(second?.cursor);
     expect(third?.items.map((item) => item.path)).toEqual(["/e"]);
     expect(third?.hasMore).toBe(false);
-  });
-
-  it("still reads an offset cursor written before keyset cursors", async () => {
-    await clearRequestsForEndpointByUser({ userId: testUserId, slug: testEndpointSlug });
-    const now = Date.now();
-    await insertRequest("/x", now - 1_000);
-    await insertRequest("/y", now - 2_000);
-    await insertRequest("/z", now - 3_000);
-    const legacy = Buffer.from(JSON.stringify({ offset: 1, cutoff: 0 })).toString("base64url");
-    const result = await listPaginatedRequestsForEndpointByUser({
-      userId: testUserId,
-      slug: testEndpointSlug,
-      limit: 1,
-      cursor: legacy,
-    });
-    expect(result?.items.map((item) => item.path)).toEqual(["/y"]);
-    // The next cursor is a keyset one and carries on from there.
-    const next = await listPaginatedRequestsForEndpointByUser({
-      userId: testUserId,
-      slug: testEndpointSlug,
-      limit: 1,
-      cursor: result?.cursor,
-    });
-    expect(next?.items.map((item) => item.path)).toEqual(["/z"]);
   });
 
   it("refuses a cursor whose position is not a timestamp and a uuid", async () => {

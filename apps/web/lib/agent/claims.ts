@@ -6,6 +6,7 @@ import { isBannedAddress } from "@/lib/moderation/signup";
 import { isInboundDomainAddress } from "@/lib/supabase/inbound-domains";
 import { isPlainEmailAddress } from "@/lib/request-validation";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { accountContact } from "@/lib/supabase/home-site";
 import { signAssertion } from "./assertion";
 import {
   ACCESS_TOKEN_TTL_SECONDS,
@@ -300,10 +301,7 @@ export async function createServiceAuthRegistration(input: {
 // ---------------------------------------------------------------------------
 
 export async function accountEmail(userId: string): Promise<string | null> {
-  const admin = createAdminClient();
-  const { data, error } = await admin.from("users").select("email").eq("id", userId).maybeSingle();
-  if (error) throw error;
-  return data?.email?.toLowerCase() ?? null;
+  return (await accountContact(userId))?.email.toLowerCase() ?? null;
 }
 
 export type AttemptState = "pending" | "expired" | "denied" | "locked";
@@ -561,6 +559,8 @@ export async function pollClaim(claimToken: string): Promise<PollResult> {
   }
 
   if (registration.claimed_at && registration.user_id) {
+    // Also finds nothing while the account is suspended (a trigger, migration
+    // 00133): the claim stays uncollected until the suspension ends.
     const { data: consumed, error: consumeError } = await admin
       .from("agent_registrations")
       .update({ claim_consumed_at: new Date().toISOString() })

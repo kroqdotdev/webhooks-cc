@@ -1,19 +1,11 @@
 import type { EmailMessage } from "./mailer";
+import { escapeHtml } from "@/lib/escape-html";
 
 /**
  * Builds the team invite email. Pure (no I/O) so it is unit-testable; the
  * caller sends it through sendEmail(). Team names and inviter emails are user
  * input, so the HTML variant escapes them.
  */
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-}
 
 export function buildTeamInviteEmail(params: {
   inviterEmail: string;

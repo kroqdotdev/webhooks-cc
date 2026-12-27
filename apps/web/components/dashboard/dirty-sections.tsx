@@ -171,6 +171,27 @@ export function useReportDirty(dirty: boolean, save?: () => Promise<boolean>) {
   }, [report, reporterId, sectionId, title, dirty, canSave]);
 }
 
+/**
+ * A save asked for while one runs (Save and leave right after Save) is the
+ * same save, not a second request that would add a destination twice.
+ * `onFailed` hears of one that was refused or did not work.
+ */
+export function useSingleSave(
+  runSave: () => Promise<boolean>,
+  onFailed?: () => void
+): () => Promise<boolean> {
+  const saving = useRef<Promise<boolean> | null>(null);
+  return () =>
+    (saving.current ??= runSave()
+      .then((ok) => {
+        if (!ok) onFailed?.();
+        return ok;
+      })
+      .finally(() => {
+        saving.current = null;
+      }));
+}
+
 /** "Responses", "Responses and Alerts", "Receiving, Responses and Alerts". */
 export function listSectionTitles(sections: DirtySection[]): string {
   const titles = sections.map((section) => section.title);
@@ -285,11 +306,7 @@ export function DiscardChangesDialog({
               {saving ? "Saving..." : "Save and leave"}
             </Button>
           )}
-          <AlertDialogAction
-            onClick={onDiscard}
-            disabled={saving}
-            className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-          >
+          <AlertDialogAction onClick={onDiscard} disabled={saving} variant="destructive">
             Discard
           </AlertDialogAction>
         </AlertDialogFooter>

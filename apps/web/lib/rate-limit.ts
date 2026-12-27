@@ -40,6 +40,12 @@ export function applyRateLimitHeaders(response: Response, info: RateLimitInfo): 
   return response;
 }
 
+/** A handler's JSON answers, each with the rate limit headers of its call. */
+export function rateLimitedJson(info: RateLimitInfo) {
+  return (body: unknown, status = 200): Response =>
+    applyRateLimitHeaders(Response.json(body, { status }), info);
+}
+
 /**
  * Best-effort client IP for rate-limit keying and audit headers.
  *

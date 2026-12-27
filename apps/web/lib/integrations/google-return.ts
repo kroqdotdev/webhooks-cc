@@ -3,9 +3,13 @@
  * callback (app/api/integrations/google/callback) returns the browser to the
  * page it started on with `?google=<outcome>`; the Sheets editor that started
  * it adds `?sheets=<destination id, or "new">`, so the destinations section
- * opens that editor again and it says how the connection went. Client-safe:
- * no server imports.
+ * opens that editor again and it says how the connection went. The address of
+ * a spreadsheet is here too. Client-safe: no server imports.
  */
+
+export function spreadsheetUrl(id: string): string {
+  return `https://docs.google.com/spreadsheets/d/${id}/edit`;
+}
 
 export const GOOGLE_OUTCOME_PARAM = "google";
 export const SHEETS_EDITOR_PARAM = "sheets";

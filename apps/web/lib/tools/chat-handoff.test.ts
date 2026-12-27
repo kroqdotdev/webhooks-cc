@@ -7,6 +7,7 @@ import {
   restoreChatHandoff,
   saveChatHandoff,
 } from "./chat-handoff";
+import { memoryStorage } from "@/lib/test-storage";
 
 const DISCORD = "https://discord.com/api/webhooks/123456789012345678/abcDEF_-123";
 const SLACK = "https://hooks.slack.com/services/T000/B000/XXXX";
@@ -63,15 +64,9 @@ describe("hand-off storage", () => {
   });
 
   function stubStorage() {
-    const items = new Map<string, string>();
-    vi.stubGlobal("window", {
-      localStorage: {
-        getItem: (key: string) => items.get(key) ?? null,
-        setItem: (key: string, value: string) => void items.set(key, value),
-        removeItem: (key: string) => void items.delete(key),
-      },
-    });
-    return items;
+    const localStorage = memoryStorage();
+    vi.stubGlobal("window", { localStorage });
+    return localStorage.map;
   }
 
   it("removes an expired hand-off when it is read", () => {

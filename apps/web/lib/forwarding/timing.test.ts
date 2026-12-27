@@ -5,7 +5,6 @@ import {
   formatDuration,
   parseTimestamp,
   senderTimestamp,
-  valueAtPath,
 } from "./timing";
 
 const AT = Date.parse("2026-10-10T15:25:09.115Z");
@@ -46,16 +45,6 @@ describe("parseTimestamp", () => {
   });
 });
 
-describe("valueAtPath", () => {
-  it("walks objects and arrays", () => {
-    const json = { data: { events: [{ at: 1 }, { at: 2 }] }, "a.b": 3 };
-    expect(valueAtPath(json, "data.events.1.at")).toBe(2);
-    expect(valueAtPath(json, "data.missing")).toBeUndefined();
-    expect(valueAtPath(json, "data.events.x")).toBeUndefined();
-    expect(valueAtPath(json, "toString")).toBeUndefined();
-  });
-});
-
 describe("senderTimestamp", () => {
   const body = JSON.stringify({ Application: "x", publishedAt: "2026-10-10T15:25:09.115Z" });
 
@@ -65,6 +54,12 @@ describe("senderTimestamp", () => {
       source: "publishedAt",
       wholeSeconds: false,
     });
+  });
+
+  it("follows a dotted field through objects and lists", () => {
+    const nested = JSON.stringify({ data: { events: [{ at: 1 }, { at: AT }] } });
+    expect(senderTimestamp({ kind: "http", body: nested }, "data.events.1.at")?.at).toBe(AT);
+    expect(senderTimestamp({ kind: "http", body: nested }, "data.events.x")).toBeNull();
   });
 
   it("falls back to timestamp headers", () => {

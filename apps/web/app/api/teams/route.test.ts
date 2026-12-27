@@ -10,11 +10,14 @@ vi.mock("@/lib/api-auth", () => ({
 }));
 vi.mock("@/lib/rate-limit", () => ({
   checkRateLimitByKeyWithInfo: vi.fn().mockResolvedValue({ allowed: true }),
-  applyRateLimitHeaders: (response: Response) => response,
+  rateLimitedJson:
+    () =>
+    (body: unknown, status = 200) =>
+      Response.json(body, { status }),
 }));
 vi.mock("@/lib/audit", () => ({ auditUserAction: vi.fn() }));
 vi.mock("@/lib/observability", () => ({ reportError: vi.fn() }));
-vi.mock("@/lib/supabase/teams", () => ({
+vi.mock("@/lib/supabase/teams-crud", () => ({
   createTeam: mocks.createTeam,
   listTeamsForUser: vi.fn(),
 }));

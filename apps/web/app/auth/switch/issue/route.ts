@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { accountActive } from "@/lib/account-status";
 import { auditUserAction } from "@/lib/audit";
 import { resolveRedirectBase, sanitizeNextPath } from "@/lib/auth-redirect";
 import { reportError } from "@/lib/observability";
@@ -60,6 +61,8 @@ export async function GET(request: Request) {
   if (limit.response) return refused();
 
   try {
+    // The ticket signs in afresh, so the account is asked again here.
+    if (!(await accountActive(user.id))) return refused();
     // A magic link's token for the account, made and kept here: nothing is
     // sent, and the token only travels sealed in the ticket.
     const { data, error } = await createAdminClient().auth.admin.generateLink({

@@ -6,14 +6,11 @@ import { OctagonAlert } from "lucide-react";
 import { useAuth } from "@/components/providers/supabase-auth-provider";
 import { UpgradeButton } from "@/components/billing/upgrade-button";
 import { ACCOUNT_PROFILE_SELECT, type AccountProfile } from "@/lib/account-profile";
-import { isQuotaExhausted } from "@/lib/quota";
+import { isCapacityExhausted } from "@/lib/capacity";
 import { createClient } from "@/lib/supabase/client";
 import type { QuotaRejections } from "@/lib/supabase/quota-rejections";
 import { subscribeToUserProfileChanges } from "@/lib/supabase/realtime";
-
-function plural(count: number, one: string, many: string): string {
-  return `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`;
-}
+import { plural } from "@/lib/plural";
 
 /**
  * What the receiver has turned away this period, per endpoint. Renders nothing
@@ -27,7 +24,7 @@ export function QuotaRejectionDetail({ rejections }: { rejections: QuotaRejectio
   return (
     <p className="text-sm">
       <span className="font-medium">
-        {plural(rejections.total, "webhook", "webhooks")} rejected this period
+        {plural(rejections.total, "webhook")} rejected this period
       </span>{" "}
       on{" "}
       {rejections.endpoints.map((endpoint, index) => (
@@ -37,7 +34,7 @@ export function QuotaRejectionDetail({ rejections }: { rejections: QuotaRejectio
           {endpoint.rejected.toLocaleString("en-US")})
         </Fragment>
       ))}
-      {more > 0 && ` and ${plural(more, "more endpoint", "more endpoints")}`}.
+      {more > 0 && ` and ${plural(more, "more endpoint")}`}.
     </p>
   );
 }
@@ -90,7 +87,7 @@ export function QuotaBanner() {
     };
   }, [userId]);
 
-  const exhausted = isQuotaExhausted(profile, nowMs);
+  const exhausted = isCapacityExhausted(profile, nowMs);
   const periodEnd = profile?.period_end ?? null;
 
   // team_endpoints and endpoint_daily_stats are not readable by clients, so ask
@@ -134,8 +131,8 @@ export function QuotaBanner() {
         <div className="flex-1 min-w-64 space-y-1">
           <p className="text-sm font-medium">
             <span className="font-bold">Request limit reached.</span> You have used all{" "}
-            {(profile.request_limit + profile.block_requests).toLocaleString()} requests in this
-            period. New webhooks to your endpoints are rejected with HTTP 429 until {resetsAt}.
+            {(profile.request_limit + profile.block_requests).toLocaleString("en-US")} requests in
+            this period. New webhooks to your endpoints are rejected with HTTP 429 until {resetsAt}.
             {teamBilledEndpoints > 0 &&
               " Endpoints shared with a team use the team's quota and keep capturing."}
           </p>

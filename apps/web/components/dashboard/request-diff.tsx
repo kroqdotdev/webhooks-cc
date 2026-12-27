@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 import { X } from "lucide-react";
 import { formatBytes, formatTimestamp } from "@/types/request";
 import type { DisplayableRequest } from "./request-detail";
-import { computeJsonDiff, computeMapDiff, type DiffType } from "@/lib/json-diff";
+import { computeJsonDiff, type DiffType } from "@/lib/json-diff";
 import { Button } from "@/components/ui/button";
 import { CodeBox } from "@/components/ui/code";
 
@@ -48,24 +48,25 @@ export function RequestDiff({ left, right, onExit }: RequestDiffProps) {
   );
 
   const headerDiff = useMemo(
-    () => computeMapDiff(left.headers, right.headers),
+    () => computeJsonDiff(left.headers, right.headers),
     [left.headers, right.headers]
   );
 
   const queryDiff = useMemo(
-    () => computeMapDiff(left.queryParams, right.queryParams),
+    () => computeJsonDiff(left.queryParams, right.queryParams),
     [left.queryParams, right.queryParams]
   );
 
   const changedCount = useMemo(() => {
     let count = 0;
-    if (bodyDiff) count += bodyDiff.filter((e) => e.type !== "unchanged").length;
+    if (bodyDiff) count += changedBodyDiff.length;
+    else if (left.body !== right.body) count++;
     count += headerDiff.filter((e) => e.type !== "unchanged").length;
     count += queryDiff.filter((e) => e.type !== "unchanged").length;
     if (left.method !== right.method) count++;
     if (left.path !== right.path) count++;
     return count;
-  }, [bodyDiff, headerDiff, queryDiff, left.method, right.method, left.path, right.path]);
+  }, [bodyDiff, changedBodyDiff, headerDiff, queryDiff, left, right]);
 
   return (
     <div className="ph-no-capture flex flex-col h-full">
@@ -111,7 +112,6 @@ export function RequestDiff({ left, right, onExit }: RequestDiffProps) {
           </DiffSection>
         )}
 
-        {/* Headers */}
         <DiffSection title="Headers">
           {headerDiff.length === 0 ? (
             <span className="text-xs text-muted-foreground">(identical)</span>
@@ -119,7 +119,7 @@ export function RequestDiff({ left, right, onExit }: RequestDiffProps) {
             headerDiff.map((entry) => (
               <DiffRow
                 key={entry.path}
-                label={entry.key}
+                label={entry.path}
                 type={entry.type}
                 leftValue={entry.leftValue}
                 rightValue={entry.rightValue}
@@ -128,7 +128,6 @@ export function RequestDiff({ left, right, onExit }: RequestDiffProps) {
           )}
         </DiffSection>
 
-        {/* Body */}
         <DiffSection title="Body">
           {bodyDiff ? (
             changedBodyDiff.length === 0 ? (
@@ -158,7 +157,6 @@ export function RequestDiff({ left, right, onExit }: RequestDiffProps) {
           )}
         </DiffSection>
 
-        {/* Query Params */}
         <DiffSection title="Query Params">
           {queryDiff.length === 0 ? (
             <span className="text-xs text-muted-foreground">(identical)</span>
@@ -166,7 +164,7 @@ export function RequestDiff({ left, right, onExit }: RequestDiffProps) {
             queryDiff.map((entry) => (
               <DiffRow
                 key={entry.path}
-                label={entry.key}
+                label={entry.path}
                 type={entry.type}
                 leftValue={entry.leftValue}
                 rightValue={entry.rightValue}
@@ -175,7 +173,6 @@ export function RequestDiff({ left, right, onExit }: RequestDiffProps) {
           )}
         </DiffSection>
 
-        {/* Metadata */}
         <DiffSection title="Metadata">
           <div className="grid grid-cols-2 gap-4 text-xs font-mono">
             <div>

@@ -5,9 +5,9 @@ import {
   verifyStandardWebhookSignature,
 } from "@webhooks-cc/sdk";
 import { describe, expect, it, vi } from "vitest";
+import { toEmailCapture } from "@/lib/email-capture";
 import type { RequestRecord } from "@/lib/supabase/requests";
 import {
-  deliveryTarget,
   filterVerdict,
   holdChat,
   isStaleHeadsUp,
@@ -107,31 +107,12 @@ describe("email shapes and fields", () => {
       headers: { from: "Acme <billing@acme.example>", subject: "Invoice INV-2041" },
       body: "From: Acme <billing@acme.example>\r\nSubject: Invoice INV-2041\r\n\r\nPaid.",
       email: {
+        ...toEmailCapture({})!,
         subject: "Invoice INV-2041",
         from: [{ name: "Acme", address: "billing@acme.example" }],
         to: [{ name: null, address: "acme-orders+inv@mailhooks.cc" }],
-        cc: [],
-        replyTo: [],
-        sender: [],
-        date: null,
-        messageId: null,
-        inReplyTo: [],
         tag: "inv",
         text: "Paid.",
-        html: null,
-        textFromHtml: false,
-        attachments: [],
-        auth: null,
-        smtp: null,
-        parseError: false,
-        truncated: {
-          raw: false,
-          text: false,
-          html: false,
-          headers: false,
-          addresses: false,
-          attachments: false,
-        },
       },
     });
   const fields = [{ name: "invoice", from: "subject" as const, pattern: "(INV-\\d+)" }];
@@ -317,19 +298,6 @@ describe("templates at their size limit", () => {
     expect(
       await reason(large("\u0001".repeat(1_000_000)), { format: "template", bodyTemplate })
     ).toBe(refused);
-  });
-});
-
-describe("deliveryTarget", () => {
-  it("never keeps credentials or the query", () => {
-    expect(deliveryTarget("https://u:p@dest.example:8443/x?y=1", "as_received")).toBe(
-      "dest.example:8443/x"
-    );
-    expect(deliveryTarget("https://dest.example/", "json")).toBe("dest.example");
-    expect(deliveryTarget("https://discord.com/api/webhooks/1/token", "as_received")).toBe(
-      "discord.com"
-    );
-    expect(deliveryTarget("not a url", "json")).toBeNull();
   });
 });
 

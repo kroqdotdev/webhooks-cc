@@ -24,5 +24,3 @@ export function FAQ({ children }: { children: React.ReactNode }) {
     </div>
   );
 }
-
-FAQ.Item = FAQItem;

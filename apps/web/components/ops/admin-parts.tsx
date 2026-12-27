@@ -258,10 +258,7 @@ export function ConfirmDialog({
           <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
           <AlertDialogAction
             disabled={busy || confirmation?.ready === false}
-            className={cn(
-              confirmation?.destructive &&
-                "bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            )}
+            variant={confirmation?.destructive ? "destructive" : "default"}
             onClick={(event) => {
               event.preventDefault();
               if (!confirmation) return;

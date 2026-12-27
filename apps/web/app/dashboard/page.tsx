@@ -12,11 +12,11 @@ import { useAuth } from "@/components/providers/supabase-auth-provider";
 import { cn } from "@/lib/utils";
 import { EndpointBar, type EndpointTab } from "@/components/dashboard/endpoint-bar";
 import { TurnedOffNotice } from "@/components/dashboard/turned-off-notice";
+import { EndpointSettingsPanel } from "@/components/dashboard/endpoint-settings-panel";
 import {
-  EndpointSettingsPanel,
+  isSettingsSection,
   type SettingsSection,
-} from "@/components/dashboard/endpoint-settings-panel";
-import { isSettingsSection } from "@/components/dashboard/settings-primitives";
+} from "@/components/dashboard/settings-primitives";
 import {
   DirtySectionsProvider,
   DiscardChangesDialog,
@@ -29,12 +29,13 @@ import {
   noteNavigation,
   setLeaveGuard,
 } from "@/lib/leave-guard";
-import { RequestList } from "@/components/dashboard/request-list";
+import { orderRows, RequestList } from "@/components/dashboard/request-list";
 import {
   RequestDetail,
   RequestDetailEmpty,
   ALL_TABS,
   TABS,
+  type DisplayableRequest,
   type Tab,
 } from "@/components/dashboard/request-detail";
 import { EmailDetail } from "@/components/dashboard/email-detail";
@@ -102,7 +103,8 @@ import {
 } from "@/lib/dashboard-search";
 import { RECENT_REQUESTS_LIMIT, takeEarlyRequests } from "@/lib/dashboard-early-reads";
 import { rememberDefaultEndpoint } from "@/lib/default-endpoint";
-import { createReadQueue, readRecentRequests } from "@/lib/recent-requests";
+import { keepTitleFirst } from "@/lib/keep-title-first";
+import { createReadQueue, readRecentRequests, requestsPushedOff } from "@/lib/recent-requests";
 import { createRefreshScheduler } from "@/lib/refresh-scheduler";
 import type {
   ClickHouseRequest,
@@ -119,31 +121,14 @@ import { CodeBox } from "@/components/ui/code";
 import { useDashboardEndpoints } from "@/components/dashboard/endpoints-provider";
 
 const CLICKHOUSE_PAGE_SIZE = 50;
+/** Arrivals add this many rows to the older pages between two "Load More"; past it the list starts over. */
+const OLDER_KEPT_MAX = 1000;
 const PANE_MIN = 240;
 const PANE_DEFAULT = 384;
 /** The list pane takes at most this share of the window, so the detail pane keeps room. */
 const PANE_MAX_SHARE = 0.42;
 /** How far an arrow key moves the divider. */
 const PANE_STEP = 24;
-
-/**
- * Keeps the dashboard's own <title> in front of the layout's "Dashboard" one.
- * React puts a newly mounted title first, and each navigation (a request
- * picked, Settings opened) mounts the layout's metadata title again, so the
- * page's title is moved back in front whenever the head changes.
- */
-function keepTitleFirst(own: HTMLTitleElement | null) {
-  if (!own) return;
-  const head = own.ownerDocument.head;
-  const moveFirst = () => {
-    const first = head.querySelector("title");
-    if (first && first !== own && own.parentNode === head) head.insertBefore(own, first);
-  };
-  moveFirst();
-  const observer = new MutationObserver(moveFirst);
-  observer.observe(head, { childList: true });
-  return () => observer.disconnect();
-}
 
 /** Clicks an open request's button. Both layouts can be mounted: the one on screen counts. */
 function pressShortcut(name: "curl" | "replay") {
@@ -386,8 +371,8 @@ export default function DashboardPage() {
 
   // Compare mode: freeze both sides so live changes don't mutate the diff
   const [compareId, setCompareId] = useState<string | null>(null);
-  const [compareRequest, setCompareRequest] = useState<ClickHouseRequest | null>(null);
-  const [compareBase, setCompareBase] = useState<ClickHouseRequest | null>(null);
+  const [compareRequest, setCompareRequest] = useState<DisplayableRequest | null>(null);
+  const [compareBase, setCompareBase] = useState<DisplayableRequest | null>(null);
   const compareIdRef = useRef(compareId);
   // eslint-disable-next-line react-hooks/refs
   compareIdRef.current = compareId;
@@ -395,54 +380,22 @@ export default function DashboardPage() {
   // eslint-disable-next-line react-hooks/refs
   recentRequestsRef.current = recentRequests;
 
-  const handleCompareSelect = useCallback(
-    (id: string) => {
-      if (compareIdRef.current === id) {
-        setCompareId(null);
-        setCompareRequest(null);
-        setCompareBase(null);
-      } else {
-        setCompareId(id);
-        // Snapshot the currently selected request as the frozen left side
-        const base = displayRequestRef.current;
-        if (base) {
-          const baseId = "_id" in base ? base._id : base.id;
-          setCompareBase({
-            id: baseId,
-            slug: currentSlug ?? "",
-            method: base.method,
-            path: base.path,
-            headers: base.headers,
-            body: base.body,
-            queryParams: base.queryParams,
-            contentType: base.contentType,
-            ip: base.ip,
-            size: base.size,
-            receivedAt: base.receivedAt,
-          });
-        }
-        const fromRecent = recentRequestsRef.current.find((r) => r._id === id);
-        if (fromRecent) {
-          setCompareRequest({
-            id: fromRecent._id,
-            slug: currentSlug ?? "",
-            method: fromRecent.method,
-            path: fromRecent.path,
-            headers: fromRecent.headers,
-            body: fromRecent.body,
-            queryParams: fromRecent.queryParams,
-            contentType: fromRecent.contentType,
-            ip: fromRecent.ip,
-            size: fromRecent.size,
-            receivedAt: fromRecent.receivedAt,
-          });
-        } else {
-          setCompareRequest(clickHouseDetailMap.current.get(id) ?? null);
-        }
-      }
-    },
-    [currentSlug]
-  );
+  const handleCompareSelect = useCallback((id: string) => {
+    if (compareIdRef.current === id) {
+      setCompareId(null);
+      setCompareRequest(null);
+      setCompareBase(null);
+    } else {
+      setCompareId(id);
+      // Snapshot the currently selected request as the frozen left side
+      if (displayRequestRef.current) setCompareBase(displayRequestRef.current);
+      setCompareRequest(
+        recentRequestsRef.current.find((r) => r._id === id) ??
+          clickHouseDetailMap.current.get(id) ??
+          null
+      );
+    }
+  }, []);
 
   const exitCompare = useCallback(() => {
     setCompareId(null);
@@ -742,6 +695,21 @@ export default function DashboardPage() {
   // Moves on whenever the older pages start over (another endpoint, another
   // filter), so an answer asked for before that is dropped.
   const olderGenerationRef = useRef(0);
+  // Whether an older page was asked for, and so where the recent one ends matters.
+  const pagedOlderRef = useRef(false);
+  // Rows arrivals added to the older pages since "Load More" last did.
+  const arrivedOlderRef = useRef(0);
+  const resetOlder = useCallback(() => {
+    setOlderRequests([]);
+    olderContinuationRef.current = null;
+    olderGenerationRef.current++;
+    pagedOlderRef.current = false;
+    arrivedOlderRef.current = 0;
+    setOlderSearchedUntil(null);
+    setLoadingMore(false);
+    setHasMore(false);
+    setHasLoadedOlderPage(false);
+  }, []);
   const hasAccessToken = accessToken !== null;
   const accessTokenRef = useRef(accessToken);
   useEffect(() => {
@@ -770,10 +738,44 @@ export default function DashboardPage() {
   // what is not in it (lib/recent-requests.ts), so it is written with the
   // state, not after a render.
   const heldRecentRef = useRef<{ slug: string; requests: Request[] } | null>(null);
-  const applyRecentRequests = useCallback((slug: string, requests: Request[]) => {
-    heldRecentRef.current = { slug, requests };
-    setRecentRequests(requests);
+  const storeClickHouseResults = useCallback((results: ClickHouseRequest[]) => {
+    const map = clickHouseDetailMap.current;
+    for (const r of results) {
+      map.set(r.id, r);
+    }
+    // Evict oldest entries if map exceeds cap
+    if (map.size > 500) {
+      const excess = map.size - 500;
+      const iter = map.keys();
+      for (let i = 0; i < excess; i++) {
+        const key = iter.next().value;
+        if (key) map.delete(key);
+      }
+    }
   }, []);
+
+  const applyRecentRequests = useCallback(
+    (slug: string, requests: Request[]) => {
+      const held = heldRecentRef.current;
+      heldRecentRef.current = { slug, requests };
+      setRecentRequests(requests);
+      if (!pagedOlderRef.current || held?.slug !== slug) return;
+      // A page that is not full holds everything: the older rows were cleared.
+      if (requests.length < RECENT_REQUESTS_LIMIT) return resetOlder();
+      // The older pages start where this one ended when they were read: what
+      // arrivals push off it since belongs on top of them.
+      const pushedOff = requestsPushedOff(held.requests, requests, RECENT_REQUESTS_LIMIT);
+      if (pushedOff?.length === 0) return;
+      if (!pushedOff || arrivedOlderRef.current + pushedOff.length > OLDER_KEPT_MAX) {
+        return resetOlder();
+      }
+      arrivedOlderRef.current += pushedOff.length;
+      const moved = pushedOff.map((request) => ({ ...request, id: request._id, slug }));
+      storeClickHouseResults(moved);
+      setOlderRequests((prev) => mergeSearchResults(prev, moved));
+    },
+    [resetOlder, storeClickHouseResults]
+  );
   const recentReadsRef = useRef<ReturnType<typeof createReadQueue> | null>(null);
   // The endpoint whose first page was asked for before the page knew it.
   const readEarlyRef = useRef<string | null>(null);
@@ -843,22 +845,6 @@ export default function DashboardPage() {
     [accessToken, ownsCurrentEndpoint]
   );
 
-  const storeClickHouseResults = useCallback((results: ClickHouseRequest[]) => {
-    const map = clickHouseDetailMap.current;
-    for (const r of results) {
-      map.set(r.id, r);
-    }
-    // Evict oldest entries if map exceeds cap
-    if (map.size > 500) {
-      const excess = map.size - 500;
-      const iter = map.keys();
-      for (let i = 0; i < excess; i++) {
-        const key = iter.next().value;
-        if (key) map.delete(key);
-      }
-    }
-  }, []);
-
   useEffect(() => {
     if (!selectedId) {
       setSelectedClickHouseDetail(null);
@@ -877,15 +863,9 @@ export default function DashboardPage() {
     const filters = `${methodFilter}|${kindFilter}`;
     if (prevListFilters.current !== filters) {
       prevListFilters.current = filters;
-      setOlderRequests([]);
-      olderContinuationRef.current = null;
-      olderGenerationRef.current++;
-      setOlderSearchedUntil(null);
-      setLoadingMore(false);
-      setHasMore(false);
-      setHasLoadedOlderPage(false);
+      resetOlder();
     }
-  }, [methodFilter, kindFilter]);
+  }, [methodFilter, kindFilter, resetOlder]);
 
   const handleKindFilterChange = useCallback((kind: KindFilter) => {
     setKindFilter(kind);
@@ -898,6 +878,7 @@ export default function DashboardPage() {
     const token = accessTokenRef.current;
     if (!currentSlug || !token || loadingMore) return;
     setLoadingMore(true);
+    pagedOlderRef.current = true;
 
     const currentOldest = olderRequests.length > 0 ? olderRequests[olderRequests.length - 1] : null;
     const oldestRecentRequest =
@@ -912,7 +893,9 @@ export default function DashboardPage() {
     };
     if (methodFilter !== "ALL") params.method = methodFilter;
     if (kindFilter !== "all") params.kind = kindFilter;
-    if (toTimestamp != null) params.to = String(Math.floor(toTimestamp) - 1);
+    // Receive times are cut to the millisecond, so the oldest row's own is read
+    // again; rows already shown are recognised by their id.
+    if (toTimestamp != null) params.to = String(Math.floor(toTimestamp) + 1);
 
     // A page that stopped at the time budget (a method filter makes the list a
     // scan) goes on from its cursor, which also moves past an empty page.
@@ -928,6 +911,7 @@ export default function DashboardPage() {
       if (generation !== olderGenerationRef.current) return;
       storeClickHouseResults(page.requests);
       setOlderRequests((prev) => mergeSearchResults(prev, page.requests));
+      arrivedOlderRef.current = 0;
       olderContinuationRef.current =
         !page.complete && page.cursor
           ? { params: continuation?.params ?? params, cursor: page.cursor }
@@ -1228,7 +1212,7 @@ export default function DashboardPage() {
     const counted = countedRequestsRef.current;
     const cutoff =
       counted[0]?.endpointId === currentEndpointId ? retainedCountCutoff(counted) : undefined;
-    const params = buildRetainedCountParams(currentSlug, methodFilter, "", cutoff, kindFilter);
+    const params = buildRetainedCountParams(currentSlug, methodFilter, cutoff, kindFilter);
 
     const token = accessTokenRef.current;
     if (!token) return;
@@ -1347,23 +1331,7 @@ export default function DashboardPage() {
 
   const allItems = useMemo((): AnyRequestSummary[] => {
     if (debouncedSearch) {
-      return searchResults.map((r): ClickHouseSummary => ({
-        id: r.id,
-        method: r.method,
-        path: r.path,
-        contentType: r.contentType,
-        size: r.size,
-        receivedAt: r.receivedAt,
-        signatureVerified: r.signatureVerified,
-        signatureError: r.signatureError,
-        signingProvider: r.signingProvider,
-        responseStatus: r.responseStatus,
-        responseRule: r.responseRule,
-        detectedProvider: r.detectedProvider,
-        detectedEvent: r.detectedEvent,
-        kind: r.kind,
-        email: toEmailSummary(r.email ?? null),
-      }));
+      return searchResults.map(toSummary);
     }
 
     const recentSummaries: AnyRequestSummary[] = recentRequests
@@ -1389,25 +1357,15 @@ export default function DashboardPage() {
 
     const oldestRecent =
       recentRequests.length > 0 ? recentRequests[recentRequests.length - 1].receivedAt : -Infinity;
+    const recentIds = new Set(recentRequests.map((request) => request._id));
     const olderSummaries: ClickHouseSummary[] = olderRequests
-      .filter((r) => r.receivedAt < oldestRecent)
-      .map((r) => ({
-        id: r.id,
-        method: r.method,
-        path: r.path,
-        contentType: r.contentType,
-        size: r.size,
-        receivedAt: r.receivedAt,
-        signatureVerified: r.signatureVerified,
-        signatureError: r.signatureError,
-        signingProvider: r.signingProvider,
-        responseStatus: r.responseStatus,
-        responseRule: r.responseRule,
-        detectedProvider: r.detectedProvider,
-        detectedEvent: r.detectedEvent,
-        kind: r.kind,
-        email: toEmailSummary(r.email ?? null),
-      }));
+      .filter(
+        (r) =>
+          r.receivedAt <= oldestRecent &&
+          !recentIds.has(r.id) &&
+          (methodFilter === "ALL" || r.method === methodFilter)
+      )
+      .map(toSummary);
 
     return [...recentSummaries, ...olderSummaries];
   }, [recentRequests, olderRequests, searchResults, debouncedSearch, methodFilter]);
@@ -1593,23 +1551,25 @@ export default function DashboardPage() {
     setKindFilter(defaultKind);
     setSearchInput("");
     setDebouncedSearch("");
-    setOlderRequests([]);
-    olderContinuationRef.current = null;
-    olderGenerationRef.current++;
-    setOlderSearchedUntil(null);
+    resetOlder();
+    exitCompare();
     setSearchResults([]);
     applySearchProgress(SEARCH_NOT_STARTED);
     setSearchingOlder(false);
     setSearchOlderError(null);
-    setHasMore(false);
-    setHasLoadedOlderPage(false);
     setRetainedTotalCount(null);
     setRetainedCountExact(true);
-    setLoadingMore(false);
     setSearchLoading(false);
     setSearchError(null);
     clickHouseDetailMap.current.clear();
-  }, [currentEndpointId, defaultKind, cancelRequestWrite, applySearchProgress]);
+  }, [
+    currentEndpointId,
+    defaultKind,
+    cancelRequestWrite,
+    applySearchProgress,
+    resetOlder,
+    exitCompare,
+  ]);
 
   const handleSelect = useCallback(
     (id: string) => {
@@ -1751,9 +1711,13 @@ export default function DashboardPage() {
 
   // Keyboard shortcuts: use refs for frequently-changing values so the
   // listener doesn't re-register on every state change (rerender-dependencies).
-  const displayedItemsRef = useRef(displayedItems);
+  const listedIds = useMemo(
+    () => orderRows(displayedItems, sortNewest, pinnedIds).ids,
+    [displayedItems, sortNewest, pinnedIds]
+  );
+  const listedIdsRef = useRef(listedIds);
   // eslint-disable-next-line react-hooks/refs
-  displayedItemsRef.current = displayedItems;
+  listedIdsRef.current = listedIds;
   const selectedIdRef = useRef(selectedId);
   // eslint-disable-next-line react-hooks/refs
   selectedIdRef.current = selectedId;
@@ -1773,10 +1737,7 @@ export default function DashboardPage() {
     prevSelectionFilters.current = filters;
     const id = selectedIdRef.current;
     if (!id) return;
-    const visible = displayedItemsRef.current.some(
-      (item) => ("_id" in item ? item._id : item.id) === id
-    );
-    if (!visible) setSelectedId(null);
+    if (!listedIdsRef.current.includes(id)) setSelectedId(null);
   }, [methodFilter, kindFilter]);
 
   // Requests or Settings, from ?view=settings (a held way out stays
@@ -1946,10 +1907,14 @@ export default function DashboardPage() {
 
   // A request the URL names that the list has not loaded (older than a page)
   // is fetched on its own; one that is gone, or another endpoint's, is dropped.
+  // So is one from Load More or a search that had a query: those rows lack it as sent.
   const requestsReady = !!currentSlug && requestsLoadedFor === currentSlug;
   useEffect(() => {
     if (!selectedId || !accessToken || !currentEndpointId || !requestsReady || holding) return;
-    if (selectedRecentRequest || clickHouseDetailMap.current.has(selectedId)) return;
+    const held = clickHouseDetailMap.current.get(selectedId);
+    const complete =
+      held && (held.queryRaw !== undefined || Object.keys(held.queryParams).length === 0);
+    if (selectedRecentRequest || complete) return;
     if (lookedUpRequestRef.current === selectedId) return;
     lookedUpRequestRef.current = selectedId;
     const id = selectedId;
@@ -1962,6 +1927,7 @@ export default function DashboardPage() {
           setSelectedClickHouseDetail(detail);
           return;
         }
+        if (held) return;
         setSelectedId(null);
         // On a phone the list shows, not the detail of the newest request
         // that gets selected in its place.
@@ -2040,9 +2006,8 @@ export default function DashboardPage() {
         case "j":
         case "k": {
           e.preventDefault();
-          const items = displayedItemsRef.current;
-          if (items.length === 0) break;
-          const ids = items.map((item) => ("_id" in item ? item._id : item.id));
+          const ids = listedIdsRef.current;
+          if (ids.length === 0) break;
           const currentIndex = selectedIdRef.current ? ids.indexOf(selectedIdRef.current) : -1;
           const nextIndex =
             e.key === "j"
@@ -2162,6 +2127,75 @@ export default function DashboardPage() {
   });
 
   const pageTitle = `${currentEndpoint.name || currentEndpoint.slug}${endpointTab === "settings" ? " settings" : ""} | ${site.name}`;
+
+  // The list and the open request, which the two-pane and the one-pane layout both show.
+  const listProps = {
+    requests: displayedItems,
+    selectedId,
+    onSelect: handleSelect,
+    liveMode,
+    onToggleLiveMode: handleToggleLiveMode,
+    sortNewest,
+    onToggleSort: handleToggleSort,
+    newCount,
+    onJumpToNew: handleJumpToNew,
+    totalCount: listCount,
+    totalCountLowerBound: listCountLowerBound,
+    searchOlder,
+    onRetrySearch: retrySearch,
+    loadMoreSearchedUntil: olderSearchedUntil,
+    methodFilter,
+    onMethodFilterChange: setMethodFilter,
+    searchQuery: searchInput,
+    onSearchQueryChange: setSearchInput,
+    onLoadMore: handleLoadMore,
+    hasMore: showHasMore,
+    loadingMore,
+    searchLoading,
+    searchError,
+    pinnedIds,
+    onTogglePin: handleTogglePin,
+    noteIds,
+    kindFilter,
+    onKindFilterChange: currentEndpoint.emailAddress ? handleKindFilterChange : undefined,
+    emailAddress: currentEndpoint.emailAddress,
+    parsedById,
+    queryById,
+    layoutsActive,
+    parseNow: parseClock,
+    parseSince,
+  } satisfies React.ComponentProps<typeof RequestList>;
+  const detail =
+    displayRequest?.kind === "email" ? (
+      <EmailDetail
+        key={"id" in displayRequest ? displayRequest.id : displayRequest._id}
+        request={displayRequest}
+        showExtracts={currentEndpoint.showEmailExtracts !== false}
+        endpoint={currentEndpoint}
+        canManageForwarding={currentEndpoint.forwardUrl !== undefined}
+        onOpenForwarding={handleOpenForwarding}
+        onOpenLayouts={currentEndpoint.forwardUrl !== undefined ? handleOpenLayouts : undefined}
+        note={currentNote}
+        onNoteChange={handleNoteChange}
+        initialTab={activeTab === "deliveries" ? "deliveries" : undefined}
+        onParsed={handleParsed}
+        parseSince={parseSince}
+      />
+    ) : displayRequest ? (
+      <RequestDetail
+        request={displayRequest}
+        activeTab={activeTab}
+        tabWrites={tabWrites}
+        onTabChange={setActiveTab}
+        note={currentNote}
+        onNoteChange={handleNoteChange}
+        onOpenSettings={handleOpenSettings}
+        endpointSlug={currentEndpoint.slug}
+        deliveries={deliveriesProps}
+        schemaCandidates={recentRequests}
+        share={shareProps}
+      />
+    ) : null;
 
   return (
     <ErrorBoundary resetKey={currentEndpoint.id}>
@@ -2298,47 +2332,12 @@ export default function DashboardPage() {
                   style={{ width: paneWidth, maxWidth: `${PANE_MAX_SHARE * 100}%` }}
                 >
                   <RequestList
-                    requests={displayedItems}
-                    selectedId={selectedId}
-                    onSelect={handleSelect}
-                    liveMode={liveMode}
-                    onToggleLiveMode={handleToggleLiveMode}
-                    sortNewest={sortNewest}
-                    onToggleSort={handleToggleSort}
-                    newCount={newCount}
-                    onJumpToNew={handleJumpToNew}
-                    totalCount={listCount}
-                    totalCountLowerBound={listCountLowerBound}
-                    searchOlder={searchOlder}
-                    onRetrySearch={retrySearch}
-                    loadMoreSearchedUntil={olderSearchedUntil}
-                    methodFilter={methodFilter}
-                    onMethodFilterChange={setMethodFilter}
-                    searchQuery={searchInput}
-                    onSearchQueryChange={setSearchInput}
-                    onLoadMore={handleLoadMore}
-                    hasMore={showHasMore}
-                    loadingMore={loadingMore}
-                    searchLoading={searchLoading}
-                    searchError={searchError}
+                    {...listProps}
                     searchInputRef={desktopSearchInputRef}
-                    pinnedIds={pinnedIds}
-                    onTogglePin={handleTogglePin}
-                    noteIds={noteIds}
                     compareId={compareId}
                     onCompareSelect={handleCompareSelect}
                     viewMode={viewMode}
                     onViewModeChange={setViewMode}
-                    kindFilter={kindFilter}
-                    onKindFilterChange={
-                      currentEndpoint.emailAddress ? handleKindFilterChange : undefined
-                    }
-                    emailAddress={currentEndpoint.emailAddress}
-                    parsedById={parsedById}
-                    queryById={queryById}
-                    layoutsActive={layoutsActive}
-                    parseNow={parseClock}
-                    parseSince={parseSince}
                     timelineSlot={
                       <RequestTimeline
                         requests={displayedItems}
@@ -2383,39 +2382,8 @@ export default function DashboardPage() {
                       searchOrder={searchOrder}
                       onClear={() => setSearchInput("")}
                     />
-                  ) : displayRequest?.kind === "email" ? (
-                    <EmailDetail
-                      key={selectedId ?? undefined}
-                      request={displayRequest}
-                      showExtracts={currentEndpoint.showEmailExtracts !== false}
-                      endpoint={currentEndpoint}
-                      canManageForwarding={currentEndpoint.forwardUrl !== undefined}
-                      onOpenForwarding={handleOpenForwarding}
-                      onOpenLayouts={
-                        currentEndpoint.forwardUrl !== undefined ? handleOpenLayouts : undefined
-                      }
-                      note={currentNote}
-                      onNoteChange={handleNoteChange}
-                      initialTab={activeTab === "deliveries" ? "deliveries" : undefined}
-                      onParsed={handleParsed}
-                      parseSince={parseSince}
-                    />
-                  ) : displayRequest ? (
-                    <RequestDetail
-                      request={displayRequest}
-                      activeTab={activeTab}
-                      tabWrites={tabWrites}
-                      onTabChange={setActiveTab}
-                      note={currentNote}
-                      onNoteChange={handleNoteChange}
-                      onOpenSettings={handleOpenSettings}
-                      endpointSlug={currentEndpoint.slug}
-                      deliveries={deliveriesProps}
-                      schemaCandidates={recentRequests}
-                      share={shareProps}
-                    />
                   ) : (
-                    <RequestDetailEmpty slug={currentEndpoint.slug} />
+                    (detail ?? <RequestDetailEmpty slug={currentEndpoint.slug} />)
                   )}
                 </ErrorBoundary>
               </div>
@@ -2434,82 +2402,11 @@ export default function DashboardPage() {
                     &larr; Back to list
                   </button>
                   <div className="flex-1 overflow-hidden">
-                    <ErrorBoundary resetKey={selectedId ?? undefined}>
-                      {displayRequest.kind === "email" ? (
-                        <EmailDetail
-                          key={selectedId ?? undefined}
-                          request={displayRequest}
-                          showExtracts={currentEndpoint.showEmailExtracts !== false}
-                          endpoint={currentEndpoint}
-                          canManageForwarding={currentEndpoint.forwardUrl !== undefined}
-                          onOpenForwarding={handleOpenForwarding}
-                          onOpenLayouts={
-                            currentEndpoint.forwardUrl !== undefined ? handleOpenLayouts : undefined
-                          }
-                          note={currentNote}
-                          onNoteChange={handleNoteChange}
-                          initialTab={activeTab === "deliveries" ? "deliveries" : undefined}
-                          onParsed={handleParsed}
-                          parseSince={parseSince}
-                        />
-                      ) : (
-                        <RequestDetail
-                          request={displayRequest}
-                          activeTab={activeTab}
-                          tabWrites={tabWrites}
-                          onTabChange={setActiveTab}
-                          note={currentNote}
-                          onNoteChange={handleNoteChange}
-                          onOpenSettings={handleOpenSettings}
-                          endpointSlug={currentEndpoint.slug}
-                          deliveries={deliveriesProps}
-                          schemaCandidates={recentRequests}
-                          share={shareProps}
-                        />
-                      )}
-                    </ErrorBoundary>
+                    <ErrorBoundary resetKey={selectedId ?? undefined}>{detail}</ErrorBoundary>
                   </div>
                 </div>
               ) : (
-                <RequestList
-                  requests={displayedItems}
-                  selectedId={selectedId}
-                  onSelect={handleSelect}
-                  liveMode={liveMode}
-                  onToggleLiveMode={handleToggleLiveMode}
-                  sortNewest={sortNewest}
-                  onToggleSort={handleToggleSort}
-                  newCount={newCount}
-                  onJumpToNew={handleJumpToNew}
-                  totalCount={listCount}
-                  totalCountLowerBound={listCountLowerBound}
-                  searchOlder={searchOlder}
-                  onRetrySearch={retrySearch}
-                  loadMoreSearchedUntil={olderSearchedUntil}
-                  methodFilter={methodFilter}
-                  onMethodFilterChange={setMethodFilter}
-                  searchQuery={searchInput}
-                  onSearchQueryChange={setSearchInput}
-                  onLoadMore={handleLoadMore}
-                  hasMore={showHasMore}
-                  loadingMore={loadingMore}
-                  searchLoading={searchLoading}
-                  searchError={searchError}
-                  searchInputRef={mobileSearchInputRef}
-                  pinnedIds={pinnedIds}
-                  onTogglePin={handleTogglePin}
-                  noteIds={noteIds}
-                  kindFilter={kindFilter}
-                  onKindFilterChange={
-                    currentEndpoint.emailAddress ? handleKindFilterChange : undefined
-                  }
-                  emailAddress={currentEndpoint.emailAddress}
-                  parsedById={parsedById}
-                  queryById={queryById}
-                  layoutsActive={layoutsActive}
-                  parseNow={parseClock}
-                  parseSince={parseSince}
-                />
+                <RequestList {...listProps} searchInputRef={mobileSearchInputRef} />
               )}
             </div>
           )}
@@ -2530,6 +2427,27 @@ export default function DashboardPage() {
       )}
     </ErrorBoundary>
   );
+}
+
+/** What the list shows of an older or searched request. */
+function toSummary(r: ClickHouseRequest): ClickHouseSummary {
+  return {
+    id: r.id,
+    method: r.method,
+    path: r.path,
+    contentType: r.contentType,
+    size: r.size,
+    receivedAt: r.receivedAt,
+    signatureVerified: r.signatureVerified,
+    signatureError: r.signatureError,
+    signingProvider: r.signingProvider,
+    responseStatus: r.responseStatus,
+    responseRule: r.responseRule,
+    detectedProvider: r.detectedProvider,
+    detectedEvent: r.detectedEvent,
+    kind: r.kind,
+    email: toEmailSummary(r.email ?? null),
+  };
 }
 
 function ExportDropdown({

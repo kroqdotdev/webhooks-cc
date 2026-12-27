@@ -7,7 +7,7 @@
 //! call from the rules the previous capture of the same slug returned, kept
 //! here, and passed to the insert; a slug with nothing kept is predicted to
 //! get the plain 200, which is what an endpoint without rules or a mock
-//! gets. After the call the fresh rules decide the response as before, and
+//! gets. After the call the fresh rules decide the response, and
 //! the row is corrected with an UPDATE only when what was sent differs from
 //! the prediction (a cold cache for an endpoint with rules or a mock, edited
 //! rules, a response that could not be built). Rules are pure functions of

@@ -1,4 +1,5 @@
 import type { User } from "@supabase/supabase-js";
+import { accountActive } from "@/lib/account-status";
 import { extractBearerToken } from "@/lib/api-auth";
 import {
   authLookupFailed,
@@ -29,9 +30,12 @@ export async function POST(request: Request) {
 
   let user: User | null;
   try {
-    const { data, error } = await withinLookupTime(() => createAdminClient().auth.getUser(token));
-    if (sessionLookupFailed(error)) throw error;
-    user = error ? null : data.user;
+    user = await withinLookupTime(async () => {
+      const { data, error } = await createAdminClient().auth.getUser(token);
+      if (sessionLookupFailed(error)) throw error;
+      if (error || !data.user) return null;
+      return (await accountActive(data.user.id)) ? data.user : null;
+    });
   } catch (lookupError) {
     authLookupFailed("[mfa] checking the session of a recovery failed", lookupError);
     return authUnavailableResponse();

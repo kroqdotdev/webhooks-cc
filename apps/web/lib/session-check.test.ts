@@ -9,8 +9,7 @@ import {
 } from "./session-check";
 
 function auth(error: { code?: string } | null = null) {
-  let release: () => void = () => {};
-  const gate = new Promise<void>((resolve) => (release = resolve));
+  const { promise: gate, resolve: release } = Promise.withResolvers<void>();
   const fake = {
     getUser: vi.fn(async () => {
       await gate;

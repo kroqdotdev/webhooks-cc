@@ -57,9 +57,7 @@ impl InboundDomains {
     async fn fresh(&self) -> Option<Arc<HashSet<String>>> {
         let current = self.current.read().await;
         match current.as_ref() {
-            Some((at, set)) if at.elapsed() < self.max_age || *at > Instant::now() => {
-                Some(set.clone())
-            }
+            Some((at, set)) if at.elapsed() < self.max_age => Some(set.clone()),
             _ => None,
         }
     }
@@ -113,11 +111,27 @@ impl InboundDomains {
 mod tests {
     use super::*;
 
+    fn unreachable_pool() -> PgPool {
+        sqlx::postgres::PgPoolOptions::new()
+            .acquire_timeout(Duration::from_millis(300))
+            .connect_lazy("postgres://nobody@127.0.0.1:1/none")
+            .unwrap()
+    }
+
+    /// Lists `inbound.acme.example`, read longer ago than it may be used for.
+    fn stale() -> InboundDomains {
+        InboundDomains {
+            current: RwLock::new(Some((
+                Instant::now() - Duration::from_secs(120),
+                Arc::new(HashSet::from(["inbound.acme.example".to_string()])),
+            ))),
+            ..InboundDomains::new(Duration::from_secs(60))
+        }
+    }
+
     #[tokio::test]
     async fn answers_from_a_fixed_set_without_the_database() {
-        let pool = sqlx::postgres::PgPoolOptions::new()
-            .connect_lazy("postgres://nobody@127.0.0.1:1/none")
-            .unwrap();
+        let pool = unreachable_pool();
         let domains = InboundDomains::fixed(&["inbound.acme.example"]);
         assert_eq!(
             domains.contains(&pool, "inbound.acme.example").await,
@@ -128,19 +142,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_stale_set_only_vouches_for_the_domains_it_lists() {
-        let pool = sqlx::postgres::PgPoolOptions::new()
-            .acquire_timeout(Duration::from_millis(200))
-            .connect_lazy("postgres://nobody@127.0.0.1:1/none")
-            .unwrap();
-        let set: HashSet<String> = ["inbound.acme.example".to_string()].into_iter().collect();
-        let domains = InboundDomains {
-            max_age: Duration::from_secs(60),
-            current: RwLock::new(Some((
-                Instant::now() - Duration::from_secs(120),
-                Arc::new(set),
-            ))),
-            reading: Mutex::new(None),
-        };
+        let pool = unreachable_pool();
+        let domains = stale();
         // The read fails: a listed domain still receives mail, one verified
         // since the last read is retried later, never refused for good.
         assert_eq!(
@@ -152,19 +155,8 @@ mod tests {
 
     #[tokio::test]
     async fn callers_after_a_failed_read_do_not_wait_for_another() {
-        let pool = sqlx::postgres::PgPoolOptions::new()
-            .acquire_timeout(Duration::from_millis(300))
-            .connect_lazy("postgres://nobody@127.0.0.1:1/none")
-            .unwrap();
-        let set: HashSet<String> = ["inbound.acme.example".to_string()].into_iter().collect();
-        let domains = InboundDomains {
-            max_age: Duration::from_secs(60),
-            current: RwLock::new(Some((
-                Instant::now() - Duration::from_secs(120),
-                Arc::new(set),
-            ))),
-            reading: Mutex::new(None),
-        };
+        let pool = unreachable_pool();
+        let domains = stale();
         assert_eq!(domains.contains(&pool, "new.acme.example").await, None);
         // Within the next second the old set answers at once.
         let started = Instant::now();
@@ -178,10 +170,7 @@ mod tests {
 
     #[tokio::test]
     async fn does_not_know_when_it_was_never_read() {
-        let pool = sqlx::postgres::PgPoolOptions::new()
-            .acquire_timeout(Duration::from_millis(200))
-            .connect_lazy("postgres://nobody@127.0.0.1:1/none")
-            .unwrap();
+        let pool = unreachable_pool();
         assert_eq!(
             InboundDomains::new(Duration::from_secs(60))
                 .contains(&pool, "example.com")

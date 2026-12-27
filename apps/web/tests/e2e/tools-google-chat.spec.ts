@@ -1,4 +1,5 @@
-import { test, expect, type Page, type Request, type Route } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
+import { CORS, expectNothingLeaked, stub, watchRequests } from "./helpers/tools";
 
 /**
  * The Google Chat webhook tester. chat.googleapis.com is always stubbed: no
@@ -14,55 +15,13 @@ const TOKEN = "fakeE2eTokenXyZ-0123%3D";
 const WEBHOOK_URL = `https://chat.googleapis.com/v1/spaces/${SPACE}/messages?key=${KEY}&token=${TOKEN}`;
 const SECRETS = ["fakeE2eTokenXyZ"];
 
-const CORS = { "access-control-allow-origin": "*" };
+const GOOGLE_CHAT = "https://chat.googleapis.com/**";
 
 // The backstop: any Google Chat request no test stubbed is aborted, so a test
 // written later cannot post for real. A page's own routes come first.
 test.beforeEach(async ({ context }) => {
   await context.route(/^https:\/\/chat\.googleapis\.com\//, (route) => route.abort());
 });
-
-function watchRequests(page: Page): Request[] {
-  const requests: Request[] = [];
-  page.on("request", (request) => requests.push(request));
-  return requests;
-}
-
-/** Nothing typed into the tool may reach anywhere but Google: no other request carries the token. */
-function expectNothingLeaked(requests: Request[]) {
-  for (const request of requests) {
-    const url = request.url();
-    if (url.startsWith("https://chat.googleapis.com/")) continue;
-    const sent = `${url}\n${request.postData() ?? ""}`;
-    for (const secret of SECRETS) {
-      expect(sent, `${request.method()} ${url}`).not.toContain(secret);
-    }
-  }
-}
-
-async function stub(
-  page: Page,
-  answer: (route: Route, request: Request) => Promise<void>
-): Promise<Request[]> {
-  const seen: Request[] = [];
-  await page.route("https://chat.googleapis.com/**", async (route) => {
-    const request = route.request();
-    if (request.method() === "OPTIONS") {
-      await route.fulfill({
-        status: 200,
-        headers: {
-          ...CORS,
-          "access-control-allow-methods": "POST",
-          "access-control-allow-headers": "content-type",
-        },
-      });
-      return;
-    }
-    seen.push(request);
-    await answer(route, request);
-  });
-  return seen;
-}
 
 /** The tool's verdict; scoped, since the dev server's build indicator is a status too. */
 function verdictOf(page: Page) {
@@ -83,7 +42,7 @@ test.describe("Google Chat webhook tester", () => {
     page,
   }) => {
     const requests = watchRequests(page);
-    const sent = await stub(page, (route) =>
+    const sent = await stub(page, GOOGLE_CHAT, (route) =>
       route.fulfill({
         status: 200,
         contentType: "application/json; charset=UTF-8",
@@ -161,11 +120,11 @@ test.describe("Google Chat webhook tester", () => {
     await expect(curl).toContainText("Content-Type: application/json; charset=UTF-8");
 
     expect(new URL(page.url()).search).toBe("");
-    expectNothingLeaked(requests);
+    expectNothingLeaked(requests, SECRETS, "https://chat.googleapis.com");
   });
 
   test("replies in a thread with a key and the reply option", async ({ page }) => {
-    const sent = await stub(page, (route) =>
+    const sent = await stub(page, GOOGLE_CHAT, (route) =>
       route.fulfill({ status: 200, contentType: "application/json", headers: CORS, body: CREATED })
     );
     await page.goto("/tools/google-chat-webhook-tester");
@@ -210,7 +169,7 @@ test.describe("Google Chat webhook tester", () => {
         "Permission denied to perform the requested action on the specified resource, or the resource doesn't exist."
       ),
     };
-    await stub(page, (route) =>
+    await stub(page, GOOGLE_CHAT, (route) =>
       route.fulfill({
         status: answer.status,
         contentType: "application/json; charset=UTF-8",
@@ -255,7 +214,7 @@ test.describe("Google Chat webhook tester", () => {
   test("refuses anything that is not a Google Chat webhook URL before sending", async ({
     page,
   }) => {
-    const sent = await stub(page, (route) => route.abort());
+    const sent = await stub(page, GOOGLE_CHAT, (route) => route.abort());
     await page.goto("/tools/google-chat-webhook-tester");
     const url = page.getByRole("textbox", { name: "Webhook URL" });
     const send = page.getByRole("button", { name: "Send message" });
@@ -271,7 +230,7 @@ test.describe("Google Chat webhook tester", () => {
   });
 
   test("says so when no answer comes back", async ({ page }) => {
-    await stub(page, (route) => route.abort());
+    await stub(page, GOOGLE_CHAT, (route) => route.abort());
     await page.goto("/tools/google-chat-webhook-tester");
     await page.getByRole("textbox", { name: "Webhook URL" }).fill(WEBHOOK_URL);
     await page.getByRole("button", { name: "Send message" }).click();

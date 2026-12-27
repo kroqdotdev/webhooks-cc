@@ -3,21 +3,12 @@
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
-import { RequireAuth } from "@/components/auth/require-auth";
 import { useSite } from "@/components/providers/site-provider";
 import { NewEndpointForm, newEndpointDescription } from "@/components/dashboard/new-endpoint-form";
 import { Card } from "@/components/ui/card";
 
-export default function NewEndpointPage() {
-  return (
-    <RequireAuth>
-      <NewEndpoint />
-    </RequireAuth>
-  );
-}
-
 /** The New endpoint dialog's form on a page of its own, for links that open it directly. */
-function NewEndpoint() {
+export default function NewEndpointPage() {
   const router = useRouter();
   const mailFirst = useSite().key === "mailhooks";
 

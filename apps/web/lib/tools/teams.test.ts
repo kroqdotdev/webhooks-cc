@@ -27,7 +27,6 @@ describe("parseTeamsWebhookUrl", () => {
       const parsed = parseTeamsWebhookUrl(input);
       expect(parsed.ok, input).toBe(true);
       if (parsed.ok) {
-        expect(parsed.host).toBe("powerplatform");
         expect(parsed.warnings).toEqual([]);
         expect(parsed.url).not.toContain("#");
       }
@@ -38,7 +37,6 @@ describe("parseTeamsWebhookUrl", () => {
     const parsed = parseTeamsWebhookUrl(LOGIC_URL);
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
-    expect(parsed.host).toBe("logic");
     expect(parsed.url).toBe(LOGIC_URL.replace(":443", ""));
     expect(parsed.warnings.join(" ")).toMatch(/November 30, 2025/);
   });

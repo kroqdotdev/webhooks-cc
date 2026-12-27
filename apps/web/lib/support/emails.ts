@@ -1,5 +1,6 @@
 import type { EmailMessage } from "@/lib/email/mailer";
 import { categoryLabel } from "./shared";
+import { escapeHtml } from "@/lib/escape-html";
 
 /**
  * The emails tickets send. Pure, so they are unit-tested; the sender
@@ -11,15 +12,6 @@ import { categoryLabel } from "./shared";
  */
 
 const AUTOMATIC = { "Auto-Submitted": "auto-generated", "X-Auto-Response-Suppress": "All" };
-
-export function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
 
 function paragraphsHtml(text: string): string {
   return text

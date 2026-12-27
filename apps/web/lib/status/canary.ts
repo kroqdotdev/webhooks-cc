@@ -1,3 +1,4 @@
+import { startLoop } from "@/lib/background-loop";
 import { randomBytes } from "node:crypto";
 import nodemailer from "nodemailer";
 import { publicEnv, serverEnv } from "@/lib/env";
@@ -210,14 +211,11 @@ function mailLeg(
   };
 }
 
-const globalForCanary = globalThis as unknown as { __statusCanary?: NodeJS.Timeout };
-
 /**
  * Starts the canary when STATUS_CANARY_SLUG names an endpoint and at least
  * one leg has a heartbeat URL. The email leg also needs STATUS_CANARY_SMTP.
  */
 export function startStatusCanary(): void {
-  if (globalForCanary.__statusCanary) return;
   const env = serverEnv();
   const slug = env.STATUS_CANARY_SLUG;
   if (!slug) return;
@@ -235,20 +233,11 @@ export function startStatusCanary(): void {
   }
   if (legs.length === 0) return;
 
-  let running = false;
-  const run = async () => {
-    if (running) return;
-    running = true;
-    try {
-      const outcomes = await Promise.all(legs.map((leg) => runLeg(leg)));
-      // A miss may mean the endpoint was made again under the same slug:
-      // look its id up afresh next time.
-      if (outcomes.some((outcome) => outcome !== "ok")) cachedId = undefined;
-    } finally {
-      running = false;
-    }
+  const pass = async () => {
+    const outcomes = await Promise.all(legs.map((leg) => runLeg(leg)));
+    // A miss may mean the endpoint was made again under the same slug:
+    // look its id up afresh next time.
+    if (outcomes.some((outcome) => outcome !== "ok")) cachedId = undefined;
   };
-  globalForCanary.__statusCanary = setInterval(() => void run(), EVERY_MS);
-  globalForCanary.__statusCanary.unref();
-  setTimeout(() => void run(), FIRST_AFTER_MS).unref();
+  startLoop("status-canary", EVERY_MS, pass, { firstAfterMs: FIRST_AFTER_MS });
 }

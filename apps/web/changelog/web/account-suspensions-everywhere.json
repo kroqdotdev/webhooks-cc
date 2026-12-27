@@ -1,0 +1,6 @@
+{
+  "title": "Consistent handling of account suspensions",
+  "items": [
+    "When we suspend an account, the suspension applies the same way across webhooks.cc, the account carries on as before once it is lifted, and nothing changes for other accounts"
+  ]
+}

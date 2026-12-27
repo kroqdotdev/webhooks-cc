@@ -2,17 +2,6 @@ import { describe, expect, it, vi } from "vitest";
 import type { DashboardEndpointsResponse } from "./dashboard-api";
 import { createEndpointsLoader, type DashboardEndpointsState } from "./dashboard-endpoints-loader";
 
-/** A promise the test settles by hand. */
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
-
 function list(...slugs: string[]): DashboardEndpointsResponse {
   return {
     owned: slugs.map((slug) => ({ id: slug, slug, name: slug })),
@@ -23,15 +12,15 @@ function list(...slugs: string[]): DashboardEndpointsResponse {
 /** A loader whose claim and list answers the test hands out one at a time. */
 function harness() {
   let state: DashboardEndpointsState | null = null;
-  const claims: ReturnType<typeof deferred<void>>[] = [];
-  const fetches: ReturnType<typeof deferred<DashboardEndpointsResponse>>[] = [];
+  const claims: PromiseWithResolvers<void>[] = [];
+  const fetches: PromiseWithResolvers<DashboardEndpointsResponse>[] = [];
   const claim = vi.fn(() => {
-    const d = deferred<void>();
+    const d = Promise.withResolvers<void>();
     claims.push(d);
     return d.promise;
   });
   const fetchList = vi.fn(() => {
-    const d = deferred<DashboardEndpointsResponse>();
+    const d = Promise.withResolvers<DashboardEndpointsResponse>();
     fetches.push(d);
     return d.promise;
   });

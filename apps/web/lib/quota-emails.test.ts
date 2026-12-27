@@ -22,14 +22,18 @@ const claimed = [
   {
     id: "u1",
     email: "a@example.com",
+    plan: "free",
     request_limit: 50,
+    block_requests: 0,
     period_end: "2026-09-29T18:00:00Z",
     team_billed_endpoints: 0,
   },
   {
     id: "u2",
     email: "b@example.com",
+    plan: "free",
     request_limit: 50,
+    block_requests: 0,
     period_end: "2026-09-29T19:00:00Z",
     team_billed_endpoints: 1,
   },
@@ -56,6 +60,9 @@ describe("sendQuotaExhaustedEmails", () => {
     await expect(sendQuotaExhaustedEmails()).resolves.toEqual({ sent: 2, failed: 0 });
     expect(rpc).toHaveBeenCalledWith("claim_quota_exhausted_users", { p_limit: 50 });
     expect(sendEmail.mock.calls.map(([m]) => m.to)).toEqual(["a@example.com", "b@example.com"]);
+    expect(sendEmail.mock.calls[0][0].text).toContain(
+      "all 50 requests in your current free period"
+    );
     expect(rpc).toHaveBeenCalledWith("mark_quota_email_sent", { p_user_id: "u1" });
     expect(rpc).toHaveBeenCalledWith("mark_quota_email_sent", { p_user_id: "u2" });
     expect(update).not.toHaveBeenCalled();
@@ -207,20 +214,6 @@ describe("sendQuotaExhaustedEmails", () => {
 
     await sendQuotaExhaustedEmails();
     expect(sendEmail.mock.calls[0][0].text).not.toContain("Extra requests");
-  });
-
-  it("treats rows without a plan as free, as the function before 00077 returns them", async () => {
-    rpc.mockImplementation(async (fn: string) =>
-      fn === "claim_quota_exhausted_users"
-        ? { data: [claimed[0]], error: null }
-        : { data: [], error: null }
-    );
-    sendEmail.mockResolvedValue(undefined);
-
-    await sendQuotaExhaustedEmails();
-    const [message] = sendEmail.mock.calls[0];
-    expect(message.text).toContain("all 50 requests in your current free period");
-    expect(message.text).toContain("Upgrade to Pro");
   });
 
   it("passes overage that is already on through to the copy", async () => {

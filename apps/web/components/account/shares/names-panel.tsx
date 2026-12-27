@@ -166,6 +166,7 @@ export function NamesPanel({
                 </p>
                 <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
                   {entry.url && <span className="font-mono">{entry.url}</span>}
+                  {entry.domain && <span className="font-mono">https://{entry.domain}</span>}
                   {entry.team && <span>Team {entry.team.name}</span>}
                   {!entry.mine && entry.reservedBy && <span>Kept by {entry.reservedBy.email}</span>}
                   <span>Since {shortDate(entry.createdAt)}</span>
@@ -215,6 +216,7 @@ export function NamesPanel({
                       aria-label={`Set a password on ${entry.name}`}
                       onClick={() => {
                         setPassword("");
+                        setMessage(null);
                         setPasswordFor(entry);
                       }}
                     >
@@ -310,7 +312,7 @@ export function NamesPanel({
           <AlertDialogFooter>
             <AlertDialogCancel>Keep it</AlertDialogCancel>
             <AlertDialogAction
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              variant="destructive"
               onClick={() => {
                 const target = releasing;
                 setReleasing(null);
@@ -352,6 +354,9 @@ export function NamesPanel({
               />
               <p className="text-xs text-muted-foreground">At least 8 characters.</p>
             </div>
+            {message?.tone === "error" && (
+              <InlineMessage tone="error">{message.text}</InlineMessage>
+            )}
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setPasswordFor(null)}>
                 Cancel

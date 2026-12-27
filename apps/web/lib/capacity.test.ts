@@ -3,7 +3,6 @@ import {
   BLOCK_REQUESTS,
   MAX_BLOCKS,
   OVERAGE_BLOCK_CENTS,
-  blocksFromRequests,
   isCapacityExhausted,
   overageCents,
   parseBlockCount,
@@ -38,12 +37,6 @@ describe("prices", () => {
     expect(overageCents(11_750)).toBe(188);
     expect(overageCents(0)).toBe(0);
     expect(overageCents(-5)).toBe(0);
-  });
-
-  it("converts requests to whole blocks only", () => {
-    expect(blocksFromRequests(50_000)).toBe(2);
-    expect(blocksFromRequests(30_000)).toBeNull();
-    expect(blocksFromRequests(0)).toBeNull();
   });
 
   it("accepts block counts from 1 (or 0 when allowed) to the maximum", () => {
@@ -86,6 +79,9 @@ describe("isCapacityExhausted and remainingCapacity", () => {
 
     expect(isCapacityExhausted(account({ block_requests: BLOCK_REQUESTS }), NOW)).toBe(false);
     expect(remainingCapacity(account({ block_requests: BLOCK_REQUESTS }))).toBe(BLOCK_REQUESTS);
+    const blocksUsed = { requests_used: 100_000 + BLOCK_REQUESTS, block_requests: BLOCK_REQUESTS };
+    expect(isCapacityExhausted(account(blocksUsed), NOW)).toBe(true);
+    expect(isCapacityExhausted(account({ requests_used: 99_999 }), NOW)).toBe(false);
 
     expect(isCapacityExhausted(account({ credit_requests: 10 }), NOW)).toBe(false);
     expect(remainingCapacity(account({ credit_requests: 10 }))).toBe(10);
@@ -99,6 +95,10 @@ describe("isCapacityExhausted and remainingCapacity", () => {
     expect(isCapacityExhausted(overage, NOW)).toBe(false);
     expect(remainingCapacity(overage)).toBe(30);
     expect(isCapacityExhausted({ ...overage, overage_used: 50 }, NOW)).toBe(true);
+    expect(isCapacityExhausted({ ...overage, overage_active: false }, NOW)).toBe(true);
+    // A count from an earlier period no longer applies.
+    const earlier = { overage_used: 50, overage_period_start: "2026-09-15T00:00:00Z" };
+    expect(isCapacityExhausted({ ...overage, ...earlier }, NOW)).toBe(false);
   });
 
   it("never reports an ended period as exhausted", () => {

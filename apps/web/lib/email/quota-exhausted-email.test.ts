@@ -11,6 +11,7 @@ describe("buildQuotaExhaustedEmail", () => {
   });
 
   it("keeps the free copy word for word", () => {
+    expect(message.to).toBe("dev@example.com");
     expect(message.text).toBe(
       [
         "You have used all 50 requests in your current free period on webhooks.cc.",
@@ -39,10 +40,6 @@ describe("buildQuotaExhaustedEmail", () => {
           "only when your quota runs out.</p>",
       ].join("\n")
     );
-  });
-
-  it("addresses the user", () => {
-    expect(message.to).toBe("dev@example.com");
   });
 
   it("names team-shared endpoints as unaffected only when there are any", () => {

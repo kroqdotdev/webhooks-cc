@@ -15,21 +15,21 @@ import {
   getEndpointBySlugForUser,
   updateEndpointBySlugForUser,
   type ForwardFormatSetting,
-  type ForwardHeaderInput,
   endpointRetentionCap,
 } from "@/lib/supabase/endpoints";
-import { checkOwnerHeaders } from "@/lib/forwarding/owner-headers";
+import type { DestinationHeaderInput } from "@/lib/supabase/destinations";
+import { checkHeadersInput } from "@/lib/forwarding/destination-input";
 import { checkSentField } from "@/lib/forwarding/timing";
 import {
   isValidSigningHeaderName,
   isValidSigningProvider,
   signingCredentialProblem,
 } from "@/lib/signing-config";
-import { resolveEndpointAccess } from "@/lib/supabase/teams";
+import { resolveEndpointAccess } from "@/lib/supabase/teams-endpoints";
 import { isFavoriteEndpoint } from "@/lib/supabase/endpoint-favorites";
 import { allowPrivateTargets } from "@/lib/forwarding/config";
 import { checkForwardUrl } from "@/lib/forwarding/target";
-import { TooManyDestinationsError } from "@/lib/supabase/destinations";
+import { SeveralDestinationsError, TooManyDestinationsError } from "@/lib/supabase/destinations";
 import { emailFieldsProblems, normalizedEmailFields } from "@/lib/email-fields";
 import type { EmailField, Layout } from "@webhooks-cc/sdk/email";
 import { layoutsProblems } from "@/lib/parsing/layouts";
@@ -107,22 +107,6 @@ const FORWARD_BOOLEANS = [
   "forwardKeepOrder",
 ] as const;
 
-/** The owner's headers as submitted: names checked, null values kept from what is stored. */
-function checkForwardHeadersInput(input: unknown): ForwardHeaderInput[] | string {
-  if (!Array.isArray(input)) return "forwardHeaders must be a list.";
-  const named = input.map((item) => ({
-    name: typeof item?.name === "string" ? item.name.trim() : "",
-    // A placeholder stands in for values that stay as they are.
-    value: item?.value === null || item?.value === undefined ? "kept" : item.value,
-  }));
-  const check = checkOwnerHeaders(named);
-  if (!check.ok) return check.error;
-  return input.map((item, index) => ({
-    name: named[index].name,
-    value: item?.value === null || item?.value === undefined ? null : String(item.value),
-  }));
-}
-
 export async function PATCH(request: Request, { params }: { params: Promise<{ slug: string }> }) {
   const auth = await authenticateRequestRequireUser(request);
   if (!auth.success) return auth.response;
@@ -134,7 +118,6 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ sl
   if ("error" in parsed) return parsed.error;
   const body = parsed.data as Record<string, unknown>;
 
-  // Validate name type and length if provided
   if (body.name !== undefined && (typeof body.name !== "string" || body.name.length > 100)) {
     return Response.json({ error: "Invalid name" }, { status: 400 });
   }
@@ -211,9 +194,9 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ sl
       forwardSentField = field;
     }
   }
-  let forwardHeaders: ForwardHeaderInput[] | undefined;
+  let forwardHeaders: DestinationHeaderInput[] | undefined;
   if (body.forwardHeaders !== undefined) {
-    const checked = checkForwardHeadersInput(body.forwardHeaders);
+    const checked = checkHeadersInput(body.forwardHeaders, "forwardHeaders");
     if (typeof checked === "string") return Response.json({ error: checked }, { status: 400 });
     forwardHeaders = checked;
   }
@@ -238,21 +221,9 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ sl
   const rulesCheck = validateResponseRules(body.responseRules);
   if (!rulesCheck.valid) return rulesCheck.response;
 
-  // Validate signing config if provided
   if (body.signingProvider !== undefined && body.signingProvider !== null) {
     if (!isValidSigningProvider(body.signingProvider)) {
       return Response.json({ error: "Invalid signing provider" }, { status: 400 });
-    }
-  }
-  // Validate signingHeader for generic-hmac — check both explicit provider and existing endpoint config
-  const effectiveProvider = body.signingProvider ?? undefined;
-  if (body.signingHeader !== undefined) {
-    // We need to validate if the effective provider is generic-hmac
-    // If body.signingProvider is set, use that; otherwise we'll validate after loading the endpoint
-    if (effectiveProvider === "generic-hmac") {
-      if (!isValidSigningHeaderName(body.signingHeader)) {
-        return Response.json({ error: "Invalid signing header name" }, { status: 400 });
-      }
     }
   }
   if (body.signingSecret !== undefined && body.signingSecret !== null) {
@@ -336,8 +307,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ sl
     }
 
     if (signingConfigTouched && existing) {
-      const requestedProvider =
-        body.signingProvider === undefined ? undefined : (body.signingProvider as string | null);
+      const requestedProvider = body.signingProvider as string | null | undefined;
       const nextProvider =
         requestedProvider === undefined ? (existing.signingProvider ?? null) : requestedProvider;
       const providerChanged =
@@ -393,15 +363,6 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ sl
       }
     }
 
-    // Validate signingHeader when existing endpoint uses generic-hmac and provider isn't being changed
-    if (body.signingHeader !== undefined && effectiveProvider === undefined && existing) {
-      if (existing?.signingProvider === "generic-hmac") {
-        if (!isValidSigningHeaderName(body.signingHeader)) {
-          return Response.json({ error: "Invalid signing header name" }, { status: 400 });
-        }
-      }
-    }
-
     if (body.layouts !== undefined && body.layouts !== null) {
       const problems = layoutsProblems(body.layouts);
       if (problems.length > 0) {
@@ -425,24 +386,17 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ sl
       userId: access.ownerId,
       slug,
       name: body.name as string | undefined,
-      mockResponse:
-        body.mockResponse === undefined
-          ? undefined
-          : (body.mockResponse as Record<string, unknown> | null),
-      responseRules:
-        body.responseRules === undefined ? undefined : (body.responseRules as unknown[] | null),
+      mockResponse: body.mockResponse as Record<string, unknown> | null | undefined,
+      responseRules: body.responseRules as unknown[] | null | undefined,
       notificationUrl:
         body.notificationUrl === undefined
           ? undefined
           : body.notificationUrl === null || body.notificationUrl === ""
             ? null
             : (body.notificationUrl as string),
-      signingProvider:
-        body.signingProvider === undefined ? undefined : (body.signingProvider as string | null),
-      signingSecret:
-        body.signingSecret === undefined ? undefined : (body.signingSecret as string | null),
-      signingHeader:
-        body.signingHeader === undefined ? undefined : (body.signingHeader as string | null),
+      signingProvider: body.signingProvider as string | null | undefined,
+      signingSecret: body.signingSecret as string | null | undefined,
+      signingHeader: body.signingHeader as string | null | undefined,
       showEmailExtracts: body.showEmailExtracts as boolean | undefined,
       site: body.site as EndpointSite | undefined,
       emailFields:
@@ -483,7 +437,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ sl
     if (error instanceof ForwardHeaderValueMissingError) {
       return Response.json({ error: error.message }, { status: 400 });
     }
-    if (error instanceof TooManyDestinationsError) {
+    if (error instanceof TooManyDestinationsError || error instanceof SeveralDestinationsError) {
       return Response.json({ error: error.message }, { status: 409 });
     }
     reportError("Failed to update endpoint", error);

@@ -2,8 +2,6 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { chatPayload, isDiscordUrl, isSlackUrl, truncatePreview, type ChatFields } from "./chat";
 
-// The receiver's notifications and this chat format must say the same thing:
-// both are checked against the vectors the Rust implementation wrote.
 const vectors = JSON.parse(
   readFileSync(new URL("./chat-vectors.json", import.meta.url), "utf8")
 ) as { name: string; fields: ChatFields; payload: Record<string, unknown> }[];
@@ -14,7 +12,7 @@ describe("chatPayload", () => {
   });
 
   for (const vector of vectors) {
-    it(`matches the receiver: ${vector.name}`, () => {
+    it(`matches the vector: ${vector.name}`, () => {
       expect(chatPayload(vector.fields)).toEqual(vector.payload);
     });
   }
@@ -29,7 +27,7 @@ describe("chat helpers", () => {
     expect(isDiscordUrl("not a url")).toBe(false);
   });
 
-  it("truncates like the receiver's preview", () => {
+  it("truncates by characters, the dots included", () => {
     expect(truncatePreview("hello", 200)).toBe("hello");
     expect(truncatePreview("a".repeat(250), 200)).toBe(`${"a".repeat(197)}...`);
     expect(Array.from(truncatePreview("🎉".repeat(60), 50))).toHaveLength(50);
@@ -74,7 +72,7 @@ describe("chat message with the sender's time", () => {
     expect(payload.content).toContain("312 ms after a<b>'c");
   });
 
-  it("is the notification message without one", () => {
+  it("says nothing of it without one", () => {
     expect(chatPayload({ ...fields, sent: null, receivedAtMs: 0 })).toEqual(chatPayload(fields));
   });
 });

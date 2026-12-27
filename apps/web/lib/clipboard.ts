@@ -3,7 +3,6 @@
  * Returns true if successful, false otherwise.
  */
 export async function copyToClipboard(text: string): Promise<boolean> {
-  // Try modern Clipboard API first
   if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
     try {
       await navigator.clipboard.writeText(text);
@@ -13,7 +12,6 @@ export async function copyToClipboard(text: string): Promise<boolean> {
     }
   }
 
-  // Fallback for older browsers
   try {
     const textarea = document.createElement("textarea");
     textarea.value = text;

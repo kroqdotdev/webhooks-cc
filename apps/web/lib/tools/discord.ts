@@ -1,11 +1,13 @@
 import {
   characterCount,
   formatAnswerBody,
+  parseJsonObject,
+  parsePastedObject,
+  seconds,
   type AnswerExplanation,
   type ProviderAnswer,
 } from "./answer";
 import { curlCommand, shellQuote } from "./curl";
-import { isChatWebhookUrl } from "./chat-handoff";
 import { describeWait } from "./send-limit";
 
 /**
@@ -155,9 +157,7 @@ export function discordExecuteUrl(webhook: DiscordWebhook, payload?: DiscordPayl
  * The URL a webhooks.cc endpoint would post to after the tester's connect
  * step, and what to tell the person about threads. Forwarding keeps a
  * destination URL's own query (lib/forwarding/relay.ts), so a `thread_id`
- * there posts into the thread; the hand-off carries it only if it accepts
- * such a URL (lib/tools/chat-handoff.ts), and otherwise the base URL goes,
- * and the page says the messages land in the channel instead.
+ * there posts into the thread.
  */
 export function discordConnectTarget(
   webhook: DiscordWebhook,
@@ -165,13 +165,9 @@ export function discordConnectTarget(
 ): { url: string; note: string | null } {
   const later = "add ?thread_id= to the endpoint's Discord URL under Settings, Forwarding";
   if (webhook.threadId) {
-    const inThread = `${webhook.url}?thread_id=${webhook.threadId}`;
-    if (isChatWebhookUrl("discord", inThread)) {
-      return { url: inThread, note: "Messages go to the same thread." };
-    }
     return {
-      url: webhook.url,
-      note: `Messages go to the channel, not this thread: to change that, ${later}.`,
+      url: `${webhook.url}?thread_id=${webhook.threadId}`,
+      note: "Messages go to the same thread.",
     };
   }
   if (typeof payload?.thread_name === "string" && payload.thread_name.trim()) {
@@ -286,18 +282,9 @@ export function buildDiscordPayload(input: DiscordMessageInput): BuiltDiscordPay
  * flags), sent as written once it is an object Discord could post.
  */
 export function buildDiscordJsonPayload(json: string): BuiltDiscordPayload {
-  if (!json.trim()) return { ok: false, problems: ["Paste the JSON to send."] };
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(json);
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : "it could not be read";
-    return { ok: false, problems: [`This is not valid JSON: ${reason}`] };
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return { ok: false, problems: ['The JSON should be an object, such as {"content": "Hello"}.'] };
-  }
-  const payload = parsed as DiscordPayload;
+  const parsed = parsePastedObject(json, '{"content": "Hello"}');
+  if (!parsed.ok) return { ok: false, problems: [parsed.problem] };
+  const payload: DiscordPayload = parsed.object;
   const problems: string[] = [];
   if (typeof payload.content === "string") {
     const tooLong = over("The message", payload.content, DISCORD_CONTENT_MAX);
@@ -336,17 +323,6 @@ interface DiscordErrorBody {
   errors?: unknown;
 }
 
-function parseBody(body: string): Record<string, unknown> | null {
-  try {
-    const parsed: unknown = JSON.parse(body);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Discord's nested `errors` object as lines: "embeds.0.url: Not a well formed
  * URL." A field's problems sit in an `_errors` list, or (for a few fields) in
@@ -372,11 +348,6 @@ export function discordFieldErrors(errors: unknown, path = ""): string[] {
   return out;
 }
 
-function seconds(value: number): string {
-  const rounded = Math.max(1, Math.ceil(value));
-  return rounded === 1 ? "1 second" : `${rounded} seconds`;
-}
-
 const COPY_AGAIN =
   "Copy the URL again from the channel's settings (Integrations, Webhooks, Copy Webhook URL).";
 
@@ -397,7 +368,7 @@ export function discordRetryAfterMs(
   body: string,
   header: (name: string) => string | null = () => null
 ): number | null {
-  const parsed = parseBody(body);
+  const parsed = parseJsonObject(body);
   const fromBody = parsed?.retry_after;
   if (typeof fromBody === "number" && Number.isFinite(fromBody) && fromBody >= 0) {
     return Math.ceil(fromBody * 1000);
@@ -421,7 +392,7 @@ export function explainDiscordAnswer(
   options: { holdMs?: number } = {}
 ): AnswerExplanation {
   const { status } = answer;
-  const body = (parseBody(answer.body) ?? {}) as DiscordErrorBody & Record<string, unknown>;
+  const body = (parseJsonObject(answer.body) ?? {}) as DiscordErrorBody & Record<string, unknown>;
   const code = typeof body.code === "number" ? body.code : null;
   const message = typeof body.message === "string" ? body.message : "";
 
@@ -562,7 +533,7 @@ export function explainDiscordFailure(withCurl: boolean): AnswerExplanation {
  * URL again, which the page has no reason to show: both are hidden.
  */
 export function displayDiscordBody(body: string): string {
-  const parsed = parseBody(body);
+  const parsed = parseJsonObject(body);
   if (!parsed) return body;
   for (const key of ["token", "url"]) {
     if (key in parsed) parsed[key] = "[hidden]";

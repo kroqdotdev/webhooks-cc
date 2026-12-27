@@ -15,12 +15,12 @@ import {
   GitCompareArrows,
   Clipboard,
   Paperclip,
-  Check,
-  Copy,
   Clock,
 } from "lucide-react";
+import { CopyIcon } from "@/components/ui/copy-button";
 import { copyToClipboard } from "@/lib/clipboard";
 import { useCopyWithFeedback } from "@/hooks/use-copy-with-feedback";
+import { useStoredFlag } from "@/hooks/use-stored-flag";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -44,6 +44,7 @@ import {
   formatRelativeTimestamp,
   formatBytes,
   getContentTypeLabel,
+  getItemId,
   isEmailItem,
 } from "@/types/request";
 import type { AnyRequestSummary, KindFilter } from "@/types/request";
@@ -60,9 +61,16 @@ import {
 
 const TS_PREF_KEY = "request_list_relative_time";
 
-/** Extract a string ID from a RequestSummary or ClickHouseSummary. */
-function getItemId(item: AnyRequestSummary): string {
-  return "_id" in item ? item._id : item.id;
+/** The rows as the list shows them: sorted, the pinned ones first, and their ids in that order. */
+export function orderRows(
+  requests: AnyRequestSummary[],
+  sortNewest: boolean,
+  pinnedIds: Set<string> = new Set()
+) {
+  const sorted = sortNewest ? requests : [...requests].reverse();
+  const pinned = sorted.filter((r) => pinnedIds.has(getItemId(r)));
+  const unpinned = pinned.length ? sorted.filter((r) => !pinnedIds.has(getItemId(r))) : sorted;
+  return { pinned, unpinned, ids: [...pinned, ...unpinned].map(getItemId) };
 }
 
 interface RequestListProps {
@@ -213,8 +221,6 @@ export function RequestList({
   // A search that failed found nothing out: no count beside the error.
   const showCount = !searchError;
   const kinds = site.key === "mailhooks" ? MAIL_KINDS : KINDS;
-  const internalSearchRef = useRef<HTMLInputElement>(null);
-  const inputRef = searchInputRef ?? internalSearchRef;
 
   // Context menu: it acts on the row that was pressed (by a right click, the
   // keyboard's menu key or a long press). Pressed anywhere else in the list,
@@ -233,43 +239,24 @@ export function RequestList({
     setCtxOpen(open);
   }, []);
 
-  // Pin/unpin split
-  const { pinned, unpinned } = useMemo(() => {
-    const sorted = sortNewest ? requests : [...requests].reverse();
-    if (!pinnedIds || pinnedIds.size === 0) {
-      return { pinned: [] as AnyRequestSummary[], unpinned: sorted };
-    }
-    const p: AnyRequestSummary[] = [];
-    const u: AnyRequestSummary[] = [];
-    for (const r of sorted) {
-      if (pinnedIds.has(getItemId(r))) p.push(r);
-      else u.push(r);
-    }
-    return { pinned: p, unpinned: u };
-  }, [requests, sortNewest, pinnedIds]);
+  const {
+    pinned,
+    unpinned,
+    ids: orderedIds,
+  } = useMemo(() => orderRows(requests, sortNewest, pinnedIds), [requests, sortNewest, pinnedIds]);
 
   // Shift-click compare
-  const handleRowClick = useCallback(
-    (e: React.MouseEvent, id: string) => {
-      if (e.shiftKey && onCompareSelect) {
-        e.preventDefault();
-        onCompareSelect(id);
-      } else {
-        onSelect(id);
-      }
-    },
-    [onSelect, onCompareSelect]
-  );
+  const handleRowClick = (e: React.MouseEvent, id: string) => {
+    if (e.shiftKey && onCompareSelect) {
+      e.preventDefault();
+      onCompareSelect(id);
+    } else {
+      onSelect(id);
+    }
+  };
 
   // Timestamp mode: relative vs absolute
-  const [relativeTime, setRelativeTime] = useState(false);
-  useEffect(() => {
-    try {
-      setRelativeTime(localStorage.getItem(TS_PREF_KEY) === "true");
-    } catch {
-      // localStorage unavailable
-    }
-  }, []);
+  const [relativeTime, setRelativeTime] = useStoredFlag(TS_PREF_KEY);
 
   // Force re-render every 10s when in relative mode so timestamps stay fresh
   const [, setTick] = useState(0);
@@ -279,65 +266,49 @@ export function RequestList({
     return () => clearInterval(interval);
   }, [relativeTime]);
 
-  const toggleTimestampMode = useCallback(() => {
-    setRelativeTime((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem(TS_PREF_KEY, String(next));
-      } catch {
-        // localStorage unavailable
-      }
-      return next;
-    });
-  }, []);
-
   const renderTimestamp = (ts: number) =>
     relativeTime ? formatRelativeTimestamp(ts) : formatTimestamp(ts);
 
   // The rows are one listbox: one tab stop (the selected row, else the first),
   // arrow keys, Home and End move the selection and focus with it.
   const listboxRef = useRef<HTMLDivElement>(null);
-  const orderedIds = useMemo(() => [...pinned, ...unpinned].map(getItemId), [pinned, unpinned]);
   const tabStopId =
     selectedId && orderedIds.includes(selectedId) ? selectedId : (orderedIds[0] ?? null);
 
-  const handleRowKeyDown = useCallback(
-    (e: React.KeyboardEvent<HTMLDivElement>, id: string) => {
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        if (e.shiftKey && onCompareSelect) onCompareSelect(id);
-        else onSelect(id);
-        return;
-      }
-      const index = orderedIds.indexOf(id);
-      let nextIndex: number;
-      switch (e.key) {
-        case "ArrowDown":
-          nextIndex = Math.min(index + 1, orderedIds.length - 1);
-          break;
-        case "ArrowUp":
-          nextIndex = Math.max(index - 1, 0);
-          break;
-        case "Home":
-          nextIndex = 0;
-          break;
-        case "End":
-          nextIndex = orderedIds.length - 1;
-          break;
-        default:
-          return;
-      }
+  const handleRowKeyDown = (e: React.KeyboardEvent<HTMLDivElement>, id: string) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
-      const nextId = orderedIds[nextIndex];
-      if (!nextId) return;
-      if (nextId !== id) onSelect(nextId);
-      listboxRef.current
-        ?.querySelector<HTMLElement>(`[role="option"][data-request-id="${CSS.escape(nextId)}"]`)
-        ?.focus();
-    },
-    [orderedIds, onSelect, onCompareSelect]
-  );
+      if (e.shiftKey && onCompareSelect) onCompareSelect(id);
+      else onSelect(id);
+      return;
+    }
+    const index = orderedIds.indexOf(id);
+    let nextIndex: number;
+    switch (e.key) {
+      case "ArrowDown":
+        nextIndex = Math.min(index + 1, orderedIds.length - 1);
+        break;
+      case "ArrowUp":
+        nextIndex = Math.max(index - 1, 0);
+        break;
+      case "Home":
+        nextIndex = 0;
+        break;
+      case "End":
+        nextIndex = orderedIds.length - 1;
+        break;
+      default:
+        return;
+    }
+    e.preventDefault();
+    const nextId = orderedIds[nextIndex];
+    if (!nextId) return;
+    if (nextId !== id) onSelect(nextId);
+    listboxRef.current
+      ?.querySelector<HTMLElement>(`[role="option"][data-request-id="${CSS.escape(nextId)}"]`)
+      ?.focus();
+  };
 
   const rowClass = (id: string, isComparing: boolean) =>
     cn(
@@ -570,7 +541,7 @@ export function RequestList({
           <div className="ui-control flex-1 flex items-center gap-1 rounded-md border px-2 py-1 bg-background focus-within:ring-2 focus-within:ring-ring">
             <Search className="h-3 w-3 text-muted-foreground shrink-0" />
             <input
-              ref={inputRef}
+              ref={searchInputRef}
               type="text"
               value={searchQuery}
               onChange={(e) => onSearchQueryChange(e.target.value)}
@@ -618,18 +589,18 @@ export function RequestList({
         {/* Request rows. Positioned so this scroller, not the frame, holds each
         row's sr-only answer label, and the label scrolls with its row. */}
         <div className="relative flex-1 overflow-y-auto">
-          {viewMode === "timeline" && timelineSlot ? (
+          {searchLoading ? (
+            <div className="px-3 py-6 text-center text-xs text-muted-foreground font-bold flex items-center justify-center gap-2">
+              <Loader2 className="h-3 w-3 animate-spin" />
+              Searching...
+            </div>
+          ) : viewMode === "timeline" && timelineSlot && !searchError ? (
             <>
               {timelineSlot}
               {/* The timeline pages like the list, so older matches stay reachable. */}
               {loadMore}
               {searchOlderRow}
             </>
-          ) : searchLoading ? (
-            <div className="px-3 py-6 text-center text-xs text-muted-foreground font-bold flex items-center justify-center gap-2">
-              <Loader2 className="h-3 w-3 animate-spin" />
-              Searching...
-            </div>
           ) : pinned.length === 0 &&
             unpinned.length === 0 &&
             talksEmail &&
@@ -733,7 +704,7 @@ export function RequestList({
               Copy ID
             </ContextMenuItem>
           )}
-          <ContextMenuItem onClick={toggleTimestampMode}>
+          <ContextMenuItem onClick={() => setRelativeTime(!relativeTime)}>
             <Clock className="h-3 w-3" />
             {relativeTime ? "Show clock times" : "Show relative times"}
           </ContextMenuItem>
@@ -939,7 +910,6 @@ function SearchedUntil({ timestamp }: { timestamp: number }) {
 function NoEmailsYet({ address }: { address: string }) {
   const { copy: copyText, isCopied } = useCopyWithFeedback();
   const copied = isCopied();
-  const copy = () => void copyText(address);
   return (
     <div className="px-4 py-8 text-center space-y-3">
       <p className="text-sm font-semibold">No emails yet.</p>
@@ -947,11 +917,11 @@ function NoEmailsYet({ address }: { address: string }) {
         <span className="font-mono text-xs truncate">{address}</span>
         <button
           type="button"
-          onClick={() => void copy()}
+          onClick={() => void copyText(address)}
           aria-label="Copy email address"
           className="shrink-0 p-1 rounded-sm text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer transition-colors"
         >
-          {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+          <CopyIcon copied={copied} className="h-3.5 w-3.5" />
         </button>
       </div>
       <p className="text-xs text-muted-foreground max-w-[32ch] mx-auto">

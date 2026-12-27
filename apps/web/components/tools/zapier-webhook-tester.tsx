@@ -4,17 +4,11 @@ import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { ChoiceSelect } from "@/components/ui/choice-select";
 import { Tabs, TabsPanel } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { trackToolUsed } from "@/lib/analytics";
-import { explainNoAnswer, explainZapierAnswer } from "@/lib/tools/sender-answer";
+import { explainZapierAnswer } from "@/lib/tools/sender-answer";
 import {
   ZAPIER_METHODS,
   ZAPIER_URL_EXAMPLE,
@@ -27,13 +21,12 @@ import {
 import { buildZapierPayload, type ZapierPayloadMode } from "@/lib/tools/zapier";
 import {
   PausedNotice,
-  SenderNoAnswerResult,
   SenderResult,
   outcomeLabel,
-  refusalExplanation,
+  UnansweredResult,
   sendThroughServer,
   useSenderPaused,
-  type SendOutcome,
+  type Sent,
 } from "./sender-parts";
 import {
   Field,
@@ -42,7 +35,6 @@ import {
   PRIVATE_INPUT,
   ResultArea,
   ResultNextStep,
-  Verdict,
   fieldNote,
 } from "./tool-parts";
 
@@ -66,11 +58,6 @@ const JSON_SAMPLE = `{
 const FIELDS_SAMPLE = `name=Ada Lovelace
 email=ada@example.com
 plan=pro`;
-
-interface Sent {
-  outcome: SendOutcome;
-  curl: string;
-}
 
 /**
  * Sends a test payload to a Zapier catch hook through /api/tools/send (a
@@ -183,25 +170,18 @@ export function ZapierWebhookTester() {
           />
         </Field>
         <Field id="zapier-method" label="Method">
-          <Select
+          <ChoiceSelect
+            id="zapier-method"
             value={method}
-            onValueChange={(value: SenderMethod) => {
+            choices={ZAPIER_METHODS}
+            onChange={(value) => {
               setMethod(value);
               setProblem(null);
               if (value === "GET") setMode("fields");
             }}
-          >
-            <SelectTrigger id="zapier-method" className="font-mono">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {ZAPIER_METHODS.map((item) => (
-                <SelectItem key={item} value={item} className="font-mono">
-                  {item}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+            className="font-mono"
+            itemClassName="font-mono"
+          />
         </Field>
       </div>
 
@@ -309,15 +289,5 @@ function Outcome({ sent }: { sent: Sent }) {
       />
     );
   }
-  if (outcome.kind === "no-answer") {
-    return (
-      <SenderNoAnswerResult
-        explanation={explainNoAnswer(outcome.result)}
-        dropped={outcome.result.dropped}
-        curl={curl}
-      />
-    );
-  }
-  const explanation = refusalExplanation(outcome);
-  return explanation ? <Verdict explanation={explanation} /> : null;
+  return <UnansweredResult outcome={outcome} curl={curl} />;
 }

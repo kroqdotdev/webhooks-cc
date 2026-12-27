@@ -2,9 +2,9 @@ import { authenticateRequest } from "@/lib/api-auth";
 import { serverEnv } from "@/lib/env";
 import { checkRateLimitWithInfo, applyRateLimitHeaders, getClientIp } from "@/lib/rate-limit";
 import { parseJsonBodyWith } from "@/lib/request-validation";
+import { isValidSlug } from "@/lib/slug";
 import { z } from "zod";
 
-const SLUG_REGEX = /^[a-zA-Z0-9_-]{1,50}$/;
 const ALLOWED_METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE"]);
 const MAX_BODY_LENGTH = 1_048_576; // 1MB, matches receiver limit
 // Room for the largest body allowed however JSON escapes it (six bytes a
@@ -13,7 +13,7 @@ const MAX_BODY_LENGTH = 1_048_576; // 1MB, matches receiver limit
 const MAX_REQUEST_BYTES = 6 * MAX_BODY_LENGTH + 64 * 1024;
 
 // The method and path are read as strings, so anything else is refused here.
-// The rest is checked below or handed to fetch as it came, as before.
+// The rest is checked below or handed to fetch as it came.
 const sendTestBody = z.object({
   method: z.string().nullish(),
   slug: z.unknown().optional(),
@@ -52,7 +52,7 @@ export async function POST(request: Request) {
     return Response.json({ error: "Invalid method" }, { status: 400 });
   }
 
-  if (!slug || !SLUG_REGEX.test(String(slug))) {
+  if (!slug || !isValidSlug(String(slug))) {
     return Response.json({ error: "Invalid slug" }, { status: 400 });
   }
 
@@ -80,7 +80,6 @@ export async function POST(request: Request) {
     Object.entries(headers ?? {}).filter(([name]) => !IP_HEADERS.has(name.toLowerCase()))
   );
 
-  // Forward to the receiver
   const fetchHeaders: Record<string, string> = {
     ...forwardedHeaders,
     "X-Webhooks-CC-Test-Send": "1",

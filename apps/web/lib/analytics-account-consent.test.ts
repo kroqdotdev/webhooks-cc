@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { memoryStorage } from "@/lib/test-storage";
 
 let consent = "pending";
 const optIn = vi.fn(() => {
@@ -18,15 +19,6 @@ vi.mock("posthog-js", () => ({
   },
 }));
 
-function memoryStorage() {
-  const map = new Map<string, string>();
-  return {
-    map,
-    getItem: (key: string) => map.get(key) ?? null,
-    setItem: (key: string, value: string) => void map.set(key, value),
-    removeItem: (key: string) => void map.delete(key),
-  };
-}
 const session = memoryStorage();
 const local = memoryStorage();
 vi.stubGlobal("window", {});
@@ -70,10 +62,8 @@ const {
 } = await import("./analytics-account-consent");
 
 function gate() {
-  let open = () => {};
-  readGate = new Promise<void>((resolve) => {
-    open = resolve;
-  });
+  const { promise, resolve: open } = Promise.withResolvers<void>();
+  readGate = promise;
   return () => {
     readGate = null;
     open();
@@ -262,10 +252,8 @@ describe("syncAccountConsent", () => {
   });
 
   it("keeps the latest click even when the page closes behind a save in flight", async () => {
-    let open = () => {};
-    putGate = new Promise<void>((resolve) => {
-      open = resolve;
-    });
+    const { promise, resolve: open } = Promise.withResolvers<void>();
+    putGate = promise;
     void saveAccountConsent("user-1", "token", "denied", 1_000);
     void saveAccountConsent("user-1", "token", "granted", 2_000);
     // Only the first request has left; the page could close here.

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { TextLink } from "@/components/ui/text-link";
 import { createPageMetadata } from "@/lib/seo";
 import { JsonLd, breadcrumbSchema, faqSchema, type FAQItem } from "@/lib/schemas";
 import { FAQAccordion } from "@/components/landing/faq-accordion";
@@ -159,7 +160,7 @@ const TUNNEL_MATRIX: readonly (readonly [string, ...string[]])[] = [
   ],
   ["Stores webhooks", "Yes", "Opt-in Full Capture, 24 to 72 hours", "No", "No", "No"],
   ["TCP tunnels", "No", "Yes", "Yes", "Yes, and UDP", "No"],
-  ["Your own domain", "No", "Pay-as-you-go", "Yes", "Pro", "Through your own server"],
+  ["Your own domain", "Pro, for shares", "Pay-as-you-go", "Yes", "Pro", "Through your own server"],
 ];
 
 const EMAIL_COMPARISONS = [
@@ -431,6 +432,27 @@ const FAQ_ITEMS: FAQItem[] = [
   },
 ];
 
+function ComparisonCards({
+  items,
+}: {
+  items: readonly { href: string; title: string; summary: string }[];
+}) {
+  return (
+    <div className="space-y-4">
+      {items.map((item) => (
+        <Card
+          key={item.href}
+          className="block transition-colors hover:bg-muted"
+          render={<Link href={item.href} />}
+        >
+          <h3 className="text-xl font-bold mb-2">{item.title}</h3>
+          <p className="text-muted-foreground">{item.summary}</p>
+        </Card>
+      ))}
+    </div>
+  );
+}
+
 export default function CompareIndexPage() {
   return (
     <main className="min-h-screen pt-12 pb-20 px-4">
@@ -465,10 +487,7 @@ export default function CompareIndexPage() {
           Other tools as listed on their own sites when we compared in December 2026; check pricing
           before you buy. requestbin.com redirects to Pipedream, whose Workflows platform takes no
           new signups and shuts down on March 31, 2027. Sharing with a team?{" "}
-          <Link href="/for-teams" className="text-primary font-bold hover:underline">
-            Webhook testing for teams
-          </Link>
-          .
+          <TextLink href="/for-teams">Webhook testing for teams</TextLink>.
         </p>
 
         <h2 className="text-2xl font-bold mb-4">Side-by-side pages</h2>
@@ -491,58 +510,31 @@ export default function CompareIndexPage() {
         </h2>
         <p className="text-muted-foreground mb-4">
           The <code>whk</code> CLI also puts a local site at a public link (
-          <Link href="/share" className="text-primary font-bold hover:underline">
-            share localhost
-          </Link>
-          ) and answers webhook senders with your local app&apos;s response. This is how it sits
-          next to the tunnels developers reach for.
+          <TextLink href="/share">share localhost</TextLink>) and answers webhook senders with your
+          local app&apos;s response. This is how it sits next to the tunnels developers reach for.
         </p>
         <ComparisonTable tools={TUNNEL_TOOLS} rows={TUNNEL_MATRIX} dense className="mb-3" />
         <p className="text-sm text-muted-foreground mb-6">
           Other tools as listed on their own sites when we compared in December 2026; &quot;not
           documented&quot; means we did not find it there.
         </p>
-        <div className="space-y-4">
-          {TUNNEL_COMPARISONS.map((item) => (
-            <Card
-              key={item.href}
-              className="block transition-colors hover:bg-muted"
-              render={<Link href={item.href} />}
-            >
-              <h3 className="text-xl font-bold mb-2">{item.title}</h3>
-              <p className="text-muted-foreground">{item.summary}</p>
-            </Card>
-          ))}
-        </div>
+        <ComparisonCards items={TUNNEL_COMPARISONS} />
 
         <h2 id="email-testing-tools" className="text-2xl font-bold mt-12 mb-4 scroll-mt-24">
           Email testing tools compared
         </h2>
         <p className="text-muted-foreground mb-4">
           Every endpoint on a webhooks.cc account also receives email, so the same tool covers{" "}
-          <Link href="/email-testing" className="text-primary font-bold hover:underline">
-            email testing
-          </Link>
-          : signup, magic link and password reset emails in Playwright, Cypress and CI. This is how
-          it compares with the tools built for that alone.
+          <TextLink href="/email-testing">email testing</TextLink>: signup, magic link and password
+          reset emails in Playwright, Cypress and CI. This is how it compares with the tools built
+          for that alone.
         </p>
         <ComparisonTable tools={EMAIL_TOOLS} rows={EMAIL_MATRIX} dense className="mb-3" />
         <p className="text-sm text-muted-foreground mb-6">
           Other tools as listed on their own sites when we compared in December 2026; &quot;not
           documented&quot; means we did not find it there.
         </p>
-        <div className="space-y-4">
-          {EMAIL_COMPARISONS.map((item) => (
-            <Card
-              key={item.href}
-              className="block transition-colors hover:bg-muted"
-              render={<Link href={item.href} />}
-            >
-              <h3 className="text-xl font-bold mb-2">{item.title}</h3>
-              <p className="text-muted-foreground">{item.summary}</p>
-            </Card>
-          ))}
-        </div>
+        <ComparisonCards items={EMAIL_COMPARISONS} />
 
         <h2 id="ai-agents" className="text-2xl font-bold mt-12 mb-4 scroll-mt-24">
           For AI agents
@@ -551,18 +543,7 @@ export default function CompareIndexPage() {
           Coding agents receive webhooks and read test email through MCP servers. These pages
           compare the servers and inboxes they can use, webhooks.cc&apos;s among them.
         </p>
-        <div className="space-y-4">
-          {AGENT_COMPARISONS.map((item) => (
-            <Card
-              key={item.href}
-              className="block transition-colors hover:bg-muted"
-              render={<Link href={item.href} />}
-            >
-              <h3 className="text-xl font-bold mb-2">{item.title}</h3>
-              <p className="text-muted-foreground">{item.summary}</p>
-            </Card>
-          ))}
-        </div>
+        <ComparisonCards items={AGENT_COMPARISONS} />
 
         <h2 id="tool-against-tool" className="text-2xl font-bold mt-12 mb-4 scroll-mt-24">
           Tool against tool

@@ -3,7 +3,8 @@ import {
   fetchDashboardRecentRequests,
   type DashboardEndpointsResponse,
 } from "@/lib/dashboard-api";
-import { isValidSlug, rememberedDefaultEndpoint } from "@/lib/default-endpoint";
+import { rememberedDefaultEndpoint } from "@/lib/default-endpoint";
+import { isValidSlug } from "@/lib/slug";
 import type { ReadProgress } from "@/lib/recent-requests";
 import { createClient } from "@/lib/supabase/client";
 import type { Request } from "@/types/request";

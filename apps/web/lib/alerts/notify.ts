@@ -1,4 +1,4 @@
-import { homeOrigin } from "@/lib/supabase/home-site";
+import { accountContact, homeOrigin } from "@/lib/supabase/home-site";
 import { decryptSigningSecret } from "@/lib/crypto";
 import { sendEmail } from "@/lib/email/mailer";
 import { reportError } from "@/lib/observability";
@@ -12,13 +12,15 @@ import { isChatUrl } from "@/lib/forwarding/format";
 import { isDelivered, jsonForward, sendForward } from "@/lib/forwarding/send";
 import { forwardHeaders, FORWARD_USER_AGENT } from "@/lib/forwarding/sign";
 import { buildFixPrompt, isAgentRepo, t3CodeLink, takesFixPrompt } from "@/lib/fix-prompt";
+import { plural } from "@/lib/plural";
 
 /**
  * Tells the owner when an alert opens or resolves: an email from
  * webhooks.cc's own sender (never the capture domain), and a message to each
  * of the endpoint's destinations chosen for alerts (a chat message to Slack
  * or Discord, otherwise a signed `alert.opened` or `alert.resolved` JSON
- * event). A failed send is tried again on the next pass, at most five times.
+ * event). A failed send is tried again on the next pass, at most five times,
+ * without sending again to those the notice reached.
  * Alerts carry field names and delivery errors, never an email's contents.
  * A failed-delivery email also links to T3 Code with a fix prompt when the
  * endpoint names its repository (endpoints.agent_repo, the opt-in) and keeps
@@ -27,6 +29,14 @@ import { buildFixPrompt, isAgentRepo, t3CodeLink, takesFixPrompt } from "@/lib/f
  */
 
 const BATCH = 50;
+/** As claim_alert_notices() counts: a notice that failed this often is given up. */
+const MAX_ATTEMPTS = 5;
+
+/**
+ * Whom a notice still being retried has reached ("email" or a destination id),
+ * by alert and state, as the webhook-id names them. Kept in memory only: after a restart a retry can reach them twice.
+ */
+const reachedBy = new Map<string, Set<string>>();
 
 interface AlertContext {
   slug: string;
@@ -43,10 +53,6 @@ interface AlertContext {
   agentRepo: string | null;
   /** Requests go once delivered, so a fix prompt's ids would name nothing. */
   deleteAfterDelivery: boolean;
-}
-
-function plural(count: number, one: string, many: string): string {
-  return `${count} ${count === 1 ? one : many}`;
 }
 
 /** One-line summary and a few lines of explanation, for email and chat alike. */
@@ -78,9 +84,7 @@ export function describeAlert(
     return {
       summary,
       lines: [
-        streak > 0
-          ? `${plural(streak, "email", "emails")} in a row ${missed}.`
-          : `Recent emails ${missed}.`,
+        streak > 0 ? `${plural(streak, "email")} in a row ${missed}.` : `Recent emails ${missed}.`,
         ...(typeof details.missedPercent === "number"
           ? [`${details.missedPercent}% of the last 20 emails missed a field.`]
           : []),
@@ -95,7 +99,7 @@ export function describeAlert(
     return resolved
       ? { summary: `${endpointLabel}: email is arriving again`, lines: ["A new email arrived."] }
       : {
-          summary: `${endpointLabel}: no email${hours ? ` for ${plural(hours, "hour", "hours")}` : ""}`,
+          summary: `${endpointLabel}: no email${hours ? ` for ${plural(hours, "hour")}` : ""}`,
           lines: [
             typeof details.lastEmailAt === "string"
               ? `The last email arrived at ${details.lastEmailAt}.`
@@ -135,17 +139,11 @@ async function contextFor(endpointId: string): Promise<AlertContext | null> {
   if (error) throw error;
   if (!endpoint) return null;
   const [
-    { data: owner, error: ownerError },
+    owner,
     { data: settings, error: settingsError },
     { data: destinations, error: destinationsError },
   ] = await Promise.all([
-    endpoint.user_id
-      ? admin
-          .from("users")
-          .select("email, home_site")
-          .eq("id", endpoint.user_id)
-          .maybeSingle<{ email: string; home_site: string }>()
-      : Promise.resolve({ data: null, error: null }),
+    endpoint.user_id ? accountContact(endpoint.user_id) : null,
     admin
       .from("endpoint_alerts")
       .select("notify_email, notify_destination_ids")
@@ -157,7 +155,6 @@ async function contextFor(endpointId: string): Promise<AlertContext | null> {
       .eq("endpoint_id", endpointId),
   ]);
   // A failed read must not look like "no owner" or "notify no one".
-  if (ownerError) throw ownerError;
   if (settingsError) throw settingsError;
   if (destinationsError) throw destinationsError;
   const names = new Map<string, string>();
@@ -184,7 +181,7 @@ async function contextFor(endpointId: string): Promise<AlertContext | null> {
     name: endpoint.name,
     ownerEmail: owner?.email ?? null,
     // Where the owner's session is (users.home_site).
-    origin: homeOrigin(owner?.home_site),
+    origin: homeOrigin(owner?.homeSite),
     notifyEmail: settings?.notify_email ?? true,
     destinationIds: settings?.notify_destination_ids ?? [],
     destinationNames: names,
@@ -258,12 +255,13 @@ export function alertEmail(
   };
 }
 
+/** Whether it was delivered, or null when there is nothing to send. */
 async function sendToDestination(
   destinationId: string,
   event: AlertEventRow,
   context: AlertContext,
   text: string
-): Promise<boolean> {
+): Promise<boolean | null> {
   const { data, error } = await createAdminClient()
     .from("endpoint_destinations")
     .select("url, format, enabled, secret_encrypted")
@@ -277,7 +275,7 @@ async function sendToDestination(
   if (error) throw error;
   // Gone or switched off: nothing to send, and nothing to retry.
   if (!data || !data.enabled || data.format === "sheets" || data.format === "file_drop")
-    return true;
+    return null;
   const chat = data.format === "chat" || isSlackUrl(data.url) || isDiscordUrl(data.url);
   let outgoing;
   if (chat) {
@@ -287,7 +285,7 @@ async function sendToDestination(
       JSON.stringify(customChatPayload(text, data.url))
     );
   } else {
-    if (!data.secret_encrypted) return true;
+    if (!data.secret_encrypted) return null;
     const secret = decryptSigningSecret(byteaToBuffer(data.secret_encrypted));
     const body = JSON.stringify({
       type: event.resolved_at ? "alert.resolved" : "alert.opened",
@@ -314,7 +312,7 @@ async function sendToDestination(
   return isDelivered(result);
 }
 
-async function notifyOne(event: AlertEventRow): Promise<boolean> {
+async function notifyOne(event: AlertEventRow, reached: Set<string>): Promise<boolean> {
   const context = await contextFor(event.endpoint_id);
   if (!context) return true;
   const label = context.name?.trim() || context.slug;
@@ -324,7 +322,7 @@ async function notifyOne(event: AlertEventRow): Promise<boolean> {
   const { summary, lines } = describeAlert(event, label, destinationName);
   const link = `${context.origin.replace(/\/+$/, "")}/dashboard?endpoint=${encodeURIComponent(context.slug)}`;
   let ok = true;
-  if (context.notifyEmail && context.ownerEmail) {
+  if (context.notifyEmail && context.ownerEmail && !reached.has("email")) {
     const fix = alertFixPrompt(
       event,
       context.agentRepo,
@@ -339,23 +337,23 @@ async function notifyOne(event: AlertEventRow): Promise<boolean> {
         subject: email.subject,
         text: email.text,
       });
+      reached.add("email");
     } catch (error) {
       ok = false;
       reportError("[alerts] email failed", error, { alert: event.id });
     }
   }
   for (const destinationId of context.destinationIds) {
+    if (reached.has(destinationId)) continue;
     try {
-      if (
-        !(await sendToDestination(
-          destinationId,
-          event,
-          context,
-          `${summary}\n${lines.join("\n")}\n${link}`
-        ))
-      ) {
-        ok = false;
-      }
+      const delivered = await sendToDestination(
+        destinationId,
+        event,
+        context,
+        `${summary}\n${lines.join("\n")}\n${link}`
+      );
+      if (delivered) reached.add(destinationId);
+      else if (delivered === false) ok = false;
     } catch (error) {
       ok = false;
       reportError("[alerts] destination notice failed", error, { alert: event.id });
@@ -365,40 +363,58 @@ async function notifyOne(event: AlertEventRow): Promise<boolean> {
 }
 
 /** Sends what opened or resolved since the last pass; notices are leased, so each goes once. */
-export async function notifyAlerts(): Promise<number> {
+export async function notifyAlerts(): Promise<void> {
   const admin = createAdminClient();
   const { data, error } = await admin.rpc("claim_alert_notices", { p_limit: BATCH });
   if (error) throw error;
-  let sent = 0;
   for (const event of (data ?? []) as AlertEventRow[]) {
     const now = new Date().toISOString();
-    // Opened and resolved before anyone was told: nothing worth saying.
+    const key = `${event.id}${event.notified_open_at === null ? "o" : "r"}`;
+    const reached = reachedBy.get(key) ?? new Set();
+    // Resolved while its opening was still to be sent: that notice is dropped,
+    // and the end is told only if someone had heard of the alert.
     if (event.notified_open_at === null && event.resolved_at !== null) {
-      await admin
+      // After a restart a notice that was tried may have reached someone.
+      const heard = reachedBy.get(key)?.size ?? event.notify_attempts;
+      const { error: dropError } = await admin
         .from("alert_events")
-        .update({ notified_open_at: now, notified_resolve_at: now, notify_claimed_until: null })
+        .update({
+          notified_open_at: now,
+          ...(heard === 0 && { notified_resolve_at: now }),
+          notify_attempts: 0,
+          notify_claimed_until: null,
+        })
         .eq("id", event.id);
+      if (dropError) throw dropError;
+      reachedBy.delete(key);
       continue;
     }
+    reachedBy.set(key, reached);
     let ok = false;
     try {
-      ok = await notifyOne(event);
+      ok = await notifyOne(event, reached);
     } catch (error) {
       // One alert's failed read is retried with its attempts; the rest of the
       // batch is still sent.
       reportError("[alerts] notice failed", error, { alert: event.id });
     }
-    const update = ok
-      ? event.notified_open_at === null
-        ? { notified_open_at: now, notify_claimed_until: null }
-        : { notified_resolve_at: now, notify_claimed_until: null }
-      : { notify_attempts: event.notify_attempts + 1, notify_claimed_until: null };
+    const attempts = event.notify_attempts + 1;
+    // Sent or given up. The resolved notice gets tries of its own.
+    const settled = ok || attempts >= MAX_ATTEMPTS;
+    const update = settled
+      ? {
+          ...(event.notified_open_at === null
+            ? { notified_open_at: now }
+            : { notified_resolve_at: now }),
+          notify_attempts: 0,
+          notify_claimed_until: null,
+        }
+      : { notify_attempts: attempts, notify_claimed_until: null };
     const { error: updateError } = await admin
       .from("alert_events")
       .update(update)
       .eq("id", event.id);
     if (updateError) throw updateError;
-    if (ok) sent++;
+    if (settled) reachedBy.delete(key);
   }
-  return sent;
 }

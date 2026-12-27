@@ -1,6 +1,6 @@
 import { auditUserAction } from "@/lib/audit";
 import { authenticateSessionRequest } from "@/lib/api-auth";
-import { loggablePolarError, PolarConfigError } from "@/lib/polar";
+import { polarFailure } from "@/lib/billing/polar-failure";
 import { createTeamCustomerPortal, TeamBillingError } from "@/lib/supabase/team-billing";
 import { ERROR_STATUS } from "../shared";
 import { reportError } from "@/lib/observability";
@@ -47,12 +47,6 @@ export async function POST(request: Request, { params }: { params: Promise<{ tea
       teamId,
     });
 
-    if (error instanceof PolarConfigError) {
-      reportError("Team billing portal misconfigured", error);
-      return Response.json({ error: "Billing is not configured" }, { status: 500 });
-    }
-
-    reportError("Team billing portal failed", loggablePolarError(error));
-    return Response.json({ error: "Could not open billing. Please try again." }, { status: 500 });
+    return polarFailure("Team billing portal", error, "Could not open billing. Please try again.");
   }
 }

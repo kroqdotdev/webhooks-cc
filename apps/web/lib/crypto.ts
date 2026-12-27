@@ -98,9 +98,6 @@ export function decryptSigningSecret(ciphertext: Buffer): string {
   return openBytes(key, ciphertext).toString("utf8");
 }
 
-/**
- * Check if the signing secret key is configured.
- */
 export function isSigningKeyConfigured(): boolean {
   return getKey() !== null;
 }

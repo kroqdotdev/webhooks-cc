@@ -96,10 +96,14 @@ describe("shares and names", () => {
     globalThis.fetch = ok;
     await testClient().names.setPassword("acme-demo", "correct-horse");
     await testClient().names.clearPassword("acme-demo");
+    await testClient().names.setDomain("acme-demo", "preview.example.com");
+    await testClient().names.clearDomain("acme-demo");
     await testClient().names.release("acme-demo");
     expect(ok.mock.calls.map((c) => [c[1].method, c[0]])).toEqual([
       ["PUT", `${BASE_URL}/api/tunnel-names/acme-demo/password`],
       ["DELETE", `${BASE_URL}/api/tunnel-names/acme-demo/password`],
+      ["PUT", `${BASE_URL}/api/tunnel-names/acme-demo/domain`],
+      ["DELETE", `${BASE_URL}/api/tunnel-names/acme-demo/domain`],
       ["DELETE", `${BASE_URL}/api/tunnel-names/acme-demo`],
     ]);
     expect(JSON.parse(ok.mock.calls[0][1].body)).toEqual({ password: "correct-horse" });

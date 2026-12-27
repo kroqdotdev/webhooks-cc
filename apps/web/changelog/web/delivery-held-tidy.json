@@ -1,0 +1,4 @@
+{
+  "title": "Tidier request checks",
+  "items": ["The code that checks the fields of API requests was tidied; it answers as before"]
+}

@@ -412,6 +412,45 @@ describe("changeMonthlyBlocks", () => {
   });
 });
 
+describe("page overage used this period", () => {
+  const WINDOW = "2026-10-15T00:00:00+00:00";
+
+  function pagesAccount(overrides: Record<string, unknown>) {
+    tables.users = proAccount({
+      plan: "business",
+      credit_pages: 0,
+      page_block_pages: 0,
+      page_overage_active: true,
+      page_overage_max: 5_000,
+      page_overage_used: 400,
+      page_overage_period_start: WINDOW,
+      extra_domains: 0,
+      ...overrides,
+    });
+    // Off or paused, the balance has no overage left whatever was used.
+    mockFns.rpc.mockResolvedValue({
+      data: [{ window_start: WINDOW, allowance: 2_000, used: 2_000, credits: 0, overage_left: 0 }],
+      error: null,
+    });
+  }
+
+  it.each([
+    ["turned off, its maximum is 0", { page_overage_max: 0 }, 0, 400],
+    ["paused by a failed payment", { page_overage_active: false }, 5_000, 400],
+    [
+      "counted in an earlier period",
+      { page_overage_period_start: "2026-09-15T00:00:00+00:00" },
+      5_000,
+      0,
+    ],
+  ])("%s", async (_name, overrides, maxRequests, usedRequests) => {
+    pagesAccount(overrides);
+    await expect(getCapacityState(USER, "pages")).resolves.toMatchObject({
+      overage: { maxRequests, usedRequests },
+    });
+  });
+});
+
 describe("complimentary (staff) teams", () => {
   const TEAM = { kind: "team" as const, teamId: "team_1" };
   const message = "This team is complimentary and has no subscription to add to";
@@ -496,6 +535,20 @@ describe("setOverage: the maximum and the Polar call go together", () => {
       )
     ).rejects.toBe(refused);
     expect(maxWrites()).toEqual([]);
+  });
+
+  it("turns overage off when its products are no longer configured", async () => {
+    tables.users = proAccount({ page_overage_max: 5_000 });
+    tables.capacity_subscriptions = [overageRow({ kind: "page_overage" })];
+    await expect(setOverage(USER, "user_1", { enabled: false }, "pages")).resolves.toEqual({
+      kind: "updated",
+    });
+    expect(updates).toContainEqual(
+      expect.objectContaining({ table: "users", patch: { page_overage_max: 0 } })
+    );
+    await expect(setOverage(USER, "user_1", { enabled: true }, "pages")).rejects.toMatchObject({
+      code: "not_offered",
+    });
   });
 
   it("puts the previous maximum back when Polar refuses to end overage", async () => {

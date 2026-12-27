@@ -1,7 +1,7 @@
 import { auditUserAction } from "@/lib/audit";
 import { authenticateRequestRequireUser } from "@/lib/api-auth";
 import { reportError } from "@/lib/observability";
-import { applyRateLimitHeaders } from "@/lib/rate-limit";
+import { rateLimitedJson } from "@/lib/rate-limit";
 import { checkAccountRateLimit } from "@/lib/rate-limit-overrides";
 import { sharingOff, tunnelConfig } from "@/lib/tunnels/config";
 import { releaseName } from "@/lib/tunnels/names";
@@ -28,6 +28,7 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ n
     WINDOW_MS
   );
   if (rateLimit.response) return rateLimit.response;
+  const reply = rateLimitedJson(rateLimit);
 
   try {
     const plan = await tunnelPlanOf(auth.userId);
@@ -40,12 +41,8 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ n
       ...("error" in released ? { reason: released.error } : {}),
       targetId: name.slice(0, 40),
     });
-    if ("error" in released)
-      return applyRateLimitHeaders(
-        Response.json({ error: released.error }, { status: released.status }),
-        rateLimit
-      );
-    return applyRateLimitHeaders(Response.json({ ok: true }), rateLimit);
+    if ("error" in released) return reply({ error: released.error }, released.status);
+    return reply({ ok: true });
   } catch (error) {
     reportError("Failed to release a tunnel name", error);
     return Response.json({ error: "Internal server error" }, { status: 500 });

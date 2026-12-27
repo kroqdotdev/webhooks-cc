@@ -7,10 +7,18 @@
  */
 
 /**
- * The API's `liveResponse` on a request (the same shape as
- * `LiveResponseRecord` in lib/supabase/requests.ts): `status` is what the
- * sender got, `outcome` whether the app answered or why not, `body` the first
- * 64 KB as UTF-8 text or base64.
+ * The API's `liveResponse` on a request: what the local app answered a live
+ * capture (`whk tunnel --live`; the column is from migration 00091, written
+ * by 00092's record_live_response()), or what stood in for an answer.
+ * `outcome` is "answered" when the app answered, else, each a 503 (502 or
+ * 504 in rows from before November 2026): "offline" (no live session),
+ * "timeout" (no answer within 25 s), "unreachable" (nothing on the port, or
+ * the edge out of reach), "busy" or "refused": 400 for a path that would
+ * have left the endpoint, 503 for an answer not passed back (a download, a
+ * script or another non-API type, a stated size over 1 MB), or the app's own
+ * status when the answer streamed past 1 MB and was cut off.
+ * `status` is what the sender got; `body` holds the first 64 KB as UTF-8
+ * text or base64.
  */
 export interface LiveResponse {
   status: number | null;
@@ -22,7 +30,7 @@ export interface LiveResponse {
   outcome: "answered" | "offline" | "timeout" | "unreachable" | "busy" | "refused";
 }
 
-const OUTCOMES = new Set<LiveResponse["outcome"]>([
+export const LIVE_RESPONSE_OUTCOMES = new Set<LiveResponse["outcome"]>([
   "answered",
   "offline",
   "timeout",
@@ -42,7 +50,7 @@ export function readLiveResponse(value: unknown): LiveResponse | null {
     raw.status <= 599
       ? raw.status
       : null;
-  const outcome = OUTCOMES.has(raw.outcome as LiveResponse["outcome"])
+  const outcome = LIVE_RESPONSE_OUTCOMES.has(raw.outcome as LiveResponse["outcome"])
     ? (raw.outcome as LiveResponse["outcome"])
     : "answered";
   if (status === null && outcome === "answered") return null;

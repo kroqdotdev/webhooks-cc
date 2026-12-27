@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { SiteHeader } from "@/components/nav/site-header";
 import { InlineLoading, PageLoading } from "@/components/page-loading";
-import { SupabaseAuthProvider, useAuth } from "@/components/providers/supabase-auth-provider";
+import { useAuth } from "@/components/providers/supabase-auth-provider";
 import { MfaGate } from "@/components/auth/mfa-challenge";
 import { CheckoutReview, type CheckoutReviewData } from "@/components/billing/checkout-review";
 import { supersededExplanation } from "@/lib/billing/superseded-copy";
@@ -20,6 +20,7 @@ import {
   type OpenAnswer,
 } from "@/lib/billing/checkout-page-flow";
 import { createClient } from "@/lib/supabase/client";
+import { isUuid } from "@/lib/uuid";
 
 // A checkout link's page (lib/billing/checkout-links.ts): an agent or tool
 // made a link for something the account can buy, and the person opens it
@@ -32,11 +33,9 @@ import { createClient } from "@/lib/supabase/client";
 
 export default function CheckoutLinkPage() {
   return (
-    <SupabaseAuthProvider>
-      <MfaGate>
-        <CheckoutLinkContent />
-      </MfaGate>
-    </SupabaseAuthProvider>
+    <MfaGate>
+      <CheckoutLinkContent />
+    </MfaGate>
   );
 }
 
@@ -53,23 +52,11 @@ type Phase =
   | { kind: "refused"; message: string }
   | { kind: "failed"; message: string; retry: "review" | "open" };
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/** The phase for a refusal from either route (refusalPhase()). */
-function refusal(
-  response: Response,
-  result: ApiAnswer,
-  fallback: string,
-  retry: "review" | "open"
-): Phase {
-  return refusalPhase(response.status, result, fallback, retry);
-}
-
 function CheckoutLinkContent() {
   const { isAuthenticated, isLoading, session } = useAuth();
   const router = useRouter();
   const params = useParams<{ id: string }>();
-  const id = typeof params.id === "string" && UUID.test(params.id) ? params.id : null;
+  const id = typeof params.id === "string" && isUuid(params.id) ? params.id : null;
   const [phase, setPhase] = useState<Phase>({ kind: "loading" });
   const loaded = useRef(false);
   // False once the person has left the page (a client navigation from the
@@ -99,7 +86,7 @@ function CheckoutLinkContent() {
       });
       const result = (await response.json()) as ApiAnswer & { review?: CheckoutReviewData };
       if (!response.ok || !result.review) {
-        setPhase(refusal(response, result, failed, "review"));
+        setPhase(refusalPhase(response.status, result, failed, "review"));
         return;
       }
       const review = result.review;
@@ -152,10 +139,6 @@ function CheckoutLinkContent() {
       }
       if (outcome.kind === "refusal") {
         setPhase(outcome.phase);
-        return;
-      }
-      if (outcome.kind === "failed") {
-        setPhase({ kind: "failed", message: failed, retry: "open" });
         return;
       }
       const result = outcome.answer;

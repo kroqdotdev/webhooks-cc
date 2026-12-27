@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ParsedEmail } from "@webhooks-cc/sdk/email";
-import { clipText, fitAttachment, fitParsed, fitRows, MAX_PARSED_BYTES } from "./fit";
+import { clipText } from "@/lib/clip-text";
+import { fitAttachment, fitParsed, fitRows, MAX_PARSED_BYTES } from "./fit";
 
 const EMOJI = String.fromCodePoint(0x1f4e6);
 

@@ -90,7 +90,6 @@ describe("toolConnectSources", () => {
         if (source.startsWith("https://*.")) {
           // A provider domain of at least two labels: never a wildcard over a public suffix.
           expect(source, tool.slug).toMatch(/^https:\/\/\*\.[a-z0-9-]+(?:\.[a-z0-9-]+)+$/);
-          expect(source.split(".").length, tool.slug).toBeGreaterThanOrEqual(3);
           continue;
         }
         expect(source, tool.slug).toMatch(/^https:\/\/[a-z0-9.-]+$/);

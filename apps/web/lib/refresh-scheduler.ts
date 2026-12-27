@@ -10,12 +10,10 @@ export function createRefreshScheduler({
   run,
   settleMs,
   minIntervalMs,
-  now = () => Date.now(),
 }: {
   run: () => void;
   settleMs: number;
   minIntervalMs: number;
-  now?: () => number;
 }) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let lastRunAt = -Infinity;
@@ -23,10 +21,10 @@ export function createRefreshScheduler({
   return {
     schedule() {
       if (timer !== undefined) return;
-      const delay = Math.max(settleMs, lastRunAt + minIntervalMs - now());
+      const delay = Math.max(settleMs, lastRunAt + minIntervalMs - Date.now());
       timer = setTimeout(() => {
         timer = undefined;
-        lastRunAt = now();
+        lastRunAt = Date.now();
         run();
       }, delay);
     },

@@ -1,6 +1,4 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { createClient } from "@supabase/supabase-js";
-import { generateApiKey, hashApiKey } from "@/lib/supabase/api-keys";
 import { createEndpointForUser } from "@/lib/supabase/endpoints";
 import { GET as listRoute } from "@/app/api/endpoints/route";
 import { GET as getRoute } from "@/app/api/endpoints/[slug]/route";
@@ -8,6 +6,9 @@ import {
   DELETE as unfavoriteRoute,
   PUT as favoriteRoute,
 } from "@/app/api/endpoints/[slug]/favorite/route";
+import { adminClient } from "./helpers/clients";
+import { createApiKey, createTestAccount } from "./helpers/accounts";
+import { activateTeam, createTestTeam, shareEndpoint } from "./helpers/teams";
 
 /**
  * Favourite endpoints (migration 00079): each person's own, team members
@@ -15,13 +16,7 @@ import {
  * endpoint the caller cannot open, and gone with the endpoint.
  */
 
-if (!process.env.SUPABASE_URL) throw new Error("SUPABASE_URL env var required");
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!SERVICE_ROLE_KEY) throw new Error("SUPABASE_SERVICE_ROLE_KEY env var required");
-
-const admin = createClient(process.env.SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+const admin = adminClient();
 const userIds: string[] = [];
 const teamIds: string[] = [];
 
@@ -32,23 +27,8 @@ afterAll(async () => {
 
 async function account(): Promise<{ userId: string; apiKey: string }> {
   const email = `test-endpoint-favorites-${Date.now()}-${userIds.length}@webhooks-test.local`;
-  const { data, error } = await admin.auth.admin.createUser({
-    email,
-    password: "TestPassword123!",
-    email_confirm: true,
-  });
-  if (error) throw error;
-  const userId = data.user!.id;
-  userIds.push(userId);
-  const apiKey = generateApiKey();
-  const { error: keyError } = await admin.from("api_keys").insert({
-    user_id: userId,
-    key_hash: hashApiKey(apiKey),
-    key_prefix: apiKey.slice(0, 12),
-    name: "Endpoint favourites test",
-  });
-  if (keyError) throw keyError;
-  return { userId, apiKey };
+  const userId = await createTestAccount(email, { track: userIds });
+  return { userId, apiKey: (await createApiKey(userId)).raw };
 }
 
 const params = (slug: string) => ({ params: Promise.resolve({ slug }) });
@@ -112,31 +92,12 @@ describe("endpoint favourites", () => {
     expect((await favorite(stranger.apiKey, endpoint.slug, true)).status).toBe(404);
     expect((await favorite(stranger.apiKey, "no-such-endpoint", true)).status).toBe(404);
 
-    const { data: team, error: teamError } = await admin
-      .from("teams")
-      .insert({
-        name: `Favourites team ${Date.now()}`,
-        created_by: owner.userId,
-        subscription_status: "active",
-        seats: 2,
-        request_limit: 200_000,
-        requests_used: 0,
-        period_start: new Date().toISOString(),
-        period_end: new Date(Date.now() + 30 * 86_400_000).toISOString(),
-      })
-      .select("id")
-      .single();
-    if (teamError) throw teamError;
-    teamIds.push(team.id);
-    const { error: membersError } = await admin.from("team_members").insert([
-      { team_id: team.id, user_id: owner.userId, role: "owner" },
-      { team_id: team.id, user_id: member.userId, role: "member" },
-    ]);
-    if (membersError) throw membersError;
-    const { error: shareError } = await admin
-      .from("team_endpoints")
-      .insert({ team_id: team.id, endpoint_id: endpoint.id, shared_by: owner.userId });
-    if (shareError) throw shareError;
+    const teamId = await createTestTeam(owner.userId, {
+      members: [member.userId],
+      track: teamIds,
+    });
+    await activateTeam(teamId, 2);
+    await shareEndpoint(teamId, endpoint.id, owner.userId);
 
     expect((await favorite(member.apiKey, endpoint.slug, true)).status).toBe(200);
     const asMember = await listed(member.apiKey);
@@ -161,7 +122,7 @@ describe("endpoint favourites", () => {
     const { error: revokeError } = await admin
       .from("team_endpoints")
       .delete()
-      .eq("team_id", team.id)
+      .eq("team_id", teamId)
       .eq("endpoint_id", endpoint.id);
     if (revokeError) throw revokeError;
     expect((await favorite(member.apiKey, endpoint.slug, false)).status).toBe(404);

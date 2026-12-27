@@ -1,3 +1,6 @@
+// scripts/build-pagefind.mjs loads this file with plain Node, which only strips
+// types: no "@/" imports, and no enums or other TypeScript that emits code.
+
 function toRelativeUrl(url: string): URL {
   return new URL(url, "https://docs.webhooks.cc");
 }

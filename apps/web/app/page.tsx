@@ -2,6 +2,8 @@ import { signInHref, signUpHref } from "@/lib/signup-source";
 import { GITHUB_REPO_URL, STARS_FLOOR } from "@/lib/github";
 import { GitHubIcon } from "@/components/ui/icons";
 import Link from "next/link";
+import { TextLink } from "@/components/ui/text-link";
+import type { ComponentProps } from "react";
 import { CookieSettingsLink } from "@/components/providers/cookie-consent";
 import { SiteHeader } from "@/components/nav/site-header";
 import { StartFreeCTA } from "@/components/landing/start-free-cta";
@@ -17,6 +19,7 @@ import {
   Star,
   Mail,
   Webhook,
+  type LucideIcon,
 } from "lucide-react";
 import { InstallCards } from "@/components/landing/install-cards";
 import { FAQAccordion } from "@/components/landing/faq-accordion";
@@ -37,7 +40,7 @@ import {
   howToSchema,
   type FAQItem,
 } from "@/lib/schemas";
-import { createClient } from "@supabase/supabase-js";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { Card } from "@/components/ui/card";
 import { CodeBox } from "@/components/ui/code";
 
@@ -85,20 +88,6 @@ interface SiteStats {
   total_users: number;
 }
 
-// Untyped client for site_stats (not in generated Database type yet).
-// Cached at module scope so it's reused across renders.
-let _statsClient: ReturnType<typeof createClient> | null = null;
-function getStatsClient() {
-  if (_statsClient) return _statsClient;
-  const url = process.env.SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !key) return null;
-  _statsClient = createClient(url, key, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-  return _statsClient;
-}
-
 function isSiteStats(value: unknown): value is SiteStats {
   const stats = value as Partial<SiteStats> | null;
   return (
@@ -139,9 +128,10 @@ async function getPublicSiteStats(): Promise<SiteStats | null> {
 
 async function getSiteStats(): Promise<SiteStats | null> {
   try {
-    const supabase = getStatsClient();
-    if (!supabase) return getPublicSiteStats();
-    const { data, error } = await supabase
+    if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
+      return getPublicSiteStats();
+    }
+    const { data, error } = await createAdminClient()
       .from("site_stats")
       .select("total_webhooks, total_endpoints, total_users")
       .eq("id", 1)
@@ -248,6 +238,25 @@ const FOOTER_PROVIDERS = [
   { href: "/webhooks/paypal", label: "PayPal webhooks" },
   { href: "/webhooks", label: "All providers" },
 ];
+
+function FeatureIcon({ icon: Icon }: { icon: LucideIcon }) {
+  return (
+    <div className="w-12 h-12 border rounded-md flex items-center justify-center mb-4 shadow-surface bg-muted">
+      <Icon className="h-6 w-6 text-foreground" />
+    </div>
+  );
+}
+
+function FooterLink(props: ComponentProps<typeof Link>) {
+  return (
+    <li>
+      <Link
+        {...props}
+        className="inline-block py-1.5 text-muted-foreground hover:text-foreground"
+      />
+    </li>
+  );
+}
 
 /**
  * Counts shown under the hero only once they help: a small number reads as a
@@ -485,9 +494,7 @@ export default async function Home() {
           {/* Phones show the titles only, two to a row, to keep the page short. */}
           <div className="grid grid-cols-2 md:grid-cols-3 gap-3 md:gap-6 max-md:[&_.ui-card>p]:hidden max-md:[&_h3]:text-base max-md:[&_h3]:mb-0">
             <Card interactive>
-              <div className="w-12 h-12 border rounded-md flex items-center justify-center mb-4 shadow-surface bg-muted">
-                <Eye className="h-6 w-6 text-foreground" />
-              </div>
+              <FeatureIcon icon={Eye} />
               <h3 className="font-bold text-xl mb-2">See requests the moment they arrive</h3>
               <p className="text-muted-foreground">
                 Headers, body, query params: formatted, searchable, and exportable as JSON or CSV.
@@ -496,35 +503,20 @@ export default async function Home() {
             </Card>
 
             <Card interactive>
-              <div className="w-12 h-12 border rounded-md flex items-center justify-center mb-4 shadow-surface bg-muted">
-                <Zap className="h-6 w-6 text-foreground" />
-              </div>
+              <FeatureIcon icon={Zap} />
               <h3 className="font-bold text-xl mb-2">Send signed provider test webhooks</h3>
               <p className="text-muted-foreground">
                 Realistic payloads with correct signature headers for{" "}
-                <Link href="/webhooks/stripe" className="text-primary font-bold hover:underline">
-                  Stripe
-                </Link>
-                ,{" "}
-                <Link href="/webhooks/github" className="text-primary font-bold hover:underline">
-                  GitHub
-                </Link>
-                ,{" "}
-                <Link href="/webhooks/shopify" className="text-primary font-bold hover:underline">
-                  Shopify
-                </Link>
-                , and{" "}
-                <Link href="/webhooks" className="text-primary font-bold hover:underline">
-                  30+ more
-                </Link>
-                . Test your verification code end-to-end.
+                <TextLink href="/webhooks/stripe">Stripe</TextLink>,{" "}
+                <TextLink href="/webhooks/github">GitHub</TextLink>,{" "}
+                <TextLink href="/webhooks/shopify">Shopify</TextLink>, and{" "}
+                <TextLink href="/webhooks">30+ more</TextLink>. Test your verification code
+                end-to-end.
               </p>
             </Card>
 
             <Card interactive>
-              <div className="w-12 h-12 border rounded-md bg-muted flex items-center justify-center mb-4 shadow-surface">
-                <Reply className="h-6 w-6" />
-              </div>
+              <FeatureIcon icon={Reply} />
               <h3 className="font-bold text-xl mb-2">Return custom mock responses</h3>
               <p className="text-muted-foreground">
                 Set status codes, headers, and body per endpoint, pick one by rules, and fill in{" "}
@@ -534,9 +526,7 @@ export default async function Home() {
             </Card>
 
             <Card interactive>
-              <div className="w-12 h-12 border rounded-md flex items-center justify-center mb-4 shadow-surface bg-muted">
-                <Terminal className="h-6 w-6 text-foreground" />
-              </div>
+              <FeatureIcon icon={Terminal} />
               <h3 className="font-bold text-xl mb-2">Forward to localhost. Assert in CI.</h3>
               <p className="text-muted-foreground">
                 <code className="font-mono font-bold">whk tunnel</code> forwards webhooks to your
@@ -546,9 +536,7 @@ export default async function Home() {
             </Card>
 
             <Card interactive>
-              <div className="w-12 h-12 border rounded-md flex items-center justify-center mb-4 shadow-surface bg-muted">
-                <Bot className="h-6 w-6 text-foreground" />
-              </div>
+              <FeatureIcon icon={Bot} />
               <h3 className="font-bold text-xl mb-2">Let your AI agent debug webhooks</h3>
               <p className="text-muted-foreground">
                 Connect Claude Code, Cursor, VS Code, Codex, claude.ai or ChatGPT to the remote MCP
@@ -558,9 +546,7 @@ export default async function Home() {
             </Card>
 
             <Card interactive>
-              <div className="w-12 h-12 border rounded-md flex items-center justify-center mb-4 shadow-surface bg-muted">
-                <Users className="h-6 w-6 text-foreground" />
-              </div>
+              <FeatureIcon icon={Users} />
               <h3 className="font-bold text-xl mb-2">
                 Collaborate with your team{" "}
                 <span className="inline-block text-xs bg-secondary text-secondary-foreground px-2 py-0.5 border rounded-md align-middle shadow-surface">
@@ -587,9 +573,7 @@ export default async function Home() {
 
             <div className="grid md:grid-cols-2 gap-6">
               <Card interactive className="block group" render={<Link href="/email-testing" />}>
-                <div className="w-12 h-12 border rounded-md flex items-center justify-center mb-4 shadow-surface bg-muted">
-                  <Mail className="h-6 w-6 text-foreground" />
-                </div>
+                <FeatureIcon icon={Mail} />
                 <h4 className="font-bold text-xl mb-2 group-hover:text-primary transition-colors">
                   Test signup, login and reset emails
                 </h4>
@@ -604,9 +588,7 @@ export default async function Home() {
               </Card>
 
               <Card interactive className="block group" render={<Link href="/email-to-webhook" />}>
-                <div className="w-12 h-12 border rounded-md flex items-center justify-center mb-4 shadow-surface bg-muted">
-                  <Webhook className="h-6 w-6 text-foreground" />
-                </div>
+                <FeatureIcon icon={Webhook} />
                 <h4 className="font-bold text-xl mb-2 group-hover:text-primary transition-colors">
                   Turn inbound email into a webhook
                 </h4>
@@ -691,8 +673,8 @@ export default async function Home() {
             <h2 className="text-3xl md:text-4xl font-bold mb-4">Straightforward pricing</h2>
             <p className="text-xl text-muted-foreground">
               Every plan has the full toolset. Pro raises the limits; Business adds attachment
-              parsing, more layouts, custom domains, file drops and longer retention. Add Teams when
-              you need to work together.
+              parsing, more layouts, custom email domains, file drops and longer retention. Add
+              Teams when you need to work together.
             </p>
           </div>
 
@@ -881,78 +863,15 @@ export default async function Home() {
             <div>
               <p className="font-bold mb-4">Product</p>
               <ul className="space-y-0.5 text-sm">
-                <li>
-                  <Link
-                    href="/docs"
-                    className="inline-block py-1.5 text-muted-foreground hover:text-foreground"
-                  >
-                    Documentation
-                  </Link>
-                </li>
-                <li>
-                  <Link
-                    href="/installation"
-                    className="inline-block py-1.5 text-muted-foreground hover:text-foreground"
-                  >
-                    Installation
-                  </Link>
-                </li>
-                <li>
-                  <Link
-                    href="/email-testing"
-                    className="inline-block py-1.5 text-muted-foreground hover:text-foreground"
-                  >
-                    Email testing
-                  </Link>
-                </li>
-                <li>
-                  <Link
-                    href="/email-to-webhook"
-                    className="inline-block py-1.5 text-muted-foreground hover:text-foreground"
-                  >
-                    Email to webhook
-                  </Link>
-                </li>
-                <li>
-                  <Link
-                    href="/share"
-                    className="inline-block py-1.5 text-muted-foreground hover:text-foreground"
-                  >
-                    Share localhost
-                  </Link>
-                </li>
-                <li>
-                  <Link
-                    href="/pricing"
-                    className="inline-block py-1.5 text-muted-foreground hover:text-foreground"
-                  >
-                    Pricing
-                  </Link>
-                </li>
-                <li>
-                  <Link
-                    href="/for-teams"
-                    className="inline-block py-1.5 text-muted-foreground hover:text-foreground"
-                  >
-                    Teams
-                  </Link>
-                </li>
-                <li>
-                  <Link
-                    href="/compare"
-                    className="inline-block py-1.5 text-muted-foreground hover:text-foreground"
-                  >
-                    Compare
-                  </Link>
-                </li>
-                <li>
-                  <Link
-                    href="/tools"
-                    className="inline-block py-1.5 text-muted-foreground hover:text-foreground"
-                  >
-                    Free tools
-                  </Link>
-                </li>
+                <FooterLink href="/docs">Documentation</FooterLink>
+                <FooterLink href="/installation">Installation</FooterLink>
+                <FooterLink href="/email-testing">Email testing</FooterLink>
+                <FooterLink href="/email-to-webhook">Email to webhook</FooterLink>
+                <FooterLink href="/share">Share localhost</FooterLink>
+                <FooterLink href="/pricing">Pricing</FooterLink>
+                <FooterLink href="/for-teams">Teams</FooterLink>
+                <FooterLink href="/compare">Compare</FooterLink>
+                <FooterLink href="/tools">Free tools</FooterLink>
                 {TOOLS.map((tool) => (
                   <li key={tool.slug}>
                     <a
@@ -963,123 +882,42 @@ export default async function Home() {
                     </a>
                   </li>
                 ))}
-                <li>
-                  <Link
-                    href={signInHref("page:/")}
-                    className="inline-block py-1.5 text-muted-foreground hover:text-foreground"
-                  >
-                    Dashboard
-                  </Link>
-                </li>
-                <li>
-                  <Link
-                    href="/changelog"
-                    prefetch={false}
-                    className="inline-block py-1.5 text-muted-foreground hover:text-foreground"
-                  >
-                    Changelog
-                  </Link>
-                </li>
+                <FooterLink href={signInHref("page:/")}>Dashboard</FooterLink>
+                <FooterLink href="/changelog" prefetch={false}>
+                  Changelog
+                </FooterLink>
               </ul>
             </div>
             <div>
               <p className="font-bold mb-4">Providers</p>
               <ul className="space-y-0.5 text-sm">
                 {FOOTER_PROVIDERS.map((item) => (
-                  <li key={item.href}>
-                    <Link
-                      href={item.href}
-                      className="inline-block py-1.5 text-muted-foreground hover:text-foreground"
-                    >
-                      {item.label}
-                    </Link>
-                  </li>
+                  <FooterLink key={item.href} href={item.href}>
+                    {item.label}
+                  </FooterLink>
                 ))}
               </ul>
             </div>
             <div>
               <p className="font-bold mb-4">Resources</p>
               <ul className="space-y-0.5 text-sm">
-                <li>
-                  <Link
-                    href="/docs/cli"
-                    className="inline-block py-1.5 text-muted-foreground hover:text-foreground"
-                  >
-                    CLI Reference
-                  </Link>
-                </li>
-                <li>
-                  <Link
-                    href="/docs/sdk"
-                    className="inline-block py-1.5 text-muted-foreground hover:text-foreground"
-                  >
-                    SDK Reference
-                  </Link>
-                </li>
-                <li>
-                  <Link
-                    href="/docs/mcp"
-                    className="inline-block py-1.5 text-muted-foreground hover:text-foreground"
-                  >
-                    MCP Server
-                  </Link>
-                </li>
-                <li>
-                  <Link
-                    href="/docs/support"
-                    className="inline-block py-1.5 text-muted-foreground hover:text-foreground"
-                  >
-                    Support and Security
-                  </Link>
-                </li>
-                <li>
-                  <Link
-                    href="/blog"
-                    className="inline-block py-1.5 text-muted-foreground hover:text-foreground"
-                  >
-                    Blog
-                  </Link>
-                </li>
+                <FooterLink href="/docs/cli">CLI Reference</FooterLink>
+                <FooterLink href="/docs/sdk">SDK Reference</FooterLink>
+                <FooterLink href="/docs/mcp">MCP Server</FooterLink>
+                <FooterLink href="/docs/support">Support and Security</FooterLink>
+                <FooterLink href="/blog">Blog</FooterLink>
               </ul>
             </div>
             <div>
               <p className="font-bold mb-4">Legal</p>
               <ul className="space-y-0.5 text-sm">
-                <li>
-                  <Link
-                    href="/privacy"
-                    className="inline-block py-1.5 text-muted-foreground hover:text-foreground"
-                  >
-                    Privacy Policy
-                  </Link>
-                </li>
-                <li>
-                  <Link
-                    href="/terms"
-                    className="inline-block py-1.5 text-muted-foreground hover:text-foreground"
-                  >
-                    Terms of Service
-                  </Link>
-                </li>
-                <li>
-                  <Link
-                    href="/subprocessors"
-                    className="inline-block py-1.5 text-muted-foreground hover:text-foreground"
-                  >
-                    Subprocessors
-                  </Link>
-                </li>
+                <FooterLink href="/privacy">Privacy Policy</FooterLink>
+                <FooterLink href="/terms">Terms of Service</FooterLink>
+                <FooterLink href="/subprocessors">Subprocessors</FooterLink>
                 <li>
                   <CookieSettingsLink className="inline-block py-1.5 text-muted-foreground hover:text-foreground" />
                 </li>
-                <li>
-                  <Link
-                    href="/support"
-                    className="inline-block py-1.5 text-muted-foreground hover:text-foreground"
-                  >
-                    Support
-                  </Link>
-                </li>
+                <FooterLink href="/support">Support</FooterLink>
                 <li>
                   <a
                     href="https://status.webhooks.cc"

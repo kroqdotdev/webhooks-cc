@@ -84,8 +84,7 @@ export type OpenAnswer = ApiAnswer & {
 export type OpenOutcome =
   | { kind: "redirect"; summary: string; url: string }
   | { kind: "settled"; answer: OpenAnswer }
-  | { kind: "refusal"; phase: RefusalPhase }
-  | { kind: "failed" };
+  | { kind: "refusal"; phase: RefusalPhase };
 
 /**
  * Opens the link: twice at most, since another tab may be making the
@@ -99,7 +98,7 @@ export async function runOpen(deps: {
   active: () => boolean;
   failed: string;
 }): Promise<OpenOutcome | null> {
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; ; attempt++) {
     const { ok, status, answer } = await deps.request();
     if (!deps.active()) return null;
     if (ok && answer.status === "redirect" && answer.url) {
@@ -113,5 +112,4 @@ export async function runOpen(deps: {
     }
     return { kind: "refusal", phase: refusalPhase(status, answer, deps.failed, "open") };
   }
-  return { kind: "failed" };
 }

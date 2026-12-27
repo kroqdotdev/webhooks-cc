@@ -103,37 +103,18 @@ export function trackEndpointDeleted() {
   capture("endpoint_deleted");
 }
 
-export function trackEndpointUpdated(fields: string[]) {
-  capture("endpoint_updated", { fields });
-}
-
-export function trackMockResponseConfigured(statusCode: number, hasBody: boolean) {
-  capture("mock_response_configured", { status_code: statusCode, has_body: hasBody });
-}
-
-/** Compare previous and current endpoint state, fire relevant tracking events. */
-export function trackEndpointSaved(
-  prev: {
-    name: string;
-    mockStatus: string;
-    mockBody: string;
-  },
-  next: {
-    name: string;
-    mockStatus: string;
-    mockBody: string;
-  }
+/** Reports a saved endpoint whose default response changed, and what it was set to unless cleared. */
+export function trackMockResponseSaved(
+  prev: { status: string; body: string },
+  next: { status: string; body: string }
 ) {
-  const changedFields: string[] = [];
-  if (next.name !== prev.name) changedFields.push("name");
-
-  const nextHasMock = Boolean(next.mockBody) || next.mockStatus !== "200";
-  const mockChanged = next.mockStatus !== prev.mockStatus || next.mockBody !== prev.mockBody;
-
-  if (mockChanged) changedFields.push("mock_response");
-  if (changedFields.length > 0) trackEndpointUpdated(changedFields);
-  if (mockChanged && nextHasMock) {
-    trackMockResponseConfigured(parseInt(next.mockStatus, 10) || 200, Boolean(next.mockBody));
+  if (next.status === prev.status && next.body === prev.body) return;
+  capture("endpoint_updated", { fields: ["mock_response"] });
+  if (next.body || next.status !== "200") {
+    capture("mock_response_configured", {
+      status_code: parseInt(next.status, 10) || 200,
+      has_body: Boolean(next.body),
+    });
   }
 }
 

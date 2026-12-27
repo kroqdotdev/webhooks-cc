@@ -1,3 +1,4 @@
+import type { Condition } from "@webhooks-cc/sdk";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ChevronRight } from "lucide-react";
@@ -5,6 +6,7 @@ import { SiteHeader } from "@/components/nav/site-header";
 import { EmailToJson } from "@/components/mailhooks/email-to-json";
 import { MailhooksFooter } from "@/components/mailhooks/mailhooks-footer";
 import { UseTemplateButton } from "@/components/mailhooks/use-template-button";
+import { OP_LABELS } from "@/lib/condition-labels";
 import { LAYOUT_TEMPLATES, layoutTemplate } from "@/lib/layout-templates";
 import { mailhooksMetadata } from "@/lib/mailhooks-seo";
 import { Button } from "@/components/ui/button";
@@ -169,18 +171,10 @@ export default async function SenderPage({ params }: { params: Promise<{ sender:
 }
 
 /** The layout's conditions as one plain sentence. */
-function matchSentence(conditions: { name?: string; op?: string; value?: unknown }[]): string {
+function matchSentence(conditions: Condition[]): string {
   if (conditions.length === 0) return "It applies to every email the endpoint receives.";
-  const ops: Record<string, string> = {
-    contains: "contains",
-    equals: "is",
-    starts_with: "starts with",
-    ends_with: "ends with",
-    matches: "matches",
-  };
   const parts = conditions.map(
-    (c) =>
-      `the ${c.name ?? "email"} ${ops[c.op ?? ""] ?? c.op ?? "matches"} "${String(c.value ?? "")}"`
+    (c) => `the ${c.name ?? "email"} ${OP_LABELS[c.op]} "${c.value ?? ""}"`
   );
   return `It applies when ${parts.join(" and ")}.`;
 }

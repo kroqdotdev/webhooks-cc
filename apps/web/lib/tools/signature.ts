@@ -6,6 +6,7 @@ import {
   type VerifyProvider,
 } from "@webhooks-cc/sdk";
 import { getWebProviderInfo, getWebProviderLabel } from "@/lib/provider-catalog";
+import type { AnswerExplanation } from "./answer";
 
 /**
  * The webhook signature checker's logic. Two things, both in the browser
@@ -515,15 +516,6 @@ export function headerLines(headers: readonly (readonly [string, string])[]): st
   return headers.map(([name, value]) => `${name}: ${value}`).join("\n");
 }
 
-/** The verdict shapes the page shows; the same as a provider's answer on the sender tools. */
-export interface SignatureVerdict {
-  outcome: "ok" | "failed";
-  title: string;
-  detail: string;
-  /** Something to know besides the verdict (a timestamp too old for the provider's own check). */
-  warning?: string;
-}
-
 /** "62 minutes", "3 hours", "2 days". */
 function age(seconds: number): string {
   const minutes = Math.round(seconds / 60);
@@ -534,7 +526,7 @@ function age(seconds: number): string {
 }
 
 /** Said when the request's timestamp is past the providers' tolerance, or in the future. */
-function timestampWarning(preset: SignaturePreset, ageSeconds: number | null | undefined) {
+function timestampWarning(ageSeconds: number | null | undefined) {
   if (ageSeconds === null || ageSeconds === undefined) return undefined;
   const limit = TIMESTAMP_TOLERANCE_SECONDS / 60;
   if (ageSeconds > TIMESTAMP_TOLERANCE_SECONDS) {
@@ -558,8 +550,8 @@ export function explainProviderCheck(
     unreadable?: string | null;
     ageSeconds?: number | null;
   }
-): SignatureVerdict {
-  const warning = timestampWarning(preset, result.ageSeconds);
+): AnswerExplanation {
+  const warning = timestampWarning(result.ageSeconds);
   if (result.valid) {
     return {
       outcome: "ok",
@@ -596,7 +588,7 @@ export function explainProviderCheck(
 }
 
 /** What comparing a computed HMAC with a pasted signature means. */
-export function explainComparison(match: boolean): SignatureVerdict {
+export function explainComparison(match: boolean): AnswerExplanation {
   return match
     ? {
         outcome: "ok",

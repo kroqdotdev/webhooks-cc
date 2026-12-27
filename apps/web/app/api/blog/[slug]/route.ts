@@ -1,5 +1,5 @@
 import { after } from "next/server";
-import { updateBlogPostSchema } from "@/lib/blog-api-schema";
+import { MAX_POST_BYTES, updateBlogPostSchema } from "@/lib/blog-api-schema";
 import { verifyBlogSecret } from "@/lib/blog-api-auth";
 import { revalidateBlogPost } from "@/lib/blog-revalidate";
 import {
@@ -12,10 +12,6 @@ import { parseJsonBodyWith } from "@/lib/request-validation";
 
 export async function GET(request: Request, { params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
-
-  if (!slug) {
-    return Response.json({ error: "missing_slug" }, { status: 400 });
-  }
 
   try {
     const post = await getAnyBlogPostBySlug(slug);
@@ -35,17 +31,11 @@ export async function GET(request: Request, { params }: { params: Promise<{ slug
   }
 }
 
-// A post's content is long: well past the default body limit.
-const MAX_POST_BYTES = 2 * 1024 * 1024;
-
 export async function PATCH(request: Request, { params }: { params: Promise<{ slug: string }> }) {
   const authError = verifyBlogSecret(request);
   if (authError) return authError;
 
   const { slug } = await params;
-  if (!slug) {
-    return Response.json({ error: "missing_slug" }, { status: 400 });
-  }
 
   const parsed = await parseJsonBodyWith(request, updateBlogPostSchema, {
     message: "invalid_body",
@@ -75,9 +65,6 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ s
   if (authError) return authError;
 
   const { slug } = await params;
-  if (!slug) {
-    return Response.json({ error: "missing_slug" }, { status: 400 });
-  }
 
   try {
     const result = await deleteBlogPostBySlug(slug);

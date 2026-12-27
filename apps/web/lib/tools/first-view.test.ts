@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { firstInPageView, OBSERVED_RATIOS, observeFirstView, resetPageViews } from "./first-view";
+import { describe, expect, it, vi } from "vitest";
+import { firstInPageView, OBSERVED_RATIOS, observeFirstView } from "./first-view";
 
 /** An IntersectionObserver stand-in whose entries the test delivers by hand. */
 function fakeObserver() {
@@ -107,8 +107,6 @@ describe("observeFirstView", () => {
 });
 
 describe("firstInPageView", () => {
-  beforeEach(() => resetPageViews());
-
   it("is true once per key until the document loads again", () => {
     expect(firstInPageView("discord-webhook-tester")).toBe(true);
     expect(firstInPageView("discord-webhook-tester")).toBe(false);

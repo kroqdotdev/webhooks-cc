@@ -9,12 +9,16 @@ use std::net::Ipv6Addr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::body::{BodyDataStream, Bytes};
+use axum::Router;
+use axum::body::{BodyDataStream, Bytes, HttpBody};
+use axum::extract::{Request, State};
 use axum::http::StatusCode;
+use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use futures_util::StreamExt;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::{Instant, timeout};
+use tower_http::limit::RequestBodyLimitLayer;
 
 use super::capture_limiter::{CaptureLimiter, CapturePermit};
 use super::room::{Place, Room};
@@ -43,6 +47,11 @@ const SHARE: usize = WORK_BYTES / 3 * 2;
 /// One that takes no more than this does not wait for others: each has a
 /// database connection by then.
 const SMALL: usize = 1024 * 1024;
+/// Requests that are stored and wait to be searched for patterns that take long
+/// have a room of their own, so that they take none from those that are not
+/// stored yet, and this many are searched at a time.
+const SEARCHING_BYTES: usize = 32 * 1024 * 1024;
+const SEARCHES: usize = 2;
 /// Once half the room is taken, a sender has to send this much in this time, or
 /// all of its body.
 const PACE_BYTES: usize = 64 * 1024;
@@ -61,6 +70,9 @@ pub struct Bodies {
     work: Arc<Semaphore>,
     little_work: Arc<Semaphore>,
     shares: CaptureLimiter,
+    searching: Arc<Room>,
+    searches: Arc<Semaphore>,
+    own_searches: CaptureLimiter,
     discards: Semaphore,
 }
 
@@ -79,6 +91,9 @@ impl Bodies {
             work: Arc::new(Semaphore::new(WORK_BYTES)),
             little_work: Arc::new(Semaphore::new(LITTLE_WORK_BYTES)),
             shares: CaptureLimiter::new(SHARE),
+            searching: Room::new(SEARCHING_BYTES),
+            searches: Arc::new(Semaphore::new(SEARCHES)),
+            own_searches: CaptureLimiter::new(1),
             discards: Semaphore::new(DISCARDS),
         }
     }
@@ -181,15 +196,56 @@ impl Bodies {
         }
     }
 
+    /// The place of a stored request while it waits to be searched and answered,
+    /// of which `takes` is kept.
+    pub fn searching(&self, account: &str, takes: usize) -> Option<Place> {
+        self.searching.place(account, WAITING + takes)
+    }
+
+    /// Waits up to `within` until one of `account`'s may be searched.
+    pub async fn search_turn(&self, account: &str, within: Duration) -> Option<impl Sized + use<>> {
+        let turn = async {
+            let own = self.own_searches.acquire(account, within).await?;
+            let turn = self.searches.clone().acquire_owned().await.ok()?;
+            Some((own, turn))
+        };
+        timeout(within, turn).await.ok()?
+    }
+
     /// Before an answer that does not wait for the body. What is `kept` of the
     /// request goes first.
     pub async fn discard(&self, mut body: BodyDataStream, kept: impl Sized) {
         drop(kept);
         if let Ok(_turn) = self.discards.try_acquire() {
-            let rest = async { while let Some(Ok(_)) = body.next().await {} };
+            // Past the size limit every piece that arrives is an error.
+            let rest = async { while body.next().await.is_some() {} };
             let _ = timeout(DISCARD_TIME, rest).await;
         }
     }
+}
+
+/// Answers a body over `most` bytes with a 413, and one that says it is that
+/// long before any of it is kept.
+pub fn limited<S>(routes: Router<S>, bodies: Arc<Bodies>, most: usize) -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    routes
+        .layer(RequestBodyLimitLayer::new(most))
+        .layer(from_fn_with_state((bodies, most as u64), refuse_over))
+}
+
+async fn refuse_over(
+    State((bodies, most)): State<(Arc<Bodies>, u64)>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if request.body().size_hint().lower() <= most {
+        return next.run(request).await;
+    }
+    let (head, body) = request.into_parts();
+    bodies.discard(body.into_data_stream(), head).await;
+    (StatusCode::PAYLOAD_TOO_LARGE, "length limit exceeded").into_response()
 }
 
 /// Who an address counts as. One sender can have a whole /64 of IPv6.

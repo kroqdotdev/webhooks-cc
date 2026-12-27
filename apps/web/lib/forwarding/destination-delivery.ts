@@ -1,15 +1,21 @@
 import { emailFieldValues } from "@/lib/email-fields";
 import { serverEnv } from "@/lib/env";
 import type { EndpointRecord } from "@/lib/supabase/endpoints";
-import type { Destination } from "@/lib/supabase/destinations";
+import {
+  getDestinationHeaders,
+  getDestinationMailgunKey,
+  getDestinationSecret,
+  type Destination,
+} from "@/lib/supabase/destinations";
 import {
   getNewestRetainedRequestId,
   getRetainedRequestsByIds,
   type RequestRecord,
 } from "@/lib/supabase/requests";
+import { forAccount } from "@/lib/thread";
 import { sendOptions } from "./config";
-import { resolveFormat, type ForwardFormat } from "./format";
-import { isDelivered, sendForward, type SendResult } from "./send";
+import type { ForwardFormat } from "./format";
+import { isDelivered, sendForward } from "./send";
 import { sampleEmailSource, sampleHttpRequest } from "./sample";
 import { filterVerdict, outgoingFor, type DeliveryFacts } from "./worker";
 
@@ -75,7 +81,7 @@ export async function pickRequest(
 }
 
 export interface PreparedDelivery {
-  format: ForwardFormat;
+  format: ForwardFormat | null;
   /** Whether the filter lets the request through (signature still pending counts as yes). */
   passes: boolean;
   outgoing: Awaited<ReturnType<typeof outgoingFor>>;
@@ -118,11 +124,7 @@ export async function prepareDelivery(
     mailgunSigningKey,
   });
   return {
-    format: resolveFormat(
-      request.kind,
-      destination.format === "auto" ? null : destination.format,
-      destination.url
-    ),
+    format: outgoing.facts.format,
     passes: verdict !== "skip",
     outgoing,
     facts: outgoing.facts,
@@ -148,17 +150,50 @@ export function describeOutgoing(prepared: PreparedDelivery) {
   };
 }
 
-/** Sends a prepared delivery once (a test): the result, or why it could not go. */
-export async function sendPrepared(
-  prepared: PreparedDelivery
-): Promise<
-  | { sent: true; result: SendResult & { delivered: boolean; url: string } }
-  | { sent: false; reason: string }
-> {
-  if ("reason" in prepared.outgoing) return { sent: false, reason: prepared.outgoing.reason };
-  const result = await sendForward(prepared.outgoing.outgoing, sendOptions());
+/**
+ * Sends one delivery to a saved destination now, for the routes that test
+ * one: what they answer, or why nothing could go out.
+ */
+export async function sendTestDelivery(
+  userId: string,
+  endpoint: EndpointRecord,
+  destination: Destination,
+  pick: { requestId?: string | null; kind?: "http" | "email" | null }
+) {
+  const picked = await pickRequest(endpoint, { ...pick, destination });
+  if ("error" in picked) return picked;
+  const { request, sample } = picked;
+  const { format, passes, outgoing, facts } = await forAccount(userId, async () =>
+    prepareDelivery(
+      endpoint,
+      destination,
+      request,
+      (await getDestinationSecret(endpoint.id, destination.id)) ?? "",
+      await getDestinationHeaders(endpoint.id, destination.id),
+      await getDestinationMailgunKey(endpoint.id, destination.id)
+    )
+  );
+  if ("reason" in outgoing) return { error: outgoing.reason, status: 400 };
+  const result = await sendForward(outgoing.outgoing, sendOptions());
   return {
-    sent: true,
-    result: { ...result, delivered: isDelivered(result), url: prepared.outgoing.outgoing.url },
+    passes,
+    requestId: sample ? null : request.id,
+    answer: {
+      ...result,
+      delivered: isDelivered(result),
+      url: outgoing.outgoing.url,
+      sample,
+      kind: request.kind,
+      format,
+      target: facts.target,
+      // What was sent, for the result sentence.
+      request: {
+        method: request.method,
+        path: request.path,
+        subject: request.email?.subject ?? null,
+        receivedAt: request.receivedAt,
+      },
+      sender: facts.sent,
+    },
   };
 }

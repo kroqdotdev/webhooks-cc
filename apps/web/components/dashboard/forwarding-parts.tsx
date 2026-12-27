@@ -2,10 +2,12 @@
 
 import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { Check, Copy, Eye, EyeOff, Plus, RefreshCw, X } from "lucide-react";
+import { INBOUND_EMAIL_FORMAT_NAMES, isInboundEmailFormat } from "@webhooks-cc/sdk/email";
+import { Check, Copy, Eye, EyeOff, Plus, RefreshCw, Trash2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useAuth } from "@/components/providers/supabase-auth-provider";
 import { useCopyWithFeedback } from "@/hooks/use-copy-with-feedback";
-import type { ForwardTestResult } from "@/lib/dashboard-api";
+import { deleteDestination, type ForwardTestResult } from "@/lib/dashboard-api";
 import { formatDuration } from "@/lib/forwarding/timing";
 import {
   MAX_OWNER_HEADERS,
@@ -21,12 +23,90 @@ import {
 import { FieldControl } from "@/components/ui/field";
 import { Button } from "@/components/ui/button";
 import { CodeBox } from "@/components/ui/code";
+import { useConfirmStep } from "./settings-primitives";
 
 /**
  * Pieces of a destination's editor: the owner's header rows, the signing
  * secret, the headers webhooks.cc always adds, and the result of a test
  * delivery.
  */
+
+/**
+ * An editor's On switch. It follows the saved value, which the switch in the
+ * destination's row changes too, so a save here never turns back on what was
+ * turned off there.
+ */
+export function useEnabled(saved: boolean) {
+  const [state, setState] = useState({ saved, enabled: saved });
+  if (state.saved !== saved) setState({ saved, enabled: saved });
+  return [state.enabled, (enabled: boolean) => setState({ saved, enabled })] as const;
+}
+
+/** Remove in an editor's footer, confirmed in a second step. */
+export function RemoveDestination({
+  slug,
+  id,
+  onDeleted,
+  onError,
+  note,
+}: {
+  slug: string;
+  id: string;
+  onDeleted?: () => void;
+  onError: (message: string) => void;
+  note?: string;
+}) {
+  const accessToken = useAuth().session?.access_token;
+  const { armed, arm, cancel, settled, cancelRef } = useConfirmStep();
+  const remove = async () => {
+    if (!accessToken) return;
+    try {
+      await deleteDestination(accessToken, slug, id);
+      onDeleted?.();
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "The destination could not be removed.");
+    }
+  };
+  // Armed, "Keep it" takes Remove's place (and focus) and the confirmation is
+  // a new button before it, so a second press where the first one landed keeps
+  // the destination.
+  return armed ? (
+    <>
+      <Button
+        variant="surface"
+        key="confirm"
+        className="sm:ml-auto py-1.5! px-3! text-xs text-destructive-ink"
+        type="button"
+        onClick={() => {
+          if (settled()) void remove();
+        }}
+      >
+        Remove destination
+      </Button>
+      <Button
+        variant="surface"
+        key="cancel"
+        className="py-1.5! px-3! text-xs min-w-24"
+        ref={cancelRef}
+        type="button"
+        onClick={cancel}
+      >
+        Keep it
+      </Button>
+      {note && <p className="order-last w-full text-xs text-muted-foreground">{note}</p>}
+    </>
+  ) : (
+    <Button
+      variant="surface"
+      key="arm"
+      className="sm:ml-auto py-1.5! px-3! text-xs inline-flex items-center gap-1.5"
+      type="button"
+      onClick={arm}
+    >
+      <Trash2 className="h-3 w-3" /> Remove
+    </Button>
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Header rows
@@ -193,8 +273,7 @@ export function HeaderRowsEditor({
             const valueShown = shows(`h${row.id}v`) && !!issue?.value;
             const nameErrorId = `${idPrefix}-header-${row.id}-name-error`;
             const valueErrorId = `${idPrefix}-header-${row.id}-value-error`;
-            const complete =
-              !!row.name.trim() && !issue && (row.value === null || row.value !== "");
+            const complete = !!row.name.trim() && !issue;
             return (
               <div
                 key={row.id}
@@ -299,7 +378,7 @@ export function HeaderRowsEditor({
           <Plus className="h-3 w-3" />
           Add header
         </Button>
-        {(liveRows.length >= MAX_OWNER_HEADERS || tooMany) && (
+        {liveRows.length >= MAX_OWNER_HEADERS && (
           <span
             className={cn("text-xs", tooMany ? "text-destructive-ink" : "text-muted-foreground")}
           >
@@ -548,7 +627,10 @@ export function TestResult({ test }: { test: ForwardTestResult }) {
         : "A sample request, as none has arrived yet.";
   } else if (test.kind === "email") {
     const subject = test.request.subject || "(no subject)";
-    what = `The newest email, ${subject}, ${HOW[test.format] ?? "as signed JSON"}.`;
+    const how = isInboundEmailFormat(test.format)
+      ? `in the ${INBOUND_EMAIL_FORMAT_NAMES[test.format]} shape`
+      : (HOW[test.format] ?? "as signed JSON");
+    what = `The newest email, ${subject}, ${how}.`;
   } else {
     let how = HOW[test.format] ?? "relayed as received";
     if (test.format === "as_received") {
@@ -611,5 +693,86 @@ export function TestResult({ test }: { test: ForwardTestResult }) {
         </CodeBox>
       )}
     </>
+  );
+}
+
+export type Column = { header: string; value: string };
+
+/** The columns a new sheet or file starts with. */
+export function defaultColumns(emailFieldNames: string[]): Column[] {
+  return [
+    { header: "Received", value: "{{ receivedAt }}" },
+    { header: "From", value: "{{ from.address }}" },
+    { header: "Subject", value: "{{ subject }}" },
+    ...emailFieldNames.map((name) => ({ header: name, value: `{{ fields.${name} }}` })),
+  ];
+}
+
+/**
+ * The columns of a sheet or file, each a header and a value in placeholders;
+ * `children` follow the buttons below them.
+ */
+export function ColumnRows({
+  columns,
+  onChange,
+  emailFieldNames,
+  children,
+}: {
+  columns: Column[];
+  onChange: (next: Column[]) => void;
+  emailFieldNames: string[];
+  children?: React.ReactNode;
+}) {
+  return (
+    <div className="space-y-2">
+      {columns.map((column, index) => (
+        <div key={index} className="flex items-center gap-2">
+          <FieldControl
+            className="w-40 text-sm py-1.5!"
+            aria-label={`Column ${index + 1} header`}
+            value={column.header}
+            onChange={(e) =>
+              onChange(columns.map((c, i) => (i === index ? { ...c, header: e.target.value } : c)))
+            }
+            placeholder="Header"
+          />
+          <FieldControl
+            className="flex-1 text-sm font-mono py-1.5!"
+            aria-label={`Column ${index + 1} value`}
+            value={column.value}
+            onChange={(e) =>
+              onChange(columns.map((c, i) => (i === index ? { ...c, value: e.target.value } : c)))
+            }
+            placeholder="{{ subject }}"
+          />
+          <button
+            type="button"
+            aria-label={`Remove column ${index + 1}`}
+            onClick={() => onChange(columns.filter((_, i) => i !== index))}
+            className="text-muted-foreground hover:text-destructive-ink"
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
+        </div>
+      ))}
+      <div className="flex flex-wrap gap-2">
+        <Button
+          variant="surface"
+          className="py-1! px-2! text-xs inline-flex items-center gap-1"
+          type="button"
+          onClick={() => onChange([...columns, { header: "", value: "" }])}
+        >
+          <Plus className="h-3 w-3" /> Column
+        </Button>
+        <button
+          type="button"
+          onClick={() => onChange(defaultColumns(emailFieldNames))}
+          className="text-xs text-muted-foreground underline"
+        >
+          Reset to the standard columns
+        </button>
+        {children}
+      </div>
+    </div>
   );
 }

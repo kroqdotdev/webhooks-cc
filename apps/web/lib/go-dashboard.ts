@@ -1,11 +1,26 @@
 "use client";
 
-import type { Database, Json } from "@/lib/supabase/database";
+import type { Database } from "@/lib/supabase/database";
+import { parseMillis } from "@/lib/dates";
 import type { Request } from "@/types/request";
+import { asStringRecord } from "@/lib/string-record";
 import { deriveWebhookDetection } from "@/lib/webhook-detection";
 
-type EndpointRow = Database["public"]["Tables"]["endpoints"]["Row"];
-type RequestRow = Database["public"]["Tables"]["requests"]["Row"];
+type RequestRow = Pick<
+  Database["public"]["Tables"]["requests"]["Row"],
+  | "id"
+  | "endpoint_id"
+  | "method"
+  | "path"
+  | "headers"
+  | "body"
+  | "query_params"
+  | "query_raw"
+  | "content_type"
+  | "ip"
+  | "size"
+  | "received_at"
+>;
 
 export interface GuestEndpointRecord {
   id: string;
@@ -17,50 +32,7 @@ export interface GuestEndpointRecord {
   turnedOff?: boolean;
 }
 
-function parseMillis(timestamp: string | null): number | undefined {
-  if (!timestamp) return undefined;
-  const value = Date.parse(timestamp);
-  return Number.isFinite(value) ? value : undefined;
-}
-
-function asStringRecord(value: Json): Record<string, string> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    return {};
-  }
-
-  return Object.fromEntries(
-    Object.entries(value).filter(([, item]) => typeof item === "string")
-  ) as Record<string, string>;
-}
-
-export function normalizeGuestEndpoint(
-  row: Pick<EndpointRow, "id" | "slug" | "is_ephemeral" | "expires_at" | "request_count">
-): GuestEndpointRecord {
-  return {
-    id: row.id,
-    slug: row.slug,
-    isEphemeral: row.is_ephemeral || undefined,
-    expiresAt: parseMillis(row.expires_at),
-    requestCount: row.request_count,
-  };
-}
-
-function normalizeRequest(
-  row: Pick<
-    RequestRow,
-    | "id"
-    | "endpoint_id"
-    | "method"
-    | "path"
-    | "headers"
-    | "body"
-    | "query_params"
-    | "content_type"
-    | "ip"
-    | "size"
-    | "received_at"
-  >
-): Request {
+function normalizeRequest(row: RequestRow): Request {
   const receivedAt = parseMillis(row.received_at) ?? Date.now();
   const headers = asStringRecord(row.headers);
   const body = row.body ?? undefined;
@@ -78,6 +50,7 @@ function normalizeRequest(
     headers,
     body,
     queryParams: asStringRecord(row.query_params),
+    queryRaw: row.query_raw ?? undefined,
     contentType: row.content_type ?? undefined,
     ip: row.ip,
     size: row.size,
@@ -142,21 +115,6 @@ export async function fetchGuestDashboardRequests(slug: string, limit: number): 
   if (!response.ok) {
     throw new Error(`Failed to fetch requests (${response.status})`);
   }
-  const rows = (await response.json()) as Array<
-    Pick<
-      RequestRow,
-      | "id"
-      | "endpoint_id"
-      | "method"
-      | "path"
-      | "headers"
-      | "body"
-      | "query_params"
-      | "content_type"
-      | "ip"
-      | "size"
-      | "received_at"
-    >
-  >;
+  const rows = (await response.json()) as RequestRow[];
   return rows.map(normalizeRequest);
 }

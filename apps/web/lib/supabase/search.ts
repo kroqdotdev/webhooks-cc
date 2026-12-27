@@ -1,10 +1,10 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { createAdminClient } from "./admin";
 import type { Database, Json } from "./database";
-import { deriveWebhookDetection } from "@/lib/webhook-detection";
-import { toEmailCapture, type EmailCapture } from "@/lib/email-capture";
-import { byteaToBase64 } from "./requests";
+import type { EmailCapture } from "@/lib/email-capture";
+import { capturedFields, readRequestHeads } from "./requests";
 import { isUserPlan } from "@/lib/entitlements";
+import type { RequestHead } from "@/lib/recent-requests";
 
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 200;
@@ -30,8 +30,7 @@ interface SearchRpcRow {
   body_raw: string | null;
 }
 
-export interface SearchRequestRecord {
-  id: string;
+export interface SearchRequestRecord extends Omit<RequestHead, "liveOutcome"> {
   slug: string;
   method: string;
   path: string;
@@ -43,7 +42,6 @@ export interface SearchRequestRecord {
   contentType?: string;
   ip: string;
   size: number;
-  receivedAt: number;
   detectedProvider?: string | null;
   detectedEvent?: string | null;
   kind: "http" | "email";
@@ -70,26 +68,7 @@ export interface SearchRequestsInput {
   order?: "asc" | "desc";
 }
 
-export interface CountSearchRequestsInput {
-  userId: string;
-  plan?: UserPlan;
-  slug?: string;
-  method?: string;
-  kind?: RequestKind;
-  q?: string;
-  from?: number;
-  to?: number;
-}
-
-function asStringRecord(value: Json): Record<string, string> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    return {};
-  }
-
-  return Object.fromEntries(
-    Object.entries(value).filter(([, item]) => typeof item === "string")
-  ) as Record<string, string>;
-}
+export type CountSearchRequestsInput = Omit<SearchRequestsInput, "limit" | "offset" | "order">;
 
 function normalizeOptionalString(value: string | undefined): string | null {
   if (!value) return null;
@@ -117,36 +96,7 @@ function normalizeTimestamp(value: number | undefined): number | null {
 }
 
 function normalizeSearchRow(row: SearchRpcRow): SearchRequestRecord {
-  const headers = asStringRecord(row.headers);
-  const body = row.body ?? undefined;
-  const kind = row.kind === "email" ? "email" : "http";
-  const detection =
-    kind === "email"
-      ? { detectedProvider: null, detectedEvent: null }
-      : deriveWebhookDetection({
-          headers,
-          body,
-          contentType: row.content_type ?? undefined,
-        });
-
-  return {
-    id: row.id,
-    slug: row.slug,
-    method: row.method,
-    path: row.path,
-    headers,
-    body,
-    bodyRaw: row.body_raw ? byteaToBase64(row.body_raw) : undefined,
-    queryParams: asStringRecord(row.query_params),
-    contentType: row.content_type ?? undefined,
-    ip: row.ip,
-    size: row.size,
-    receivedAt: row.received_at,
-    detectedProvider: detection.detectedProvider,
-    detectedEvent: detection.detectedEvent,
-    kind,
-    email: kind === "email" ? toEmailCapture(row.email) : null,
-  };
+  return { ...capturedFields(row), slug: row.slug, receivedAt: row.received_at };
 }
 
 async function resolvePlan(userId: string, plan: UserPlan | undefined): Promise<UserPlan> {
@@ -220,7 +170,6 @@ interface PageRpcResult {
   searched_until?: number | string | null;
   cursor?: string | null;
   slices?: number;
-  cancelled?: boolean;
 }
 
 interface CountRpcResult {
@@ -229,7 +178,6 @@ interface CountRpcResult {
   searched_until?: number | string | null;
   cursor?: string | null;
   slices?: number;
-  cancelled?: boolean;
 }
 
 // The database's cursor ("d|<time>|<id>[|<offset left>]") travels
@@ -334,8 +282,15 @@ export async function searchRequestPage(
   input: SearchRequestsInput & SearchRunOptions
 ): Promise<SearchPage> {
   const data = (await callSearchPage({ ...input, count: false })) as PageRpcResult | null;
+  const rows = data?.requests ?? [];
+  const heads = await readRequestHeads(rows.map((row) => row.id));
   return {
-    requests: (data?.requests ?? []).map(normalizeSearchRow),
+    requests: rows.map((row) => ({
+      ...normalizeSearchRow(row),
+      ...heads.get(row.id),
+      // For the live list alone, which then reads the answer itself.
+      liveOutcome: undefined,
+    })),
     complete: data?.complete === true,
     searchedUntil: toMs(data?.searched_until),
     cursor: encodeCursor(data?.cursor),
@@ -369,16 +324,4 @@ export async function cancelRequestSearch(token: string): Promise<void> {
   const admin = createAdminClient();
   const { error } = await admin.rpc("cancel_request_search", { p_token: token });
   if (error) throw error;
-}
-
-/** The first page's requests (kept for callers that only want rows). */
-export async function searchRequestsForUser(
-  input: SearchRequestsInput
-): Promise<SearchRequestRecord[]> {
-  return (await searchRequestPage(input)).requests;
-}
-
-/** The count alone (kept for callers that only want the number). */
-export async function countSearchRequestsForUser(input: CountSearchRequestsInput): Promise<number> {
-  return (await countSearchRequests(input)).count;
 }

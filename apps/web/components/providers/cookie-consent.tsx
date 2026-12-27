@@ -61,7 +61,7 @@ type Phase = "early" | "open" | "closed";
  * opens. Anywhere else it is painted with the page, from its HTML, and its
  * buttons work before React does. Without JavaScript it stays hidden.
  * Accept and Decline carry the same weight; the banner never blocks the page.
- * Everything else the site stores (the session, theme and style picks) is
+ * Everything else the site stores (the session and the theme pick) is
  * needed to run it and is not asked about.
  */
 export function CookieConsent() {

@@ -1,5 +1,7 @@
 import type { Condition } from "@webhooks-cc/sdk";
 import { htmlToText, type EmailField } from "@webhooks-cc/sdk/email";
+import { FIELD_NAME } from "@/lib/ai-assists-left";
+import { clipText } from "@/lib/clip-text";
 import { emailFieldsProblems, emailFieldValues } from "@/lib/email-fields";
 import { reportError } from "@/lib/observability";
 import { ruleSubjectFor } from "@/lib/request-context";
@@ -40,8 +42,7 @@ export interface AssistResult {
   cutShort?: true;
 }
 
-/** Samples at most, and how much of each part the model reads at full size. */
-export const MAX_SAMPLES = 5;
+/** How much of each part of a sample the model reads at full size. */
 const MAX_PART_CHARS = 8_000;
 const MAX_LINE_CHARS = 1_000;
 const MAX_HEADERS = 40;
@@ -61,16 +62,10 @@ const RETRY_MIN_MS = 25_000;
 const CHECK_BUDGET_MS = 1_500;
 /** A layout's match text: shorter would pick up mail it was never meant for. */
 const MIN_MATCH_CHARS = 3;
-const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
 
 function cut(text: string | null | undefined, max: number): string {
   if (!text) return "";
-  if (text.length <= max) return text;
-  // Never between the two halves of a surrogate pair (an emoji, say): a
-  // lone half is not valid text, and the API refuses it.
-  const code = text.charCodeAt(max - 1);
-  const end = code >= 0xd800 && code <= 0xdbff ? max - 1 : max;
-  return `${text.slice(0, end)} [cut]`;
+  return text.length <= max ? text : `${clipText(text, max)} [cut]`;
 }
 
 function addressText(
@@ -261,12 +256,8 @@ export async function runAssist(
   ask: AssistAsk,
   requests: RequestRecord[],
   { instruction, samples }: PreparedAssist,
-  {
-    mayAskAgain = async () => true,
-  }: {
-    /** Asked before the second request; false answers with cutShort. */
-    mayAskAgain?: () => Promise<boolean>;
-  } = {}
+  /** Asked before the second request; false answers with cutShort. */
+  mayAskAgain: () => Promise<boolean>
 ): Promise<AssistResult> {
   const signal = AbortSignal.timeout(ASSIST_DEADLINE_MS);
   const deadline = Date.now() + ASSIST_DEADLINE_MS;

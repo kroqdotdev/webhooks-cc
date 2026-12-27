@@ -13,7 +13,8 @@ import { ruleSubjectFor } from "@/lib/request-context";
 import type { RequestRecord } from "@/lib/supabase/requests";
 import { runOnThread, SHORT_MS } from "@/lib/thread";
 import type { RowsJob } from "@/lib/thread-jobs";
-import { clipText, MAX_CELL_CHARS } from "./fit";
+import { clipText } from "@/lib/clip-text";
+import { MAX_CELL_CHARS } from "./fit";
 import type { LineItems } from "./sheet-items";
 
 /**
@@ -68,9 +69,6 @@ export function layoutsProblems(layouts: unknown): string[] {
     ? [`the patterns together are too large (${total} steps, at most ${MAX_LAYOUTS_PROGRAM})`]
     : [];
 }
-
-export { storedLayouts } from "./stored";
-export { attachmentMatcher, lineItemsFromSheets, type LineItems } from "./sheet-items";
 
 /**
  * The first enabled layout among the first `cap` (layouts past the plan's

@@ -1,24 +1,22 @@
 //! What response rules and placeholders share: dot paths into the body, the
 //! body read as JSON or form fields, values written as text the way
-//! JavaScript writes them, and a cache of compiled regular expressions.
+//! JavaScript writes them, and globs as regular expressions.
 //!
 //! The SDK's `rules.ts` is the reference (the forwarding worker and the
 //! dashboard use it); the vectors in `packages/sdk/conformance/rules.json`
 //! and `placeholders.json` pin both.
 
-use regex::{Regex, RegexBuilder};
+#[cfg(test)]
+use super::patterns::Found;
+use super::patterns::Searches;
 use serde_json::{Map, Number, Value};
 use std::borrow::Cow;
-use std::cell::{OnceCell, RefCell};
+use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::ops::Range;
-use std::sync::Arc;
 
 /// Longest glob or regular expression a rule may use.
 pub(crate) const MAX_PATTERN_CHARS: usize = 500;
-
-/// Compiled patterns kept per worker thread; the cache empties when full.
-const REGEX_CACHE_SIZE: usize = 256;
 
 /// Splits a dot path into keys: `data.items.0.id`, with `["odd.key"]` for a
 /// key holding a dot and `[0]` for an index. Empty segments are skipped.
@@ -120,12 +118,22 @@ pub(crate) fn walk<'a>(root: &'a Value, keys: &[String]) -> Option<&'a Value> {
 
 /// The body as structured data: parsed JSON when it is JSON, form fields
 /// when the content type is `application/x-www-form-urlencoded` (a repeated
-/// name keeps its last value), otherwise `None`.
+/// name keeps its last value), otherwise `None`. Keys are in the order
+/// JavaScript gives them.
 pub(crate) fn structured_body(body: &str, content_type: Option<&str>) -> Option<Value> {
+    let mut value = parse_body(body, content_type)?;
+    order_keys(&mut value);
+    Some(value)
+}
+
+fn parse_body(body: &str, content_type: Option<&str>) -> Option<Value> {
     if body.is_empty() {
         return None;
     }
-    if let Ok(value) = serde_json::from_str::<Value>(body) {
+    if let Ok(value) = serde_json::from_str(body) {
+        return Some(value);
+    }
+    if let Some(value) = without_lone_surrogates(body).and_then(|b| serde_json::from_str(&b).ok()) {
         return Some(value);
     }
     let is_form = content_type.is_some_and(|ct| {
@@ -142,6 +150,55 @@ pub(crate) fn structured_body(body: &str, content_type: Option<&str>) -> Option<
     Some(Value::Object(fields))
 }
 
+/// The text with `\ufffd` for every surrogate escape without its other half,
+/// or `None` when it has none. JavaScript writes such an escape for text cut
+/// inside an emoji, and `JSON.parse` takes it; serde_json does not.
+fn without_lone_surrogates(json: &str) -> Option<String> {
+    let unit = |at: usize| {
+        let hex = json.get(at..at + 6)?.strip_prefix("\\u")?;
+        u16::from_str_radix(hex, 16).ok()
+    };
+    let mut fixed: Option<String> = None;
+    let mut at = 0;
+    while let Some(next) = json.get(at..).and_then(|rest| rest.find('\\')) {
+        at += next;
+        at += match unit(at) {
+            Some(0xD800..=0xDBFF) if matches!(unit(at + 6), Some(0xDC00..=0xDFFF)) => 12,
+            Some(0xD800..=0xDFFF) => {
+                let text = fixed.get_or_insert_with(|| json.to_owned());
+                text.replace_range(at..at + 6, "\\ufffd");
+                6
+            }
+            _ => 2,
+        };
+    }
+    fixed
+}
+
+/// Puts the keys of every object in JavaScript's order: array indices first,
+/// ascending, then the rest as they came.
+fn order_keys(value: &mut Value) {
+    match value {
+        Value::Array(items) => items.iter_mut().for_each(order_keys),
+        Value::Object(map) => {
+            if map.keys().any(|key| array_index(key).is_some()) {
+                let mut entries: Vec<_> = std::mem::take(map).into_iter().collect();
+                entries.sort_by_cached_key(|(key, _)| array_index(key).unwrap_or(u32::MAX));
+                map.extend(entries);
+            }
+            map.values_mut().for_each(order_keys);
+        }
+        _ => {}
+    }
+}
+
+/// The key as an array index: a whole number below 2^32 - 1, written without
+/// leading zeros.
+fn array_index(key: &str) -> Option<u32> {
+    let canonical = key == "0" || key.starts_with(|c| matches!(c, '1'..='9'));
+    key.parse().ok().filter(|&i| canonical && i != u32::MAX)
+}
+
 /// The body parsed at most once per request, shared by the rules and the
 /// placeholders.
 pub(crate) struct LazyBody<'a> {
@@ -149,6 +206,8 @@ pub(crate) struct LazyBody<'a> {
     content_type: Option<&'a str>,
     parsed: OnceCell<Option<Value>>,
     json: OnceCell<BodyJson>,
+    /// The searches for the patterns of the rules.
+    pub(crate) searches: Searches,
 }
 
 /// The parsed body as JSON, and where in it each long array and object is
@@ -162,12 +221,18 @@ struct BodyJson {
 const LONG_JSON_BYTES: usize = 4096;
 
 impl<'a> LazyBody<'a> {
+    #[cfg(test)]
     pub(crate) fn new(body: &'a str, content_type: Option<&'a str>) -> Self {
+        Self::with(body, content_type, Searches::all(Found::new()))
+    }
+
+    pub(crate) fn with(body: &'a str, content_type: Option<&'a str>, searches: Searches) -> Self {
         Self {
             body,
             content_type,
             parsed: OnceCell::new(),
             json: OnceCell::new(),
+            searches,
         }
     }
 
@@ -235,9 +300,6 @@ pub(crate) fn format_number(n: &Number) -> String {
 fn format_f64(f: f64) -> String {
     if f == 0.0 {
         return "0".to_string();
-    }
-    if !f.is_finite() {
-        return "null".to_string();
     }
     let abs = f.abs();
     if (1e-6..1e21).contains(&abs) {
@@ -316,17 +378,7 @@ fn write_json(
 
 /// At least the first `max` bytes of a text, cut at a character.
 fn within(text: &str, max: usize) -> &str {
-    if text.len() <= max {
-        return text;
-    }
-    &text[..char_end(text, max)]
-}
-
-/// `at`, or the end of the character it is inside.
-pub(crate) fn char_end(text: &str, at: usize) -> usize {
-    (at..text.len())
-        .find(|&i| text.is_char_boundary(i))
-        .unwrap_or(text.len())
+    &text[..text.ceil_char_boundary(max)]
 }
 
 /// A string as a JSON string literal, quotes included.
@@ -357,42 +409,13 @@ pub(crate) fn value_to_text(value: &Value) -> String {
     }
 }
 
-thread_local! {
-    static REGEX_CACHE: RefCell<HashMap<String, Option<Arc<Regex>>>> = RefCell::new(HashMap::new());
-}
-
-/// The compiled pattern, or `None` when it is too long or does not compile.
-/// Compiled once per worker thread; the `regex` crate runs in time linear in
-/// the input, so a pattern cannot stall the receiver.
-pub(crate) fn compiled(pattern: &str) -> Option<Arc<Regex>> {
-    if pattern.chars().count() > MAX_PATTERN_CHARS {
-        return None;
-    }
-    compiled_unchecked(pattern)
-}
-
-/// `compiled` without the length check, for sources built from a bounded
-/// glob (which expand to several times the glob's length).
-fn compiled_unchecked(pattern: &str) -> Option<Arc<Regex>> {
-    REGEX_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if let Some(found) = cache.get(pattern) {
-            return found.clone();
-        }
-        if cache.len() >= REGEX_CACHE_SIZE {
-            cache.clear();
-        }
-        let built = RegexBuilder::new(pattern)
-            .size_limit(1 << 20)
-            .dfa_size_limit(1 << 20)
-            .build()
-            .ok()
-            .map(Arc::new);
-        if built.is_none() {
-            tracing::debug!(pattern, "rule pattern does not compile");
-        }
-        cache.insert(pattern.to_string(), built.clone());
-        built
+/// The regular expression of a condition that has one: its own, or what its glob
+/// becomes. `None` when it is too long.
+pub(crate) fn pattern<'v>(op: &str, value: &'v str) -> Option<Cow<'v, str>> {
+    let fits = value.chars().count() <= MAX_PATTERN_CHARS;
+    fits.then(|| match op {
+        "matches" => glob_to_regex(value).into(),
+        _ => value.into(),
     })
 }
 
@@ -417,7 +440,7 @@ pub(crate) fn glob_to_regex(pattern: &str) -> String {
             regex.push_str("[^/]");
             i += 1;
         } else {
-            regex.push_str(&regex::escape(&ch.to_string()));
+            regex.push_str(&regex_syntax::escape(&ch.to_string()));
             i += 1;
         }
     }
@@ -425,17 +448,10 @@ pub(crate) fn glob_to_regex(pattern: &str) -> String {
     regex
 }
 
-/// Whether `input` matches the glob as a whole.
+#[cfg(test)]
 pub(crate) fn glob_match(pattern: &str, input: &str) -> bool {
-    if pattern.chars().count() > MAX_PATTERN_CHARS {
-        return false;
-    }
-    compiled_unchecked(&glob_to_regex(pattern)).is_some_and(|re| re.is_match(input))
-}
-
-/// Whether the pattern finds a match anywhere in `input`.
-pub(crate) fn regex_search(pattern: &str, input: &str) -> bool {
-    compiled(pattern).is_some_and(|re| re.is_match(input))
+    let pattern = self::pattern("matches", pattern);
+    pattern.is_some_and(|pattern| Searches::all(Found::new()).search(&pattern, input))
 }
 
 #[cfg(test)]
@@ -515,16 +531,19 @@ mod tests {
         assert!(glob_match("/a.(b)+", "/a.(b)+"));
         assert!(!glob_match("/a.b", "/axb"));
         // A glob at the length limit matches though its regex is longer.
-        let long = "-*".repeat(MAX_PATTERN_CHARS / 2);
+        let long = format!("{}{}", "-*".repeat(65), "-".repeat(370));
+        assert_eq!(long.len(), MAX_PATTERN_CHARS);
         assert!(glob_to_regex(&long).chars().count() > MAX_PATTERN_CHARS);
-        assert!(glob_match(&long, &"-".repeat(MAX_PATTERN_CHARS / 2)));
-        assert!(!glob_match(&format!("{long}-"), "-"));
+        assert!(glob_match(&long, &"-".repeat(435)));
+        assert!(!glob_match(&format!("{long}-"), &"-".repeat(436)));
     }
 
     #[test]
     fn bad_patterns_never_match() {
-        assert!(!regex_search("(", "("));
-        assert!(!regex_search(&"a".repeat(MAX_PATTERN_CHARS + 1), "a"));
-        assert!(regex_search("(?i)ABC", "xabcx"));
+        let searches = Searches::all(Found::new());
+        assert!(!searches.search("(", "("));
+        assert!(searches.search("(?i)ABC", "xabcx"));
+        assert!(pattern("regex", &"a".repeat(MAX_PATTERN_CHARS)).is_some());
+        assert!(pattern("regex", &"a".repeat(MAX_PATTERN_CHARS + 1)).is_none());
     }
 }

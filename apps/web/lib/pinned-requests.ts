@@ -36,7 +36,3 @@ export function togglePin(endpointSlug: string, requestId: string): Set<string> 
   persist(endpointSlug, ids);
   return ids;
 }
-
-export function isPinned(endpointSlug: string, requestId: string): boolean {
-  return getPinnedIds(endpointSlug).has(requestId);
-}

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { trackCTAClick } from "@/lib/analytics";
 import { OAuthSignInButtons } from "@/components/auth/oauth-signin-buttons";
-import { SupabaseAuthProvider, useAuth } from "@/components/providers/supabase-auth-provider";
+import { useAuth } from "@/components/providers/supabase-auth-provider";
 import { useSite } from "@/components/providers/site-provider";
 import { Card } from "@/components/ui/card";
 
@@ -27,14 +27,6 @@ const COPY = {
 } as const;
 
 export function DocsCTA() {
-  return (
-    <SupabaseAuthProvider>
-      <DocsCTAInner />
-    </SupabaseAuthProvider>
-  );
-}
-
-function DocsCTAInner() {
   const { isAuthenticated, isLoading } = useAuth();
   const copy = COPY[useSite().key];
 

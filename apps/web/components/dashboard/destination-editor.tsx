@@ -7,7 +7,7 @@ import {
   type InboundEmailFormat,
 } from "@webhooks-cc/sdk/email";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, Send, Trash2 } from "lucide-react";
+import { ChevronRight, Send } from "lucide-react";
 import { conditionIssues, type Condition } from "@webhooks-cc/sdk";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/components/providers/supabase-auth-provider";
@@ -21,7 +21,6 @@ import {
 } from "@/components/ui/select";
 import {
   createDestination,
-  deleteDestination,
   fetchDashboardRequests,
   fetchDestinationSecret,
   previewDestination,
@@ -34,6 +33,7 @@ import {
   type DestinationPreviewResult,
   type ForwardTestResult,
 } from "@/lib/dashboard-api";
+import { formatBody } from "@/lib/format";
 import { isChatUrl } from "@/lib/forwarding/format";
 import { checkSentField } from "@/lib/forwarding/timing";
 import { chatServiceName, describeRetryWindow } from "@/lib/forwarding/display";
@@ -41,6 +41,7 @@ import { ConditionList } from "./condition-list";
 import {
   AlwaysAddedHeaders,
   HeaderRowsEditor,
+  RemoveDestination,
   SecretField,
   TestResult,
   headerIssueCount,
@@ -50,8 +51,8 @@ import {
   type HeaderRow,
 } from "./forwarding-parts";
 import { PlaceholderMenu, forwardingPlaceholders, insertAtCursor } from "./placeholder-menu";
-import { Field, Segmented, Switch, SwitchRow, useConfirmStep } from "./settings-primitives";
-import { useReportDirty } from "./dirty-sections";
+import { Field, Segmented, Switch, SwitchRow } from "./settings-primitives";
+import { useReportDirty, useSingleSave } from "./dirty-sections";
 import { SheetsDestinationEditor } from "./sheets-destination-editor";
 import type { GoogleOutcome } from "@/lib/integrations/google-return";
 import { FileDropDestinationEditor } from "./file-drop-destination-editor";
@@ -197,14 +198,17 @@ function draftFrom(destination: DashboardDestination | null, preset: Destination
   };
 }
 
-/** What the draft would send to the API (header rows only when they changed). */
-function inputOf(draft: Draft, headersChanged: boolean): DestinationInput | { error: string } {
+/**
+ * What the draft would send to the API (header rows only when they changed),
+ * or null while its template is not JSON.
+ */
+function inputOf(draft: Draft, headersChanged: boolean): DestinationInput | null {
   let bodyTemplate: unknown = null;
   if (draft.format === "template") {
     try {
       bodyTemplate = JSON.parse(draft.bodyTemplate);
     } catch {
-      return { error: "The template is not valid JSON yet." };
+      return null;
     }
   }
   const seconds = (text: string) => (text.trim() === "" ? 0 : Number(text));
@@ -237,14 +241,7 @@ function inputOf(draft: Draft, headersChanged: boolean): DestinationInput | { er
 function prettyBody(body: string | null, contentType: string | undefined): string {
   if (body === null) return "(binary body)";
   if (!body) return "(empty body)";
-  if (contentType?.includes("json")) {
-    try {
-      return JSON.stringify(JSON.parse(body), null, 2);
-    } catch {
-      return body;
-    }
-  }
-  return body;
+  return contentType?.includes("json") ? formatBody(body, "json") : body;
 }
 
 function DeliveryPreview({
@@ -376,11 +373,11 @@ function DeliveryPreview({
           <SelectTrigger
             id={`preview-${destinationId ?? "new"}`}
             field
-            className="h-auto text-[13px] font-mono py-1.5! px-2! min-w-0 flex-1 max-w-[30rem]"
+            className="ph-no-capture h-auto text-[13px] font-mono py-1.5! px-2! min-w-0 flex-1 max-w-[30rem]"
           >
             <SelectValue />
           </SelectTrigger>
-          <SelectContent className="max-h-80">
+          <SelectContent className="ph-no-capture max-h-80">
             <SelectItem value={NEWEST_REQUEST} className="text-[13px] font-mono">
               {options.length === 0 && requests !== null
                 ? "A sample (nothing captured yet)"
@@ -404,7 +401,7 @@ function DeliveryPreview({
             {verdict}
             {delivery && (
               <CodeBox
-                className="text-xs! leading-[18px] p-3! whitespace-pre-wrap break-all max-h-80 overflow-auto"
+                className="ph-no-capture text-xs! leading-[18px] p-3! whitespace-pre-wrap break-all max-h-80 overflow-auto"
                 render={<pre />}
               >
                 <span className="font-bold">
@@ -455,13 +452,12 @@ function typedHost(url: string): string | null {
 }
 
 /**
- * Whether a host is localhost or an IP address, which production refuses
+ * Whether a host is an IP address, which production refuses like localhost
  * (lib/forwarding/target.ts). Development can allow them, so this only blocks
  * in a production build and the server has the last word everywhere else.
  */
-function isLocalOrIpHost(hostname: string): boolean {
+function isIpHost(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/\.$/, "");
-  if (host === "localhost" || host.endsWith(".localhost")) return true;
   if (host.startsWith("[")) return true;
   return /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
 }
@@ -530,6 +526,7 @@ function GenericDestinationEditor({
   signingConfigured,
   emailFieldNames = [],
   onSaved,
+  onSaveFailed,
   onDeleted,
   onCancel,
 }: {
@@ -544,6 +541,8 @@ function GenericDestinationEditor({
   /** The endpoint's named email fields, for templates and filters. */
   emailFieldNames?: string[];
   onSaved: (saved: DashboardDestination) => void;
+  /** A save was refused or did not work, for one asked for while the editor is closed. */
+  onSaveFailed?: () => void;
   onDeleted?: () => void;
   /** Closes a new destination without saving it. */
   onCancel?: () => void;
@@ -553,27 +552,28 @@ function GenericDestinationEditor({
   // The saved values, replaced only when they change or after a save here. The
   // list is read again every few seconds, which hands this editor a new
   // destination object with the same values; resetting on that would throw
-  // away what is being typed.
+  // away what is being typed. The row's switch changes `enabled` alone, so
+  // only that field follows it.
   const fresh = useMemo(() => draftFrom(destination, preset), [destination, preset]);
   const [savedCount, setSavedCount] = useState(0);
-  const freshKey = `${savedCount}:${JSON.stringify({ ...fresh, rows: serializeRows(fresh.rows) })}`;
+  const freshKey = `${savedCount}:${JSON.stringify({ ...fresh, enabled: null, rows: serializeRows(fresh.rows) })}`;
   const [initialState, setInitialState] = useState({ key: freshKey, draft: fresh });
-  if (initialState.key !== freshKey) setInitialState({ key: freshKey, draft: fresh });
   const initial = initialState.draft;
   const [draft, setDraft] = useState<Draft>(initial);
   const [submitted, setSubmitted] = useState(false);
+  if (initialState.key !== freshKey) {
+    setInitialState({ key: freshKey, draft: fresh });
+    setDraft(fresh);
+    setSubmitted(false);
+  } else if (initial.enabled !== fresh.enabled) {
+    setInitialState({ key: freshKey, draft: { ...initial, enabled: fresh.enabled } });
+    setDraft({ ...draft, enabled: fresh.enabled });
+  }
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   // A URL the server refused, with its reason, shown under the field until the URL changes.
   const [refusedUrl, setRefusedUrl] = useState<{ url: string; message: string } | null>(null);
-  const {
-    armed: confirmArmed,
-    arm: armConfirm,
-    cancel: cancelConfirm,
-    settled: confirmSettled,
-    cancelRef: keepRef,
-  } = useConfirmStep();
   const [testing, setTesting] = useState(false);
   const [test, setTest] = useState<
     (ForwardTestResult & { filterPasses: boolean }) | { error: string } | null
@@ -584,11 +584,6 @@ function GenericDestinationEditor({
   // The URL field can sit far above the save button: focusing it scrolls it into view.
   const focusUrl = () => requestAnimationFrame(() => urlRef.current?.focus());
   const idPrefix = `destination-${destination?.id ?? "new"}`;
-
-  useEffect(() => {
-    setDraft(initial);
-    setSubmitted(false);
-  }, [initial]);
 
   const set = (patch: Partial<Draft>) => {
     setDraft((prev) => ({ ...prev, ...patch }));
@@ -618,7 +613,7 @@ function GenericDestinationEditor({
   const production = process.env.NODE_ENV === "production";
   const urlError = (() => {
     if (!url) return "Enter the URL to send to.";
-    if (production && host !== null && (localTarget || isLocalOrIpHost(host))) {
+    if (production && host !== null && (localTarget || isIpHost(host))) {
       return publicHostMessage(slug);
     }
     let parsed: URL;
@@ -664,10 +659,7 @@ function GenericDestinationEditor({
   ].filter(Boolean) as string[];
   const problemCount = problems.length + headerIssueCount(draft.rows);
 
-  const input = useMemo(() => {
-    const value = inputOf(draft, headersChanged);
-    return "error" in value ? null : value;
-  }, [draft, headersChanged]);
+  const input = useMemo(() => inputOf(draft, headersChanged), [draft, headersChanged]);
   const previewBlocked =
     urlError || kindsError || templateError
       ? "The preview runs once the URL, what it gets and the template are filled in."
@@ -677,7 +669,7 @@ function GenericDestinationEditor({
   const runSave = async (): Promise<boolean> => {
     setSubmitted(true);
     if (!accessToken) return false;
-    if (problemCount > 0) {
+    if (problemCount > 0 || !input) {
       setError(
         problemCount === 1
           ? "Fix the field marked above."
@@ -686,17 +678,12 @@ function GenericDestinationEditor({
       if (urlError) focusUrl();
       return false;
     }
-    const value = inputOf(draft, headersChanged);
-    if ("error" in value) {
-      setError(value.error);
-      return false;
-    }
     setSaving(true);
     setError(null);
     try {
       const result = destination
-        ? await updateDestination(accessToken, slug, destination.id, value)
-        : await createDestination(accessToken, slug, { ...value, url: value.url! });
+        ? await updateDestination(accessToken, slug, destination.id, input)
+        : await createDestination(accessToken, slug, { ...input, url: input.url! });
       setSaved(true);
       setSubmitted(false);
       // The draft starts over from what was saved, even when nothing the
@@ -722,28 +709,10 @@ function GenericDestinationEditor({
     }
   };
 
-  // A save asked for while one runs (Save and leave right after Save) is the
-  // same save, not a second request that would add the destination twice.
-  const savingRef = useRef<Promise<boolean> | null>(null);
-  const save = (): Promise<boolean> => {
-    savingRef.current ??= runSave().finally(() => {
-      savingRef.current = null;
-    });
-    return savingRef.current;
-  };
+  const save = useSingleSave(runSave, onSaveFailed);
 
   // An edited destination counts as unsaved settings, like a section's own form.
   useReportDirty(dirty, save);
-
-  const remove = async () => {
-    if (!accessToken || !destination) return;
-    try {
-      await deleteDestination(accessToken, slug, destination.id);
-      onDeleted?.();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "The destination could not be removed.");
-    }
-  };
 
   const sendTest = async () => {
     if (!accessToken || !destination || testing) return;
@@ -802,7 +771,7 @@ function GenericDestinationEditor({
   const showUrlError = submitted || !!draft.url;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5" data-unsaved={dirty || undefined}>
       {/* Where */}
       <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <Field
@@ -881,7 +850,6 @@ function GenericDestinationEditor({
           conditions={draft.conditions}
           logic={draft.logic}
           use="filter"
-          idPrefix={idPrefix}
           showRequired={submitted}
           emptyLabel="Everything it takes is sent. Add a condition to send only some of it."
           emailFieldNames={emailFieldNames}
@@ -1232,7 +1200,7 @@ function GenericDestinationEditor({
                 : "Sends the newest request it would get (or a sample) now, once, whatever the filter says."}
             </span>
           </div>
-          <div role="status" aria-live="polite" className="text-sm space-y-2">
+          <div role="status" aria-live="polite" className="ph-no-capture text-sm space-y-2">
             {test && "delivered" in test ? (
               <>
                 <TestResult test={test} />
@@ -1272,45 +1240,15 @@ function GenericDestinationEditor({
         >
           {error ?? (saved && !dirty ? "Saved." : dirty ? "Not saved yet." : "")}
         </p>
-        {/* Armed, "Keep it" takes Remove's place (and focus) and the
-            confirmation is a new button before it, so a second press where
-            the first one landed keeps the destination. */}
-        {destination &&
-          (confirmArmed ? (
-            <>
-              <Button
-                variant="surface"
-                key="confirm"
-                className="py-1.5! px-3! text-xs text-destructive-ink"
-                type="button"
-                onClick={() => {
-                  if (confirmSettled()) void remove();
-                }}
-              >
-                Remove destination
-              </Button>
-              <Button
-                variant="surface"
-                key="cancel"
-                className="py-1.5! px-3! text-xs min-w-24"
-                ref={keepRef}
-                type="button"
-                onClick={cancelConfirm}
-              >
-                Keep it
-              </Button>
-            </>
-          ) : (
-            <Button
-              variant="surface"
-              key="arm"
-              className="py-1.5! px-3! text-xs inline-flex items-center gap-1.5"
-              type="button"
-              onClick={armConfirm}
-            >
-              <Trash2 className="h-3 w-3" /> Remove
-            </Button>
-          ))}
+        {destination && (
+          <RemoveDestination
+            slug={slug}
+            id={destination.id}
+            onDeleted={onDeleted}
+            onError={setError}
+            note="Deliveries still waiting for it are marked failed; its log stays."
+          />
+        )}
         {(dirty || !destination) && (
           <Button
             variant="surface"
@@ -1341,11 +1279,6 @@ function GenericDestinationEditor({
           {saving ? "Saving..." : destination ? "Save destination" : "Add destination"}
         </Button>
       </div>
-      {confirmArmed && (
-        <p className="text-xs text-muted-foreground -mt-2">
-          Deliveries still waiting for it are marked failed; its log stays.
-        </p>
-      )}
     </div>
   );
 }

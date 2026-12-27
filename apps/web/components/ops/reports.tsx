@@ -8,13 +8,7 @@ import { Card } from "@/components/ui/card";
 import { CodeBox } from "@/components/ui/code";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { ChoiceSelect } from "@/components/ui/choice-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import type {
@@ -886,18 +880,14 @@ function RecordFromEmail({ onRecorded }: { onRecorded: (id: string) => Promise<v
       </div>
       <div className="space-y-1.5">
         <Label htmlFor="email-report-kind">Reported for</Label>
-        <Select value={kind} onValueChange={(value) => setKind(value as ReportKind)}>
-          <SelectTrigger id="email-report-kind" field className="w-full">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {EMAIL_KINDS.map((option) => (
-              <SelectItem key={option.value} value={option.value}>
-                {option.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <ChoiceSelect
+          id="email-report-kind"
+          value={kind}
+          choices={EMAIL_KINDS}
+          onChange={setKind}
+          field
+          className="w-full"
+        />
       </div>
       <div className="space-y-1.5">
         <Label htmlFor="email-report-details">What the email says</Label>

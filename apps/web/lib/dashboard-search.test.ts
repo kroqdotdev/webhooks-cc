@@ -135,10 +135,7 @@ describe("createLatestOnly", () => {
 describe("createCoalescedRunner", () => {
   /** A task that records its name and finishes when released. */
   function gated(log: string[], name: string) {
-    let release = () => {};
-    const done = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const { promise: done, resolve: release } = Promise.withResolvers<void>();
     return {
       release,
       task: async () => {

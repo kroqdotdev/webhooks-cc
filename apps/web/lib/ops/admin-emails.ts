@@ -1,4 +1,6 @@
 import type { EmailMessage } from "@/lib/email/mailer";
+import { escapeHtml } from "@/lib/escape-html";
+import { plural } from "@/lib/plural";
 
 /*
  * What an account's owner is told when staff change its access or its email
@@ -9,25 +11,12 @@ import type { EmailMessage } from "@/lib/email/mailer";
 
 const SUPPORT = "support@webhooks.cc";
 
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-}
-
 /** One change staff made to how the account is reached. */
 export type AccessChange =
   | { kind: "api_keys"; count: number; all: boolean }
   | { kind: "agents"; count: number; all: boolean }
   | { kind: "oauth"; count: number; all: boolean }
   | { kind: "sessions" };
-
-function plural(count: number, one: string, many: string): string {
-  return `${count} ${count === 1 ? one : many}`;
-}
 
 /** A line per change, as the owner reads it. */
 export function accessChangeLine(change: AccessChange): string {
@@ -39,11 +28,11 @@ export function accessChangeLine(change: AccessChange): string {
     case "agents":
       return change.all
         ? "We disconnected every agent connected to your account."
-        : `We disconnected ${plural(change.count, "agent", "agents")} from your account.`;
+        : `We disconnected ${plural(change.count, "agent")} from your account.`;
     case "oauth":
       return change.all
         ? "We disconnected every app you had connected through sign-in with webhooks.cc (OAuth), such as AI assistants using the hosted MCP server."
-        : `We disconnected ${plural(change.count, "app", "apps")} you had connected through sign-in with webhooks.cc (OAuth).`;
+        : `We disconnected ${plural(change.count, "app")} you had connected through sign-in with webhooks.cc (OAuth).`;
     case "sessions":
       return "We signed your account out on every browser and device.";
   }

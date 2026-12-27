@@ -3,7 +3,7 @@
 import { ContextMenu as ContextMenuPrimitive } from "@base-ui/react/context-menu";
 
 import type { Styled } from "@/lib/utils";
-import { menuContentClass, menuItemClass, type MenuLook } from "./dropdown-menu";
+import { menuContentClass, menuItemClass } from "./dropdown-menu";
 
 /**
  * A menu opened by a right click, the keyboard's menu key or a long press
@@ -18,27 +18,19 @@ import { menuContentClass, menuItemClass, type MenuLook } from "./dropdown-menu"
 const ContextMenu = ContextMenuPrimitive.Root;
 const ContextMenuTrigger = ContextMenuPrimitive.Trigger;
 
-/** The menu panel, its top left corner at the pointer. Drawn as a `list` menu by default. */
-function ContextMenuContent({
-  className,
-  look = "list",
-  ...props
-}: Styled<ContextMenuPrimitive.Popup.Props> & { look?: MenuLook }) {
+/** The menu panel, its top left corner at the pointer. Drawn as a `list` menu. */
+function ContextMenuContent({ className, ...props }: Styled<ContextMenuPrimitive.Popup.Props>) {
   return (
     <ContextMenuPrimitive.Portal>
       <ContextMenuPrimitive.Positioner className="z-50 outline-none" alignOffset={0} sideOffset={0}>
-        <ContextMenuPrimitive.Popup className={menuContentClass(look, className)} {...props} />
+        <ContextMenuPrimitive.Popup className={menuContentClass("list", className)} {...props} />
       </ContextMenuPrimitive.Positioner>
     </ContextMenuPrimitive.Portal>
   );
 }
 
-function ContextMenuItem({
-  className,
-  look = "list",
-  ...props
-}: Styled<ContextMenuPrimitive.Item.Props> & { look?: MenuLook }) {
-  return <ContextMenuPrimitive.Item className={menuItemClass(look, className)} {...props} />;
+function ContextMenuItem({ className, ...props }: Styled<ContextMenuPrimitive.Item.Props>) {
+  return <ContextMenuPrimitive.Item className={menuItemClass("list", className)} {...props} />;
 }
 
 export { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem };

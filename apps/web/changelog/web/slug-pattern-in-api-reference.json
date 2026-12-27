@@ -1,0 +1,7 @@
+{
+  "title": "Endpoint slug format in the API reference",
+  "items": [
+    "The API reference shows the format of an endpoint slug on three more routes",
+    "The code behind the app's settings and its public pages was tidied; it works as before"
+  ]
+}

@@ -1,26 +1,13 @@
 /* eslint-env node */
-/* global URL, Buffer, process */
+/* global Buffer, process */
 import { gunzipSync, gzipSync } from "node:zlib";
 import { readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { normalizePagefindUrl } from "../lib/docs-search.ts";
 
 const outputDir = path.resolve("public/_pagefind");
 const fragmentDir = path.join(outputDir, "fragment");
-
-function normalizePagefindUrl(url) {
-  const parsed = new URL(url, "https://docs.webhooks.cc");
-
-  if (parsed.pathname === "/index.html") {
-    parsed.pathname = "/";
-  } else if (parsed.pathname.endsWith("/index.html")) {
-    parsed.pathname = parsed.pathname.slice(0, -"/index.html".length) || "/";
-  } else if (parsed.pathname.endsWith(".html")) {
-    parsed.pathname = parsed.pathname.slice(0, -".html".length) || "/";
-  }
-
-  return `${parsed.pathname}${parsed.search}${parsed.hash}`;
-}
 
 function decodePagefindFile(buffer) {
   let decoded = buffer;

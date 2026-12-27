@@ -274,19 +274,12 @@ const ATTACHMENT_ERRORS: Record<string, string> = {
   empty: "is empty",
 };
 
-export function attachmentNote(attachment: ParsedAttachment): string {
+function attachmentNote(attachment: ParsedAttachment): string {
   if (attachment.error) return ATTACHMENT_ERRORS[attachment.error] ?? attachment.error;
   // A stored parse read again (a replay or the preview) uses no pages.
   if (attachment.pages === 0) return "parsed before, no pages used";
   const pages = `${attachment.pages} page${attachment.pages === 1 ? "" : "s"}`;
   return attachment.truncated ? `${pages}, cut off at the limit` : pages;
-}
-
-/** The line items' columns in the layout's order (`jsonb` does not keep key order). */
-function lineItemColumns(parsed: ParsedEmail): string[] {
-  return parsed.lineItemColumns?.length > 0
-    ? parsed.lineItemColumns
-    : [...new Set(parsed.lineItems.flatMap((row) => Object.keys(row)))];
 }
 
 /** A column of numbers (quantities, prices): every value it has looks like one. */
@@ -313,7 +306,7 @@ function LineItemsTable({
   return (
     // As wide as its columns need (at least the width on a phone, 60% wider up),
     // so a few narrow columns do not spread across the panel.
-    <div className="overflow-x-auto w-fit max-w-full min-w-full sm:min-w-[60%] border rounded-md">
+    <div className="ph-no-capture overflow-x-auto w-fit max-w-full min-w-full sm:min-w-[60%] border rounded-md">
       <table className="w-full text-xs" aria-label={label}>
         <thead>
           <tr className="bg-muted">
@@ -364,7 +357,7 @@ function LineItemsTable({
  * object's key order), then any the layout no longer names. The layout is
  * found among `layouts` by id, else by name.
  */
-export function orderedFieldNames(parsed: ParsedEmail, layouts?: readonly unknown[]): string[] {
+function orderedFieldNames(parsed: ParsedEmail, layouts?: readonly unknown[]): string[] {
   const names = Object.keys(parsed.fields);
   const candidates = (layouts ?? []).filter(
     (layout): layout is Pick<Layout, "id" | "name" | "fields"> =>
@@ -420,9 +413,9 @@ export function ParsedResult({
     return <p className="text-sm text-muted-foreground">No layout applies to this email yet.</p>;
   }
   const fieldNames = orderedFieldNames(parsed, layouts);
-  const columns = lineItemColumns(parsed);
+  const columns = parsed.lineItemColumns;
   return (
-    <div className="space-y-3 text-sm">
+    <div className="ph-no-capture space-y-3 text-sm">
       <p>
         Read by{" "}
         {onOpenLayouts ? (
@@ -942,7 +935,7 @@ export function LayoutsSection({ endpoint }: { endpoint: DashboardEndpoint }) {
       return { kind: "unmatched" };
     }
     return parsed.lineItems.length > 0
-      ? { kind: "rows", rows: parsed.lineItems, columns: lineItemColumns(parsed) }
+      ? { kind: "rows", rows: parsed.lineItems, columns: parsed.lineItemColumns }
       : { kind: "none" };
   };
   // The open layout came from a sender's template, and the email tried is not that
@@ -1222,7 +1215,6 @@ export function LayoutsSection({ endpoint }: { endpoint: DashboardEndpoint }) {
                       conditions={layout.match?.conditions ?? []}
                       logic={layout.match?.logic ?? "and"}
                       use="filter"
-                      idPrefix={`layout-${layout.id}`}
                       showRequired={triedSave}
                       emailFieldNames={(endpoint.emailFields ?? []).map((field) => field.name)}
                       emptyLabel="Every email (add a condition, such as the sender, to tell layouts apart)."
@@ -1464,11 +1456,11 @@ export function LayoutsSection({ endpoint }: { endpoint: DashboardEndpoint }) {
               >
                 <SelectTrigger
                   aria-label="Email to try the layouts on"
-                  className="h-auto w-auto min-w-0 max-w-full gap-1.5 text-[13px] rounded-md border border-border bg-background px-2 py-1 max-md:py-1.5 text-left cursor-pointer focus:ring-offset-0"
+                  className="ph-no-capture h-auto w-auto min-w-0 max-w-full gap-1.5 text-[13px] rounded-md border border-border bg-background px-2 py-1 max-md:py-1.5 text-left cursor-pointer focus:ring-offset-0"
                 >
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent className="max-w-[min(32rem,calc(100vw-2rem))] border shadow-float">
+                <SelectContent className="ph-no-capture max-w-[min(32rem,calc(100vw-2rem))] border shadow-float">
                   <SelectItem value={NEWEST_SAMPLE} className="text-[13px]">
                     The newest email
                     {sampleId ? "" : `, "${preview.request.subject || "(no subject)"}"`}

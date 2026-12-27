@@ -95,8 +95,7 @@ describe("sendForward, direct", () => {
   it("keeps only the first 1 KB of a response", async () => {
     const result = await sendForward(jsonForward(`${base}/big`, headers, "{}"), local);
     expect(result.status).toBe(500);
-    expect(result.excerpt!.length).toBeLessThanOrEqual(1024 + 16 * 1024);
-    expect(result.excerpt!.length).toBeGreaterThanOrEqual(1024);
+    expect(result.excerpt).toHaveLength(1024);
   });
 
   it("gives up after the timeout", async () => {

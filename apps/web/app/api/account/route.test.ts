@@ -22,6 +22,10 @@ vi.mock("@/lib/approvals/request", () => ({
 vi.mock("@/lib/rate-limit", () => ({
   checkRateLimitByKeyWithInfo: mocks.checkRateLimitByKeyWithInfo,
   applyRateLimitHeaders: (response: Response) => response,
+  rateLimitedJson:
+    () =>
+    (body: unknown, status = 200) =>
+      Response.json(body, { status }),
 }));
 
 vi.mock("@/lib/audit", () => ({
@@ -149,7 +153,7 @@ describe("PATCH /api/account", () => {
     expect(response.status).toBe(202);
     expect(mocks.requestApproval).toHaveBeenCalledWith(
       expect.any(Request),
-      { userId: "user_1", keyId: "key_1", agentRegistrationId: null },
+      expect.objectContaining({ userId: "user_1", keyId: "key_1", agentRegistrationId: null }),
       "account.rename",
       { name: "Ada" }
     );
