@@ -54,7 +54,7 @@
     "simple-icons": "^16.41.0",
     "sonner": "2.0.8",
     "source-map-support": "^0.5.21",
-    "ssh2": "^1.17.0",
+    "ssh2": "^2.0.0",
     "tailwind-merge": "^3.7.3",
     "unified": "^11.0.5",
     "unist-util-visit": "^5.2.0",
