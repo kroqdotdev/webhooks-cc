@@ -15,14 +15,21 @@ jobs:
   build:
     name: Build ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
+    # A Linux binary needs at least the glibc it was linked with, and the
+    # runner's own is newer than Ubuntu 22.04's and Debian 12's. This image has
+    # 2.28 (Debian 10, Ubuntu 20.04, RHEL 8). Pinned by digest, since what
+    # it builds is signed. macOS and Windows use no container.
+    container: ${{ matrix.container }}
     strategy:
       matrix:
         include:
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-latest
+            container: quay.io/pypa/manylinux_2_28_x86_64@sha256:277f0f39fe27975b3e40beaab66f459089f574bd0429b84baa319052a9fada8a
             archive: tar.gz
           - target: aarch64-unknown-linux-gnu
-            os: ubuntu-latest
+            os: ubuntu-24.04-arm
+            container: quay.io/pypa/manylinux_2_28_aarch64@sha256:26d6f1dc5123defd732bff3c3684b6b641176f73f1fedd14bf232193169de671
             archive: tar.gz
           - target: x86_64-apple-darwin
             os: macos-latest
@@ -42,12 +49,6 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
-      - name: Install cross-compilation tools
-        if: matrix.target == 'aarch64-unknown-linux-gnu'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc-aarch64-linux-gnu
-
       # The Rust code stores WHK_VERSION as a bare version string and prepends
       # "v" at every display site (e.g. `format!("v{version}")`). The tag name
       # already has a "v" prefix, so passing it through verbatim produced
@@ -58,15 +59,13 @@ jobs:
 
       - name: Build
         working-directory: apps/cli-rs
-        env:
-          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
         run: cargo build --release --target ${{ matrix.target }}
 
       - name: Package (Unix)
         if: matrix.archive == 'tar.gz'
         run: |
           cd apps/cli-rs/target/${{ matrix.target }}/release
-          tar czf ${{ github.workspace }}/whk-${{ github.ref_name }}-${{ matrix.target }}.tar.gz whk
+          tar czf "$GITHUB_WORKSPACE"/whk-${{ github.ref_name }}-${{ matrix.target }}.tar.gz whk
 
       - name: Package (Windows)
         if: matrix.archive == 'zip'
