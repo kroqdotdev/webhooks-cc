@@ -1,0 +1,6 @@
+{
+  "title": "The install script works again",
+  "items": [
+    "curl -fsSL https://webhooks.cc/install.sh | sh installs whk again. After GitHub changed how it lists releases, the script stopped with \"unexpected version format: mentions_count\""
+  ]
+}

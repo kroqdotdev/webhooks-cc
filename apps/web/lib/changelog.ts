@@ -30,7 +30,7 @@ export const TRACK_LABELS: Record<ChangelogTrack, string> = {
 const RELEASE = release as { version: string | null; entries: ChangelogEntry[] };
 
 export const APP_VERSION: string = RELEASE.version ?? "dev";
-export const CLI_VERSION = "1.25.0";
+export const CLI_VERSION = "1.25.1";
 export const SDK_VERSION = "1.39.0";
 export const PYTHON_SDK_VERSION = "0.15.0";
 export const GO_SDK_VERSION = "0.15.0";
@@ -2144,6 +2144,16 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
 
   // ─── CLI ────────────────────────────────────────────────────────────
+  {
+    version: "1.25.1",
+    date: "2026-12-27",
+    title: "whk starts again on older Linux versions",
+    track: "cli",
+    items: [
+      "whk 1.20.5 to 1.25.0 installed on Linux but did not start on Ubuntu 22.04 or Debian 12, because they needed glibc 2.38 or later. whk 1.25.1 needs glibc 2.28 or later, so it runs on Debian 10, Ubuntu 20.04, RHEL 8, Amazon Linux 2023 and newer",
+      "If whk does not start on your machine, run the install command again. A copy of whk that cannot start cannot update itself. Alpine is still not supported",
+    ],
+  },
   {
     version: "1.25.0",
     date: "2026-12-26",
