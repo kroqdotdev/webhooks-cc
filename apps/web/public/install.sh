@@ -90,11 +90,16 @@ if [ -n "${GITHUB_TOKEN:-}" ]; then
   AUTH_HEADER="Authorization: token $GITHUB_TOKEN"
 fi
 
+# The tag in GitHub's release JSON, whether that comes on one line or many.
+release_tag() {
+  grep -o '"tag_name": *"[^"]*"' | head -n 1 | sed -E 's/.*"([^"]*)"$/\1/'
+}
+
 # Get latest version
 if [ -n "$AUTH_HEADER" ]; then
-  VERSION=$(curl -fsSL -H "$AUTH_HEADER" "$RELEASES_API" | grep '"tag_name"' | sed -E 's/.*"([^"]+)".*/\1/')
+  VERSION=$(curl -fsSL -H "$AUTH_HEADER" "$RELEASES_API" | release_tag)
 else
-  VERSION=$(curl -fsSL "$RELEASES_API" | grep '"tag_name"' | sed -E 's/.*"([^"]+)".*/\1/')
+  VERSION=$(curl -fsSL "$RELEASES_API" | release_tag)
 fi
 if [ -z "$VERSION" ]; then
   echo "Failed to fetch latest version"
