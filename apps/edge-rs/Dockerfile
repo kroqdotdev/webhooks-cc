@@ -10,7 +10,7 @@
 # the private network, TLS ends at Caddy, and the PostHog client brings its own
 # root certificates, so the runtime needs no CA certificates.
 
-FROM rust:1.100-slim-trixie AS builder
+FROM rust:1.101-slim-trixie AS builder
 WORKDIR /src
 
 # Build the dependencies against a stub main first, so that layer survives

@@ -10,7 +10,7 @@
 # binary cannot even start. TLS is rustls with aws-lc-rs (built from C here,
 # linked statically), so the runtime needs only CA certificates.
 
-FROM rust:1.100-slim-trixie AS builder
+FROM rust:1.101-slim-trixie AS builder
 RUN apt-get update && apt-get install -y --no-install-recommends libcap2-bin \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
